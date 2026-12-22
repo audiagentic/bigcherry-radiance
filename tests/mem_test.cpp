@@ -6054,7 +6054,7 @@ static void run_transfer(const TransferCase& tc) {
         REQUIRE_EQ(x.back()->configure(&reg, &fx[(size_t)r]->kv, &t, cg, /*max_batch=*/3,
                                        /*max_copy=*/64, /*max_chain=*/64, /*leader=*/r == 0,
                                        /*device=*/0, /*slot_off=*/win_off[(size_t)r],
-                                       /*shared=*/nullptr), RAD_OK);
+                                       /*shared=*/nullptr, /*code_rank, BC_RSC21_TIER_RANK_TEST=*/r), RAD_OK);
     }
 
     RadStream shared = nullptr;
@@ -6075,7 +6075,7 @@ static void run_transfer(const TransferCase& tc) {
         CHECK_OK(x.back()->issue_restore(partial, compute.back(), &ok));
         CHECK((ok == std::vector<char>{1, 0, 0}));
         TierExec leader;
-        CHECK_EQ(leader.configure(&reg, &fx.back()->kv, &t, cg, 3, 64, 64, true, 0, 0, nullptr),
+        CHECK_EQ(leader.configure(&reg, &fx.back()->kv, &t, cg, 3, 64, 64, true, 0, 0, nullptr, world - 1),
                  RAD_E_UNSUPPORTED);
     }
 
@@ -6265,7 +6265,7 @@ TEST(a_restore_reservation_the_pool_cannot_back_is_cut_and_goes_back_whole) {
     TierExec x;
     REQUIRE_EQ(x.configure(&reg, &f.kv, &t, cg, /*max_batch=*/3, /*max_copy=*/64, /*max_chain=*/64,
                            /*leader=*/true, /*device=*/0, /*slot_off=*/L.own_off[0],
-                           /*shared=*/nullptr), RAD_OK);
+                           /*shared=*/nullptr, /*code_rank=*/0), RAD_OK);
 
     /* All but eight blocks a group lent out, by an owner that gives none back. */
     const int64_t spare = f.kv.spare_tokens();

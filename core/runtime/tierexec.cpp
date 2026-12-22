@@ -18,7 +18,7 @@ TierExec::~TierExec() { close(); }
 int TierExec::configure(Registry* reg, KVManager* kv, IdleTiers* tiers,
                         const std::vector<int32_t>& groups, int max_batch, int64_t max_copy,
                         int64_t max_chain, bool leader, int device, int64_t slot_off,
-                        RadStream shared) {
+                        RadStream shared, int code_rank) { /* BC_RSC21_TIER_RANK_DEF */
     close();
     if (!reg || !kv || !tiers || groups.empty() || max_batch <= 0 || max_copy <= 0 ||
         max_chain <= 0)
@@ -54,8 +54,10 @@ int TierExec::configure(Registry* reg, KVManager* kv, IdleTiers* tiers,
         q.set_s("dtype", "u8");
         q.set_i("n", gi.frag);
         q.set_i("M", max_batch);
-        gi.gather  = reg->resolve("gather_rows",  q, RAD_DOMAIN_DEVICE);
-        gi.scatter = reg->resolve("scatter_rows", q, RAD_DOMAIN_DEVICE);
+        /* BC_RSC21_TIER_RANK_RESOLVE: a question for no rank takes only a row every rank's card runs,
+         * and a rig of two GPU architectures has none; each rank copies with its own card's row. */
+        gi.gather  = reg->resolve("gather_rows",  q, RAD_DOMAIN_DEVICE, nullptr, nullptr, code_rank);
+        gi.scatter = reg->resolve("scatter_rows", q, RAD_DOMAIN_DEVICE, nullptr, nullptr, code_rank);
         /* On the host backend "device" memory is host memory, so a host library's rows are the
          * device's, as Ctx takes them for a step's ops where no device kernel serves one
          * (Ctx::bind_weights). Without this a served engine there has no transfer at all, and

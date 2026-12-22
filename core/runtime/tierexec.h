@@ -59,7 +59,7 @@ public:
     int  configure(Registry* reg, KVManager* kv, IdleTiers* tiers,
                    const std::vector<int32_t>& groups, int max_batch, int64_t max_copy,
                    int64_t max_chain, bool leader, int device, int64_t slot_off,
-                   RadStream shared);
+                   RadStream shared, int code_rank); /* BC_RSC21_TIER_RANK_DECL */
 
     /* One shared host slot across the ranks. `[0, rep_bytes)` is the replicated window, the
      * replicated cached groups in cached-group order; rank r's own groups follow at
