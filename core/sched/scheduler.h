@@ -152,6 +152,11 @@ struct SchedReq {
      * fit would inflate the prompt and hit totals. */
     int32_t  hit_attn = 0;
     bool     hit_owed = false;
+    /* BC_RSC26_HOST_TOKENS_REQ: prompt token ranges restored from the host for this request, kept across refused
+     * attempts (a later attempt finds them resident and restores nothing), charged and cleared at admission;
+     * `cached_host` is the part of the last admission's reused tokens (n_cached) they covered. */
+    std::vector<std::pair<int64_t, int64_t>> host_runs;
+    int64_t  cached_host = 0;
     /* Why that hit was cut, for the counters (SchedMetrics::hit_cut_*): to nothing, or to a
      * snapshot more than an interval below it. */
     enum class HitCut : uint8_t { None, NoSnapshot, Window, Adopt, ResumedBelow };
@@ -389,6 +394,7 @@ public:
         int64_t  prompt_tokens = 0;
         int64_t  computed_tokens = 0;  /* of the prompt, how much is in the KV: prefill progress */
         int64_t  cached_tokens = 0;    /* of those, how many came from the prefix cache */
+        int64_t  cached_host_tokens = 0;   /* BC_RSC26_HOST_TOKENS_STAT: of those, restored from the host tier */
         int64_t  output_tokens = 0;
         int64_t  max_tokens = 0;
         int64_t  ctx_tokens = 0;       /* prompt ++ output */

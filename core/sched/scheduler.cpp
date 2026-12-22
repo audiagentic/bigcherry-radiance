@@ -817,6 +817,8 @@ int Scheduler::add_locked(std::unique_ptr<Request> r) {
     /* Slots are reused: a request that inherited `restore_waited` would never wait for a deferred
      * release and its restore would be cut. */
     s.restore_waited = false;
+    s.host_runs.clear();   /* BC_RSC26_HOST_TOKENS_RESET */
+    s.cached_host = 0;
     s.restore_cut = false;
     s.media_no_skip = false;
     s.media_skip_checked = false;
@@ -1628,6 +1630,7 @@ int Scheduler::requests_locked(ReqStat* out, int max) const {
         o.prompt_tokens   = (int64_t)r.prompt.size();
         o.computed_tokens = r.n_computed;
         o.cached_tokens   = r.n_cached;
+        o.cached_host_tokens = s.cached_host;   /* BC_RSC26_HOST_TOKENS_OUT */
         o.output_tokens   = (int64_t)r.output.size();
         o.max_tokens      = r.max_tokens;
         o.ctx_tokens      = s.seq_len();
@@ -2356,6 +2359,19 @@ int Scheduler::admit_one(SchedReq& s, int64_t budget, int64_t reserve,
          * a restore waits one step, once, instead of being cut. */
         const bool whole_only = n_deferred_ > 0 && !s.restore_waited;
         const RestoreResult rr = pc_->restore(r, whole_only);
+        /* BC_RSC26_HOST_TOKENS_TAKE: union with earlier attempts', so a range restored twice counts once. */
+        for (const auto& run : pc_->take_restored_runs()) s.host_runs.push_back(run);
+        std::sort(s.host_runs.begin(), s.host_runs.end());
+        {
+            size_t w = 0;
+            for (size_t i = 0; i < s.host_runs.size(); ++i) {
+                if (w && s.host_runs[i].first <= s.host_runs[w - 1].second)
+                    s.host_runs[w - 1].second = std::max(s.host_runs[w - 1].second, s.host_runs[i].second);
+                else
+                    s.host_runs[w++] = s.host_runs[i];
+            }
+            s.host_runs.resize(w);
+        }
         /* Once handoff_import() is done with the parcel (imported == true), drop Request's hold
          * immediately so P2P staging slots and the host snapshot slot return to their pools as
          * soon as Engine::import_hold_ drains (one step), rather than staying pinned for the
@@ -2677,6 +2693,12 @@ int Scheduler::admit_one(SchedReq& s, int64_t budget, int64_t reserve,
             m_.linear_cached_tokens += r.n_cached;
             if (s.hit_attn > r.n_cached) m_.hit_cut_tokens += s.hit_attn - r.n_cached;
             if (s.restore_cut) ++m_.prefix_restore_cuts;
+            /* BC_RSC26_HOST_TOKENS_CHARGE: the restored ranges inside what this admission reused, once. */
+            s.cached_host = 0;
+            for (const auto& [lo, hi] : s.host_runs)
+                s.cached_host += std::max<int64_t>(0, std::min<int64_t>(hi, r.n_cached) - lo);
+            m_.prefix_host_restored_tokens += s.cached_host;
+            s.host_runs.clear();
             switch (s.hit_cut) {
                 case SchedReq::HitCut::NoSnapshot: ++m_.hit_cut_no_snapshot; break;
                 case SchedReq::HitCut::Window:     ++m_.hit_cut_window;      break;
