@@ -991,6 +991,7 @@ struct Geom {
     int64_t own_kv_split[MAX_RANKS] = {}, own_ff_split[MAX_RANKS] = {};
     /* BC_GLM03_GEOM: every rank's first KV head, and whether two ranks hold the same head (kvfirst). */
     int64_t own_kv_first[MAX_RANKS] = {};
+    int64_t own_q_split[MAX_RANKS] = {}; /* BC_GLM04_Q_FIELD: every rank's query heads */
     bool    kv_copied = false;
     int64_t n_ff       = 0;    /* per rank */
     int64_t n_ff_all   = 0;
@@ -1677,6 +1678,7 @@ inline int geom_from(Geom& g, const RadModelMeta* m, const RadBuildCtx* c,
             g.own_kv_split[i] = kv[i];
             g.own_ff_split[i] = ff[i];
             g.own_kv_first[i] = kvf[i];
+            g.own_q_split[i] = q[i]; /* BC_GLM04_Q_FILL */
         }
         { /* BC_GLM03_COPIED: every head is held, so a larger sum means a head is held twice. */
             int64_t held = 0;
@@ -2323,21 +2325,36 @@ inline int drafter_geom(Geom& dg, const Geom& target, const RadModelMeta* meta, 
          * stays its own. A drafter whose widths do not scale to whole heads and rows is refused rather than
          * split unevenly. */
         /* BC_GLM03_DRAFTER: the KV-share scaling below assumes the shares sum to the head count. */
-        if (target.kv_copied) {
-            fprintf(stderr, "radiance: --tp-ownership: the %s drafter cannot follow a target with a copied KV "
-                            "head (kvfirst) yet\n", what);
-            return RAD_E_UNSUPPORTED;
-        }
+        /* BC_GLM04_DRAFTER_ALLOW: a copied KV head is followed by the query split, in the loop below. */
         const int W = dg.world, r = dg.rank;
         int64_t kv[MAX_RANKS] = {}, ff[MAX_RANKS] = {};
         bool ok = W == target.world && target.n_head_kv_all > 0 && target.n_ff_all > 0 &&
                   dg.n_head_kv_all > 0 && dg.n_head_all % dg.n_head_kv_all == 0;
+        /* BC_GLM04_DRAFTER_SCALE: with a copied target head the drafter takes its KV heads from the target's QUERY split (its
+         * own query heads in the same proportions, whole groups of its KV heads, no copies), and its feed-forward rows in the
+         * target's proportions rounded to whole scale blocks, the last rank taking the rest. */
+        const int64_t dgrp  = dg.n_head_kv_all > 0 ? dg.n_head_all / dg.n_head_kv_all : 0;
+        const int64_t block = dg.n_ff_all % 256 == 0 ? 256 : 128;   /* the widest scale group a container uses */
+        int64_t tff = 0, dff = 0;
         for (int i = 0; ok && i < W; ++i) {
-            const int64_t kvn = target.own_kv_split[i] * dg.n_head_kv_all;
-            const int64_t ffn = target.own_ff_split[i] * dg.n_ff_all;
-            ok = kvn % target.n_head_kv_all == 0 && ffn % target.n_ff_all == 0;
-            kv[i] = kvn / target.n_head_kv_all;
-            ff[i] = ffn / target.n_ff_all;
+            if (target.kv_copied) {
+                const int64_t qn = target.own_q_split[i] * dg.n_head_all;
+                ok = dgrp > 0 && target.n_head_all > 0 && qn % target.n_head_all == 0 &&
+                     (qn / target.n_head_all) % dgrp == 0;
+                if (!ok) break;
+                kv[i] = qn / target.n_head_all / dgrp;
+                tff += target.own_ff_split[i];
+                const int64_t end = i == W - 1 ? dg.n_ff_all
+                    : (tff * dg.n_ff_all + target.n_ff_all * block / 2) / (target.n_ff_all * block) * block;
+                ff[i] = end - dff;
+                dff = end;
+            } else {
+                const int64_t kvn = target.own_kv_split[i] * dg.n_head_kv_all;
+                const int64_t ffn = target.own_ff_split[i] * dg.n_ff_all;
+                ok = kvn % target.n_head_kv_all == 0 && ffn % target.n_ff_all == 0;
+                kv[i] = kvn / target.n_head_kv_all;
+                ff[i] = ffn / target.n_ff_all;
+            }
             ok = ok && kv[i] > 0 && ff[i] > 0;
         }
         if (!ok) {
