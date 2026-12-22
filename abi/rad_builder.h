@@ -8,6 +8,7 @@
 #define RAD_BUILDER_H
 
 #include "rad_abi.h"
+#include <string.h>
 
 #if defined(__cplusplus) && __cplusplus >= 202002L
 #include <array>
@@ -102,6 +103,71 @@ static inline int64_t rad_kv_row_elems(uint32_t dtype, int64_t head_dim) {
     if (dtype == RAD_I4R) return head_dim + 4;
     if (dtype == RAD_I6R) return head_dim * 3 / 2 + 4;
     return 2 * head_dim + (dtype == RAD_I8 ? 4 : 0);
+}
+
+/* BigCherry ABI44 packed KV formats. Layout 0 uses the native dtype:
+ * E4M3 has no stored scales and native I8 has two scales per head. Packed
+ * rows use opaque RAD_U8 storage and keep head_dim as the logical width.
+ *
+ * The offsets and row lengths are bytes per 16 logical elements. All
+ * group-scaled formats use 32 elements per FP16 scale. A zero scale
+ * offset denotes no stored scale for that operand. */
+#define RAD_KV_LAYOUTS(X) \
+    X(V4,     1, "fp8_v4",   25, 16,  0, 24, 32) \
+    X(K6V4,   2, "k6_v4",    22, 12, 20, 21, 32) \
+    X(B16F8,  3, "bf16_fp8", 48, 32,  0,  0,  0) \
+    X(B16I8,  4, "bf16_i8",  49, 32,  0, 48, 32)
+
+typedef uint32_t RadKVLayout;
+enum {
+    RAD_KVQ_NONE = 0,
+#define RAD_KV_LAYOUT_ENUM(id, number, name, row, value, ks, vs, group) RAD_KVQ_##id = number,
+    RAD_KV_LAYOUTS(RAD_KV_LAYOUT_ENUM)
+#undef RAD_KV_LAYOUT_ENUM
+    RAD_KVQ_COUNT
+};
+
+enum {
+    RAD_ATTN_FP8_QK = 1,
+    RAD_ATTN_FP8_PV = 2
+};
+
+/* Header-local lookup data. Only RadKVLayout crosses the plugin interface. */
+typedef struct RadKVLayoutDesc {
+    const char* name;
+    int row16;
+    int value16;
+    int key_scale16;
+    int value_scale16;
+    int scale_group;
+} RadKVLayoutDesc;
+
+static inline const RadKVLayoutDesc* rad_kvq_desc(RadKVLayout layout) {
+    static const RadKVLayoutDesc formats[] = {
+        {0, 0, 0, 0, 0, 0},
+#define RAD_KV_LAYOUT_DESC(id, number, name, row, value, ks, vs, group) {name, row, value, ks, vs, group},
+        RAD_KV_LAYOUTS(RAD_KV_LAYOUT_DESC)
+#undef RAD_KV_LAYOUT_DESC
+    };
+    return layout > RAD_KVQ_NONE && layout < RAD_KVQ_COUNT ? &formats[layout] : 0;
+}
+
+static inline RadKVLayout rad_kvq_from_name(const char* name) {
+    if (name) {
+        for (RadKVLayout layout = RAD_KVQ_NONE + 1; layout < RAD_KVQ_COUNT; ++layout)
+            if (!strcmp(name, rad_kvq_desc(layout)->name)) return layout;
+    }
+    return RAD_KVQ_NONE;
+}
+
+/* Model admission owns the supported head and page geometry. */
+static inline int64_t bc_kv_group_row_elems(RadKVLayout layout, uint32_t dtype, int64_t head_dim) {
+    if (layout == RAD_KVQ_NONE) return rad_kv_row_elems(dtype, head_dim);
+    const RadKVLayoutDesc* format = rad_kvq_desc(layout);
+    if (!format || dtype != RAD_U8 || head_dim <= 0) return 0;
+    const int group = format->scale_group ? format->scale_group : 16;
+    if (head_dim % group != 0 || head_dim / 16 > INT64_MAX / format->row16) return 0;
+    return (head_dim / 16) * format->row16;
 }
 
 /* RadArchProbe::chain_pays. */
@@ -369,6 +435,9 @@ typedef struct RadBuildCtx {
      * Trailing and zero-defaulted. */
     int32_t pipelined_prefill;
     int64_t pipelined_prefill_min_rows;
+
+    RadKVLayout kv_layout;       /* zero selects the native kv_dtype */
+    uint32_t attn_prefill_fp8;   /* independent RAD_ATTN_FP8_* bits, zero is exact */
 } RadBuildCtx;
 enum { BC_PIPE_AUTO = 0, BC_PIPE_ON = 1, BC_PIPE_OFF = 2 };
 
@@ -625,6 +694,7 @@ typedef struct RadKVGroupDecl {
     /* Block size is not declared. It is taken from the resolved attention kernel's constraints at
      * declare, so the core needs no edit when a kernel changes (spec §7.2). Read it back with
      * rad_kv_block_size() after declaring the attention op that consumes this group. */
+    RadKVLayout kv_layout;  /* packed rows keep logical head_dim and use dtype RAD_U8 */
 } RadKVGroupDecl;
 
 /* The row of one token in one head of a paged group, in elements of its dtype. A paged group may
@@ -2345,6 +2415,7 @@ typedef struct RadArchProbe {
      * carries. The engine raises the default --max-num-batched-tokens to it, so such a request is
      * not refused for a step sized for chunked prompts; an operator-given value is kept. */
     int64_t step_rows;
+    uint32_t kv_layout_ok;  /* bit (1u << layout) for each supported packed format */
 } RadArchProbe;
 
 int rad_arch_probe(const RadModelMeta* meta, RadArchProbe* out);
