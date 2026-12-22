@@ -4329,8 +4329,12 @@ int Engine::serve(std::unique_ptr<StallWatch> watch) {
              * list cannot hold would otherwise come back only as far as it reaches. One block
              * table serves every rank, so what rank 0's cache gives up is room on every rank. */
             RestoreResult res = RestoreResult::Whole;
+            /* BC_RSC26_HOST_TOKENS_ENGINE: which chain block each entry is, and which entries came back. */
+            b->restored_runs.clear();
+            std::vector<int64_t> at;
+            std::vector<size_t> back;
             const std::vector<BlockHash> want = b->restore_plan(
-                req, cvec_salt_for(req.sp.use_control_vector), whole_only, &res);
+                req, cvec_salt_for(req.sp.use_control_vector), whole_only, &res, &at);
             if (want.empty()) return res;
             /* The whole chain in one restore. With 4-token blocks a long conversation is tens of
              * thousands of entries; batched, it is one launch per (group, layer) per staging batch
@@ -4365,6 +4369,7 @@ int Engine::serve(std::unique_ptr<StallWatch> watch) {
                 TierJob& j = jobs[i];
                 if (!ok[i]) { res = RestoreResult::Cut; continue; }
                 const int rb = pc.rebind(j.key, j.blocks);
+                if (rb == RAD_OK) back.push_back(i);   /* BC_RSC26_HOST_TOKENS_BACK */
                 if (rb != RAD_OK) {
                     /* No entry to land in: release the reserved blocks and forget the tier record,
                      * which would otherwise release them later from under their next owner. */
@@ -4376,6 +4381,17 @@ int Engine::serve(std::unique_ptr<StallWatch> watch) {
                      * was, and the loss is counted apart from transfer failures. */
                     ranks_[0]->tiers.note_rebind_lost();
                     res = RestoreResult::Cut;
+                }
+            }
+            /* BC_RSC26_HOST_TOKENS_RUNS: the rebound entries as prompt token ranges, adjacent ones merged. */
+            if (at.size() >= jobs.size()) {
+                const int64_t bs = pc.block_size();
+                for (const size_t i : back) {
+                    const int64_t lo = at[i] * bs, hi = lo + bs;
+                    if (!b->restored_runs.empty() && b->restored_runs.back().second == lo)
+                        b->restored_runs.back().second = hi;
+                    else
+                        b->restored_runs.emplace_back(lo, hi);
                 }
             }
             ranks_[0]->tiers.note_restore((int64_t)(rad_mono_ns() - t0));

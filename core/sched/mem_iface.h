@@ -214,6 +214,9 @@ struct IPrefixCache {
         (void)whole_only;
         return RestoreResult::Whole;
     }
+    /* BC_RSC26_HOST_TOKENS_IFACE: the prompt token ranges [lo, hi) the last restore() brought back from the
+     * host and the cache took back, handed over once. The scheduler charges the part a hit uses. */
+    virtual std::vector<std::pair<int64_t, int64_t>> take_restored_runs() { return {}; }
     /* A step's admissions begin; the last step's lookup results have been consumed. */
     virtual void begin_step() {}
     /* Keep this waiting request's chain in VRAM until release(). Called when admission is refused
@@ -640,6 +643,13 @@ struct PCBinding final : IPrefixCache {
     RestoreResult restore(const Request& r, bool whole_only) override {
         return restore_fn ? restore_fn(r, whole_only) : RestoreResult::Whole;
     }
+    /* BC_RSC26_HOST_TOKENS_BINDING: filled by restore_fn, taken by the scheduler after restore(). */
+    std::vector<std::pair<int64_t, int64_t>> restored_runs;
+    std::vector<std::pair<int64_t, int64_t>> take_restored_runs() override {
+        std::vector<std::pair<int64_t, int64_t>> out = std::move(restored_runs);
+        restored_runs.clear();
+        return out;
+    }
     /* The entries restore_fn brings back, in chain order: the whole chain if the pool can be made
      * to hold it, otherwise cut (PrefixCache::restorable_from). Room is made as evict() makes it,
      * dropping entries with a landed host copy, then landing pending copies and dropping those,
@@ -648,23 +658,37 @@ struct PCBinding final : IPrefixCache {
      * says whether the chain was cut; with `whole_only`, a chain that would be cut comes back
      * empty and Declined, and the room made stays for the next attempt. */
     std::vector<BlockHash> restore_plan(const Request& r, uint64_t salt, bool whole_only = false,
-                                        RestoreResult* res = nullptr) {
+                                        RestoreResult* res = nullptr,
+                                        std::vector<int64_t>* at = nullptr) {   /* BC_RSC26_HOST_TOKENS_PLAN */
         if (res) *res = RestoreResult::Whole;
         media_keys(r, &mm_, salt);
-        std::vector<BlockHash> want = m->restorable_from(r.prompt, mm_);
+        /* BC_RSC26_HOST_TOKENS_ELIGIBLE: restore only blocks an admission could reuse. probe() is the deepest
+         * surviving snapshot on a hybrid model (the matched prefix otherwise); host blocks past it would be
+         * promoted and then recomputed, so the plan stops before the entry that snapshot ends at. */
+        auto eligible = [&](int64_t fit, bool* cut_out) -> std::vector<BlockHash> {
+            std::vector<int64_t> pos;
+            std::vector<BlockHash> keys = m->restorable_from(r.prompt, mm_, fit, cut_out, &pos);
+            const int64_t depth = keys.empty() ? 0 : m->probe(r.prompt, mm_, (int64_t)r.prompt.size(), nullptr);
+            const int64_t last_entry = depth / std::max<int64_t>(m->block_size(), 1);
+            const size_t n = (size_t)(std::lower_bound(pos.begin(), pos.end(), last_entry) - pos.begin());
+            if (n < keys.size()) { keys.resize(n); pos.resize(n); }
+            if (at) *at = std::move(pos);
+            return keys;
+        };
+        std::vector<BlockHash> want = eligible(INT64_MAX, nullptr);   /* BC_RSC26_HOST_TOKENS_P1 */
         const int64_t need = (int64_t)want.size() - m->restore_room();
         if (need <= 0) return want;
         const int64_t k = m->trim_for(r.prompt, mm_, need);
         if (k < need && flush_fn && flush_fn()) (void)m->trim_for(r.prompt, mm_, need - k);
         /* Landing copies may have moved records; take the chain again against the room made. */
         if (whole_only) {
-            want = m->restorable_from(r.prompt, mm_);
+            want = eligible(INT64_MAX, nullptr);   /* BC_RSC26_HOST_TOKENS_P2 */
             if ((int64_t)want.size() <= m->restore_room()) return want;
             if (res) *res = RestoreResult::Declined;
             return {};
         }
         bool cut = false;
-        want = m->restorable_from(r.prompt, mm_, m->restore_room(), &cut);
+        want = eligible(m->restore_room(), &cut);   /* BC_RSC26_HOST_TOKENS_P3 */
         if (cut && res) *res = RestoreResult::Cut;
         return want;
     }

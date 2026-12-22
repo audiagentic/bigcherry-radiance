@@ -786,9 +786,11 @@ void PrefixCache::take_over(uint64_t session, const std::vector<BlockHash>& hs,
 
 std::vector<BlockHash> PrefixCache::restorable_from(const std::vector<int32_t>& tokens,
                                                     const std::vector<MMContentKey>& mm,
-                                                    int64_t fit, bool* cut) const {
+                                                    int64_t fit, bool* cut,
+                                                    std::vector<int64_t>* at_out) const {
     std::vector<BlockHash> out;
     if (cut) *cut = false;
+    if (at_out) at_out->clear();   /* BC_RSC26_HOST_TOKENS_AT_DEF */
     if (!enabled_ || !tiers_ || tokens.empty()) return out;
 
     /* Only blocks a hit can use: one token must remain, so a prompt ending on a block boundary
@@ -810,7 +812,10 @@ std::vector<BlockHash> PrefixCache::restorable_from(const std::vector<int32_t>& 
         out.push_back(hs[(size_t)b]);
         at.push_back(b);
     }
-    if (out.empty() || (int64_t)out.size() <= fit) return out;
+    if (out.empty() || (int64_t)out.size() <= fit) {
+        if (at_out) *at_out = at;   /* BC_RSC26_HOST_TOKENS_AT_WHOLE */
+        return out;
+    }
 
     /* Restored up to `fit`, the hit ends at the first entry left behind. */
     if (cut) *cut = true;
@@ -831,6 +836,7 @@ std::vector<BlockHash> PrefixCache::restorable_from(const std::vector<int32_t>& 
                   (long long)std::max<int64_t>(0, fit), (long long)(at[(size_t)keep] * block_size_));
     }
     out.resize((size_t)keep);
+    if (at_out) at_out->assign(at.begin(), at.begin() + keep);   /* BC_RSC26_HOST_TOKENS_AT_CUT */
     return out;
 }
 

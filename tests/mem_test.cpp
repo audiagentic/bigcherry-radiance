@@ -5147,6 +5147,26 @@ struct TierFixture {
     }
 };
 
+/* BC_RSC26_HOST_TOKENS_MEM_TEST: restorable_from names each entry's block on the chain, which the engine turns
+ * into the prompt token ranges a restore brought back. */
+TEST(restorable_from_names_each_entrys_block) {
+    TierFixture x;
+    CHECK_OK(x.build());
+    const auto prompt = tok_run(7600, 336);
+    publish(x.f, 1, prompt, 320);                   /* twenty 16-token blocks */
+    x.f.kv.free_sequence(1);
+    CHECK_EQ(copy_now(x.t).size(), 20u);
+    CHECK_EQ(x.f.pc.drop_clean(), 20);
+    std::vector<int64_t> at = { 99 };
+    CHECK_EQ(x.f.pc.restorable_from(prompt, {}, INT64_MAX, nullptr, &at).size(), 20u);
+    CHECK_EQ(at.size(), 20u);
+    for (size_t i = 0; i < at.size(); ++i) CHECK_EQ(at[i], (int64_t)i);
+    bool cut = false;
+    const size_t kept = x.f.pc.restorable_from(prompt, {}, 5, &cut, &at).size();
+    CHECK(cut);
+    CHECK_EQ(at.size(), kept);
+}
+
 TEST(dropping_a_clean_entry_gives_its_vram_back_and_keeps_it_restorable) {
     TierFixture x(false);
     const auto prompt = tok_run(7600, 336);
@@ -9314,6 +9334,74 @@ TEST(a_restore_gives_up_other_clean_copies_to_bring_the_whole_chain_back) {
 
 /* With recurrent state the hit resumes at the deepest snapshot the restored prefix reaches; with
  * the whole chain back, that is the tip, not a snapshot down the retention ladder. */
+/* BC_RSC26_RESTORE_CAP: a host restore promotes only blocks a hit can use. On a hybrid model that is the blocks
+ * before the deepest surviving snapshot; with none surviving nothing is promoted (the copy stays on the host). */
+static std::vector<int32_t> cap_prompt() { return tok_run(7700, 336); }   /* 21 published entries, 20 restorable */
+
+TEST(a_hybrid_restore_with_no_surviving_snapshot_promotes_nothing) {
+    TierFixture x(/*with_linear=*/true, /*ckpt_slots=*/32);
+    const auto prompt = cap_prompt();
+    publish_hybrid(x, 1, prompt, {});
+    x.f.kv.free_sequence(1);
+    CHECK_EQ(copy_now(x.t).size(), 21u);
+    CHECK_EQ(x.f.pc.drop_clean(), 21);
+    REQUIRE_EQ(x.f.pc.restorable_from(prompt, {}).size(), 20u);   /* the chain is on the host */
+    PCBinding<PrefixCache> b(&x.f.pc);
+    b.flush_fn = [&]() { return !copy_now(x.t).empty(); };
+    const int64_t promoted = x.t.stats().promoted;
+    CHECK_EQ(b.restore_plan(turn(3, prompt, {}), 0).size(), 0u);
+    CHECK_EQ(engine_restore(x, b, turn(3, prompt, {})), 0);
+    CHECK_EQ(x.t.stats().promoted, promoted);
+    CHECK_EQ(x.f.pc.restorable_from(prompt, {}).size(), 20u);     /* the host copy is kept */
+    CHECK_EQ(x.f.pc.lookup(prompt, {}).n_attn_tokens, 0);
+}
+
+TEST(a_hybrid_restore_stops_before_the_deepest_surviving_snapshot) {
+    TierFixture x(/*with_linear=*/true, /*ckpt_slots=*/32);
+    const auto prompt = cap_prompt();
+    publish_hybrid(x, 1, prompt, {128});
+    x.f.kv.free_sequence(1);
+    CHECK_EQ(copy_now(x.t).size(), 21u);
+    CHECK_EQ(x.f.pc.drop_clean(), 21);
+    REQUIRE_EQ(x.f.pc.restorable_from(prompt, {}).size(), 20u);
+    PCBinding<PrefixCache> b(&x.f.pc);
+    b.flush_fn = [&]() { return !copy_now(x.t).empty(); };
+    std::vector<int64_t> at;
+    const auto plan = b.restore_plan(turn(3, prompt, {}), 0, false, nullptr, &at);
+    CHECK_EQ(plan.size(), 8u);                                    /* entries 0..7, the 128 tokens the snapshot covers */
+    CHECK_EQ(at.size(), 8u);
+    CHECK_EQ(engine_restore(x, b, turn(3, prompt, {})), 8);
+    const CacheHit hit = x.f.pc.lookup(prompt, {});
+    CHECK_EQ(hit.n_linear_tokens, 128);
+    CHECK_EQ(x.f.pc.restorable_from(prompt, {}).size(), 12u);     /* the rest stays on the host */
+}
+
+TEST(a_hybrid_restore_with_its_tip_snapshot_still_restores_the_whole_chain) {
+    TierFixture x(/*with_linear=*/true, /*ckpt_slots=*/32);
+    const auto prompt = cap_prompt();
+    publish_hybrid(x, 1, prompt, {128, 320});
+    x.f.kv.free_sequence(1);
+    CHECK_EQ(copy_now(x.t).size(), 21u);
+    CHECK_EQ(x.f.pc.drop_clean(), 21);
+    PCBinding<PrefixCache> b(&x.f.pc);
+    b.flush_fn = [&]() { return !copy_now(x.t).empty(); };
+    CHECK_EQ(engine_restore(x, b, turn(3, prompt, {})), 20);
+    CHECK_EQ(x.f.pc.lookup(prompt, {}).n_linear_tokens, 320);
+}
+
+TEST(a_pure_attention_restore_is_not_capped) {
+    TierFixture x;
+    CHECK_OK(x.build());
+    const auto prompt = cap_prompt();
+    publish(x.f, 1, prompt, 320);
+    x.f.kv.free_sequence(1);
+    CHECK_EQ(copy_now(x.t).size(), 20u);
+    CHECK_EQ(x.f.pc.drop_clean(), 20);
+    PCBinding<PrefixCache> b(&x.f.pc);
+    b.flush_fn = [&]() { return !copy_now(x.t).empty(); };
+    CHECK_EQ(engine_restore(x, b, turn(3, prompt, {})), 20);
+}
+
 TEST(a_restored_hybrid_conversation_resumes_at_its_tip_snapshot) {
     TierFixture x(/*with_linear=*/true, /*ckpt_slots=*/32);
     x.f.pc.set_policy(std::make_unique<GeometricBackoff>(64));

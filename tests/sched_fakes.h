@@ -508,6 +508,13 @@ struct FakePC : IPrefixCache {
         restores_whole.push_back(whole_only);
         return whole_only && decline_whole ? RestoreResult::Declined : restore_result;
     }
+    /* BC_RSC26_HOST_TOKENS_FAKE: what the next restore() reports as brought back from the host. */
+    std::vector<std::pair<int64_t, int64_t>> runs_next;
+    std::vector<std::pair<int64_t, int64_t>> take_restored_runs() override {
+        std::vector<std::pair<int64_t, int64_t>> out = std::move(runs_next);
+        runs_next.clear();
+        return out;
+    }
 
     mutable int64_t lookups = 0;
     /* Lookups that only probe (no blocks asked for) and carried a cap: the preempted-prefill gate's
