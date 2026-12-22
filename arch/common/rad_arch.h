@@ -1748,6 +1748,14 @@ inline int geom_from(Geom& g, const RadModelMeta* m, const RadBuildCtx* c,
  * rows a block, so an unaligned share splits a block across ranks, and the candidate merge's
  * global ids are `rank * n_vocab + local`, true only for a contiguous equal split. */
 inline bool vocab_head_sharded(const Geom& g) {
+    /* BC_VTP14_N2F_VOCAB_HEAD: under --tp-ownership the vocabulary is the ragged vocab_per_rank split
+     * (82816/82816/82688 on the 27B). The candidate merge reads (global id, value) pairs, which
+     * row_topk and logit_rerank form from vocab_off, so a contiguous split in whole 16-row tiles
+     * shards the draft head as well as an equal one; replicated, it loses the exact rerank. */
+    if (g.world > 1 && g.tp_owned)
+        return g.n_vocab > 0 && (g.n_vocab % 16) == 0 && (g.vocab_off % 16) == 0 &&
+               g.vocab_off == shard_begin(g.n_vocab_all, g.world, g.rank) &&
+               g.n_vocab == shard_extent(g.n_vocab_all, g.world, g.rank);
     return g.world > 1 && g.n_vocab > 0 && (g.n_vocab % 16) == 0 &&
            g.n_vocab * (int64_t)g.world == g.n_vocab_all &&
            g.vocab_off == (int64_t)g.rank * g.n_vocab;
@@ -2283,6 +2291,43 @@ inline int drafter_geom(Geom& dg, const Geom& target, const RadModelMeta* meta, 
         dg.n_head    = dg.n_head_all;
         dg.n_head_kv = dg.n_head_kv_all;
         dg.n_ff      = dg.n_ff_all;
+    } else if (target.tp_owned) {
+        /* BC_VTP14_N2F_DRAFTER_GEOM: under --tp-ownership the drafter follows its target's split: its KV
+         * heads in the target's KV proportions (target.own_kv_split), its query heads whole groups of them,
+         * and its feed-forward rows in the target's proportions, so every rank's share of each all-reduce
+         * stays its own. A drafter whose widths do not scale to whole heads and rows is refused rather than
+         * split unevenly. */
+        const int W = dg.world, r = dg.rank;
+        int64_t kv[MAX_RANKS] = {}, ff[MAX_RANKS] = {};
+        bool ok = W == target.world && target.n_head_kv_all > 0 && target.n_ff_all > 0 &&
+                  dg.n_head_kv_all > 0 && dg.n_head_all % dg.n_head_kv_all == 0;
+        for (int i = 0; ok && i < W; ++i) {
+            const int64_t kvn = target.own_kv_split[i] * dg.n_head_kv_all;
+            const int64_t ffn = target.own_ff_split[i] * dg.n_ff_all;
+            ok = kvn % target.n_head_kv_all == 0 && ffn % target.n_ff_all == 0;
+            kv[i] = kvn / target.n_head_kv_all;
+            ff[i] = ffn / target.n_ff_all;
+            ok = ok && kv[i] > 0 && ff[i] > 0;
+        }
+        if (!ok) {
+            fprintf(stderr, "radiance: --tp-ownership: the %s drafter (%lld/%lld heads, %lld FFN) does not "
+                            "split in its target's proportions into whole heads and rows\n", what,
+                    (long long)dg.n_head_all, (long long)dg.n_head_kv_all, (long long)dg.n_ff_all);
+            return RAD_E_UNSUPPORTED;
+        }
+        const int64_t grp = dg.n_head_all / dg.n_head_kv_all;
+        int64_t kv_lo = 0, ff_lo = 0;
+        for (int i = 0; i < r; ++i) {
+            kv_lo += kv[i];
+            ff_lo += ff[i];
+        }
+        dg.n_head    = kv[r] * grp;
+        dg.n_head_kv = kv[r];
+        dg.own_q_lo  = kv_lo * grp;
+        dg.own_kv_lo = kv_lo;
+        dg.kv_off    = dg.own_kv_lo * dg.head_dim;
+        dg.n_ff      = ff[r];
+        dg.own_ff_lo = ff_lo;
     } else {
         RAD_ARCH_TRY(divide_or_fail(dg.n_head_all, dg.world, "draft num_attention_heads",
                                     &dg.n_head));
