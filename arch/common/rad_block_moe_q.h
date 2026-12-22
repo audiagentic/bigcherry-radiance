@@ -361,6 +361,9 @@ struct MoeQ {
          * declares no router, no selection and none of their fused forms; the scatter starts the
          * routed arm. Not with `sigmoid_router`. */
         int     ext_router   = 0;
+        /* Hand each step's routing to the core's report (rad_route_report) and its end-of-pass flush to the host bank. Off for a caller
+         * that keeps its own counts and has no heat engine reading the bank: the flush is a recorded copy and an event every step. */
+        int     report_routes = 1;
         /* SiTU experts (ERNIE-5.5's SituAndMul, beta 4 and linear_beta 25): situ_mul then
          * quant_act_fp8 between the GEMMs (GateQuant's "situ"), for the routed arm and a shared
          * one. Unclamped and gated. */
@@ -3343,6 +3346,7 @@ inline void MoeQ::step_rows(RadCtx* c_, int64_t T, const Beside* beside, bool ex
 }
 
 inline void MoeQ::route_report(RadCtx* c_) const {
+    if (!c.report_routes) return;
     /* ---- Hand the routing to the heat engine. `rad_route_report` copies the histogram back
      * asynchronously and the engine consumes it next step, so the compute stream is not blocked
      * (spec §5.5). Without it, expert-tiered placement has nothing to promote on.
