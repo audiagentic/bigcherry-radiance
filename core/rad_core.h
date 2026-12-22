@@ -1088,6 +1088,8 @@ struct Config {
      * host-mailbox collectives, for boards where the driver says yes but peer traffic is broken or
      * slower. `on` forces P2P and stops startup naming the refused pairs instead of falling
      * back. */
+    /* BC_VTP14_N2_CONFIG: --tp-ownership, an asymmetric ownership profile; empty is the even split. */
+    std::string tp_ownership;
     int   p2p = RAD_P2P_AUTO;         /* --p2p auto|on|off */
     /* BC_VTP14_N1_CONFIG: --rank-devices, rank i on the i-th card (canonical PCI addresses).
      * Empty: radiance's own device choice, one architecture. */

@@ -126,6 +126,11 @@ inline int MlpQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l, cons
                                                {g.n_embd, g.n_ff}, RAD_SHARD_COL, grp_layer(l));
         gate_up.w = gu.w; gate_up.bf16 = true; gate_up.N = 2 * g.n_ff; gate_up.K = g.n_embd;
         down.w    = dn.w; down.bf16    = true; down.N    = g.n_embd;   down.K    = g.n_ff;
+        /* BC_VTP14_N2_MLP_SPANS: --tp-ownership. gate|up are two equal row parts, each spanned alike. */
+        if (g.tp_owned) {
+            RAD_ARCH_TRY(rad_weight_shard_span(b, gate_up.w, g.own_ff_lo, g.own_ff_lo + g.n_ff));
+            RAD_ARCH_TRY(rad_weight_shard_span(b, down.w, g.own_ff_lo, g.own_ff_lo + g.n_ff));
+        }
         RAD_ARCH_TRY(nq_h.declare(b, g, w_norm, fold ? w.h.x : w.x, w.h, g.n_embd,
                                   fold ? w.x : 0, 0, ar_in));
         gate_up.op = rw(b, RAD_OP(b, "gemm_nt",
