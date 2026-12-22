@@ -793,7 +793,7 @@ const std::map<std::string, std::vector<std::string>>& legal_values() {
         { "--video-max-frame-tokens", { "70" } }, { "--image-tokens", { "280" } },
         { "--max-source-pixels", { "1000000" } },
         { "--pipelined-prefill", { "on" } }, { "--pipelined-prefill-min-rows", { "2048" } }, /* BC_VTP14_PIPE_CONFIG_TEST */
-        { "--tp-ownership", { "kv=1,1,2;ffn=5120,4864,7424;lk=4,4,8;lv=12,12,24" } }, /* BC_VTP14_N2_CONFIG_TEST */
+        { "--tp-ownership", { "kv=1,1,2;ffn=5120,4864,7424;lk=4,4,8;lv=12,12,24", "kv=1,1,1;kvfirst=0,0,1;q=8,8,16;ffn=7424,7424,5120" } }, /* BC_VTP14_N2_CONFIG_TEST BC_GLM03_CONFIG_TEST */
         { "--rank-devices", { "0000:03:00.0,0000:07:00.0", "--tp", "2" } }, /* BC_VTP14_N1_CONFIG_TEST */
         { "--document-layers", { "text" } }, { "--document-text-order", { "stream" } },
         { "--document-max-pages", { "10" } },
