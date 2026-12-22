@@ -14,6 +14,7 @@
 #include "util/json.h"
 
 #include "build/rad_build.h"
+#include "place/planner.h"
 #include "build/startup.h"
 #include "mem/kv.h"
 #include "rad_internal.h"
@@ -1652,6 +1653,56 @@ Program with_ops(std::vector<OpInfo> ops) {
 }
 
 }  /* namespace */
+
+TEST(device_placement_checks_every_band_and_reports_the_missing_shape) {
+    Plan plan;
+    OpInfo op = op_on("gemm", "device");
+    op.bands.emplace_back();
+    op.bands.back().span = "M > 64";
+    op.bands.back().dom[RAD_DOMAIN_DEVICE].row = &row_from(kRef);
+    op.bands.back().dom[RAD_DOMAIN_HOST].row = &row_from("fast_cpu");
+    Program p = with_ops({op});
+    CHECK_OK(rad_gate_reference_kernels(p, false, "serve"));
+    int rc = RAD_OK;
+    auto msg = stderr_of([&] { rc = plan.check_device_bands(p, 2, false, "device, aref"); });
+    CHECK_EQ(rc, RAD_E_NOKERNEL);
+    for (auto word : {"rank 2", "gemm", "M > 64", "device, aref", "Supply a library"})
+        CHECK(msg.find(word) != std::string::npos);
+    (void)stderr_of([&] { rc = plan.check_device_bands(p, 2, true, "device, aref"); });
+    CHECK_OK(rc);
+    p.ops[1].optional_declined = true;
+    CHECK_OK(plan.check_device_bands(p, 0, false, ""));
+    p.ops[1].optional_declined = false;
+    p.ops[1].lora_declined = true;
+    CHECK_OK(plan.check_device_bands(p, 0, false, ""));
+    CHECK_OK(plan.check_device_bands(with_ops({op_on("probe", nullptr)}), 0, false, ""));
+}
+
+TEST(host_placement_distinguishes_policy_from_a_missing_device_kernel) {
+    Plan plan;
+    plan.weight.resize(2);
+    plan.units.resize(1);
+    plan.weight[1].unit = 0;
+    plan.weight[1].site = Site::Host;
+    Program p = with_ops({op_on("lookup", "device")});
+    auto& op = p.ops[1];
+    op.weights = {1};
+    op.bands.emplace_back();
+    op.bands.back().miss[RAD_DOMAIN_DEVICE] = "encoding rejected";
+    for (auto& b : op.bands) b.dom[RAD_DOMAIN_HOST].row = &row_from("cpu");
+    CHECK_OK(plan.check_device_bands(p, 0, false, ""));
+    plan.units[0].missing_device = true;
+    int rc = RAD_OK;
+    auto msg = stderr_of([&] { rc = plan.check_device_bands(p, 0, false, ""); });
+    CHECK_EQ(rc, RAD_E_NOKERNEL);
+    CHECK(msg.find("encoding rejected") != std::string::npos);
+    plan.units[0].missing_device = false;
+    op.bands.back().dom[RAD_DOMAIN_HOST].row = &row_from(kRef);
+    CHECK_OK(plan.check_device_bands(p, 0, false, ""));
+    plan.weight[1].site = Site::DeviceZeroCopy;
+    op.bands.back().dom[RAD_DOMAIN_DEVICE].row = &row_from("device");
+    CHECK_OK(plan.check_device_bands(p, 0, false, ""));
+}
 
 TEST(an_op_a_real_library_serves_is_not_a_reference_fallback) {
     Program p = with_ops({ op_on("rmsnorm", "libr4d"), op_on("gemm", "libr4d") });
