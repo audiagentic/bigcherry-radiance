@@ -2715,6 +2715,8 @@ static const int64_t kArTsDuplex[] = { 0, 1 };
 static const int64_t kArTsPiecesMin[] = { 0, 524288, 1048576, 2097152, 4194304, 8388608 };
 static const RadTunable tAr[] = {
   /* BC_VTP36_TS3P_AXES_AR (rad0032): read by the three-rank exact two-shot only */
+  /* BC_VTP36_TS3O_AXIS_AR (rad0033) */
+  { "ts_once", kArTsDuplex, NELEM(kArTsDuplex), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, NELEM(kArTsPieces), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
   { "ts_pieces_min", kArTsPiecesMin, NELEM(kArTsPiecesMin), 0, "three-rank exact two-shot: elements from which ts_pieces applies; 0 = the instance piece floor" },
   { "ts_fuse", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot in pieces: 1 = a step sends the next piece and assembles the previous one in one loop, so both link directions carry bytes at once" },
@@ -2748,6 +2750,8 @@ static const RadTunable tArQ84[] = {
 static const int64_t kArNblocksLane4[] = { 0, 4, 8, 16, 24 };
 static const RadTunable tArTs4Lane[] = {
   /* BC_VTP36_TS3P_AXES_TS4LANE (rad0032): read by the three-rank exact two-shot only */
+  /* BC_VTP36_TS3O_AXIS_TS4LANE (rad0033) */
+  { "ts_once", kArTsDuplex, NELEM(kArTsDuplex), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, NELEM(kArTsPieces), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
   { "ts_pieces_min", kArTsPiecesMin, NELEM(kArTsPiecesMin), 0, "three-rank exact two-shot: elements from which ts_pieces applies; 0 = the instance piece floor" },
   { "ts_fuse", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot in pieces: 1 = a step sends the next piece and assembles the previous one in one loop, so both link directions carry bytes at once" },
@@ -2765,6 +2769,8 @@ static const RadTunable tArTs4Lane[] = {
  * 24 x 256). */
 static const RadTunable tArLane[] = {
   /* BC_VTP36_TS3P_AXES_LANE (rad0032): read by the three-rank exact two-shot only */
+  /* BC_VTP36_TS3O_AXIS_LANE (rad0033) */
+  { "ts_once", kArTsDuplex, NELEM(kArTsDuplex), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, NELEM(kArTsPieces), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
   { "ts_pieces_min", kArTsPiecesMin, NELEM(kArTsPiecesMin), 0, "three-rank exact two-shot: elements from which ts_pieces applies; 0 = the instance piece floor" },
   { "ts_fuse", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot in pieces: 1 = a step sends the next piece and assembles the previous one in one loop, so both link directions carry bytes at once" },
@@ -7192,6 +7198,10 @@ extern "C" int r4d_cfg_ar_ts_fuse(const RadArgs* a) {
 }
 extern "C" int r4d_cfg_ar_ts_duplex(const RadArgs* a) {
     return TUNE(a, tAr, "ts_duplex");
+}
+/* BC_VTP36_TS3O_CFG (rad0033) */
+extern "C" int r4d_cfg_ar_ts_once(const RadArgs* a) {
+    return TUNE(a, tAr, "ts_once");
 }
 extern "C" void r4d_cfg_topk(const RadArgs* a, R4dTopkCfg* out) {
     out->rc  = 0;                      /* derived from pt1 at issue; see the note at tTopk */
