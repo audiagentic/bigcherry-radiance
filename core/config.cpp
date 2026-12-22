@@ -733,7 +733,8 @@ const std::vector<ConfigOpt>& config_opts() {
         opt_custom("--tp-ownership", "SPEC",
                 "BigCherry VTP14: an uneven tensor-parallel split, one count a rank:\n"
                 "kv=..;ffn=..[;q=..][;lk=..;lv=..] (KV heads, feed-forward rows, query heads,\n"
-                "delta-net key/value heads), checked against the model at load",
+                "delta-net key/value heads), checked against the model at load; BC_GLM03_HELP:\n"
+                "kvfirst=.. names each rank's first KV head, so ranks can share one (q required)",
                 [](const char*, const char* v, Config* c, ParseCtx*) {
                     /* The form only (keys, digits, separators); the shares are checked against
                      * the model at build (rad_arch.h geom_from), where it is known. */
