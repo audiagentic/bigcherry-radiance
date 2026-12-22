@@ -230,6 +230,14 @@ public:
     void set_code_device(int device);
     void set_code_devices(const std::vector<int>& devices);
     int  code_device() const { return code_device_; }
+    /* BC_VTP14_N1_DEVICE_LIST: unlike upstream's all-device intersection,
+     * this explicit rank list permits a library on any rank that runs its code.
+     * A device row is offered only to such ranks. Reject empty, repeated,
+     * negative and over-32-rank lists before changing the registry. */
+    int set_rank_code_devices(const std::vector<int>& devices);
+    const std::vector<int>& code_devices() const { return code_devices_; }
+    uint32_t rank_bits(int rank) const;
+    uint32_t row_rank_mask(const KernelRow& r) const;
     /* Whether plugin `plugin_idx` (index in plugins()) has device code runnable on this registry's
      * code_device_. True when code_device_ < 0 or the plugin registered no fat binaries. */
     bool plugin_runs_on_device(int plugin_idx) const;
@@ -324,7 +332,8 @@ public:
     using RowFilter = std::function<std::string(const KernelRow&, const Geometry&)>;
     const KernelRow* select(std::string_view op, const Geometry& g, int domain,
                             SelectionTrace* why = nullptr, bool record = true,
-                            const RowFilter* accept = nullptr);
+                            const RowFilter* accept = nullptr,
+                            int rank = -1); /* BC_VTP14_N1_SELECT_RANK */
 
     /* The row select() would choose if `plugin` were the whole hierarchy: the same constraint
      * match, derived-key skip, device facts and filter, restricted to one plugin and never
@@ -338,7 +347,8 @@ public:
      * geometry (the query plus the winner's derived keys, so rad_kv_block_size() and RadArgs.p
      * both see them). Does not call init(); see init_instance(). */
     Resolved resolve(std::string_view op, const Geometry& g, int domain, SelectionTrace* why = nullptr,
-                     const RowFilter* accept = nullptr);
+                     const RowFilter* accept = nullptr,
+                     int rank = -1); /* BC_VTP14_N1_RESOLVE_RANK */
 
     /* ---------------------------------------------------------- bucket tables (§2.2) */
     /* Resolve a ranged parameter into a bucket table: one resolution per band per domain, built
@@ -353,7 +363,8 @@ public:
      * execution. Neither aborts here: the caller reports misses once declare completes. */
     std::vector<Band> build_bands(std::string_view op, std::string_view ranged_key,
                                   int64_t lo, int64_t hi, const Geometry& base,
-                                  const RowFilter* accept = nullptr);
+                                  const RowFilter* accept = nullptr,
+                                  int rank = -1); /* BC_VTP14_N1_BANDS_RANK */
 
     /* ---------------------------------------------------------- instances (§2.1) */
     /* Calls init() once per resolved instance (one op, band and domain) with the frozen geometry,
@@ -444,6 +455,10 @@ private:
     bool      has_own_tune_ = false;
     TuneCache own_tune_;
     std::vector<int8_t> plugin_runs_;
+    /* BC_VTP14_N1_STORAGE: rank masks only for the explicit rank-code path.
+     * Upstream's ordinary multi-card filter remains an intersection. */
+    bool rank_code_filter_ = false;
+    std::vector<uint32_t> plugin_rank_mask_;
     bool      device_filter_active_ = false;
     std::unordered_map<std::string, std::vector<const KernelRow*>> by_op_filtered_;
     Geometry  device_facts_;
@@ -458,6 +473,9 @@ private:
     void unstage_(Staged& s);
     void index_rows_();
     bool probe_plugin_device_(const Plugin& p, int device, std::string* why) const;
+    /* BC_VTP14_N1_PLUGIN_MASK: the ranks whose card runs `p`'s device code; `why` names the ranks that
+     * do not (also when the mask is not empty). */
+    uint32_t rank_plugin_mask(const Plugin& p, std::string* why) const;
     void rebuild_device_filter_(bool log_absent);
     void record_(const std::string& op, int domain, const Geometry& g, const SelectionTrace& t);
     std::shared_ptr<const ResolvedPluginOptions> resolved_options_();

@@ -1089,6 +1089,12 @@ struct Config {
      * slower. `on` forces P2P and stops startup naming the refused pairs instead of falling
      * back. */
     int   p2p = RAD_P2P_AUTO;         /* --p2p auto|on|off */
+    /* BC_VTP14_N1_CONFIG: --rank-devices, rank i on the i-th card (canonical PCI addresses).
+     * Empty: radiance's own device choice, one architecture. */
+    std::vector<std::string> rank_devices;
+    /* --tp-wire-unvalidated: allow the lossy wire across --rank-devices ranks it is not validated on
+     * (lab diagnosis of the TP3 tiered-int8 fault only). */
+    bool tp_wire_unvalidated = false;
     int64_t max_tok = 2048;            /* --max-num-batched-tokens */
     /* --busy-prefill-chunk: how much of a step a prefill chunk may take when other work is
      * pending in it (decode rows, another prefill, a request waiting for admission). -1 = auto:

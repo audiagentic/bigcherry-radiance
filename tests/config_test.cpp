@@ -779,6 +779,7 @@ const std::map<std::string, std::vector<std::string>>& legal_values() {
         { "--video-min-frames", { "2" } }, { "--video-max-frames", { "8" } },
         { "--video-max-frame-tokens", { "70" } }, { "--image-tokens", { "280" } },
         { "--max-source-pixels", { "1000000" } },
+        { "--rank-devices", { "0000:03:00.0,0000:07:00.0", "--tp", "2" } }, /* BC_VTP14_N1_CONFIG_TEST */
         { "--document-layers", { "text" } }, { "--document-text-order", { "stream" } },
         { "--document-max-pages", { "10" } },
         { "--document-max-mib", { "8" } }, { "--document-page-tokens", { "512" } },

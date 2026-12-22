@@ -233,6 +233,8 @@ private:
     void finish_buffer_liveness();
 
     Registry& reg_;
+    /* BC_VTP14_N1_BUILDER_RANK: this declare's rank, from RadBuildCtx; selection is asked for it. */
+    int rank_ = -1;
     Program prog_;
     const Program* ref_ = nullptr;
     bool instances_ = true;
