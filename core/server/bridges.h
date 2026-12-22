@@ -220,6 +220,7 @@ public:
         c.to_host = s.to_host; c.dropped = s.dropped; c.promoted = s.promoted;
         c.host_drops = s.host_drops; c.failures = s.failures;
         c.held_back = s.held_back;
+        c.rebind_lost = s.rebind_lost;   /* BC_RSC26_REBIND_LOST_ADAPTER */
         c.host_bytes = s.host_bytes;
         c.restores = s.restores; c.restore_ns = s.restore_ns;
         c.flushes = s.flushes; c.flush_ns = s.flush_ns;

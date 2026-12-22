@@ -297,6 +297,9 @@ public:
         /* `host_drops` is entries the full arena gave up; `held_back` copies it did not take,
          * because every host entry was worth as much (their entries stay in VRAM only). */
         int64_t host_drops = 0, failures = 0, held_back = 0;
+        /* BC_RSC26_REBIND_LOST_FIELD: restored entries the prefix cache could not take back (their copy
+         * landed and counted as promoted, the request recomputes them). */
+        int64_t rebind_lost = 0;
         int64_t host_bytes = 0;
         int64_t host_hits = 0;
         /* Step-thread host time under the scheduler's lock: restores issued at admission, and
@@ -305,6 +308,7 @@ public:
     };
     /* The step thread's own time on the tiers (see Stats). */
     void note_restore(int64_t ns) { std::lock_guard lk(mu_); ++stats_.restores; stats_.restore_ns += ns; }
+    void note_rebind_lost() { std::lock_guard lk(mu_); ++stats_.rebind_lost; }   /* BC_RSC26_REBIND_LOST_NOTE */
     void note_flush(int64_t ns)   { std::lock_guard lk(mu_); ++stats_.flushes;  stats_.flush_ns += ns; }
     /* A copy taken under the lock; HTTP threads read it while the engine moves records. */
     Stats        stats() const;
