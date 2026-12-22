@@ -5,6 +5,7 @@
  * Separate from engine.cpp (the hot step loop), with which it shares only the Engine's fields.
  */
 #include "engine_priv.h"
+#include "place/bc_moe_remote_place.h"
 #include <dlfcn.h>
 #include "rad_internal.h"
 #include "engine_hostmem.h"
@@ -1165,6 +1166,14 @@ int Engine::load_plugins() {
         slot_base_ = base;
         reg_->set_tp_group(base);
     }
+    /* The remote-MoE generation of this engine: opened through the factory of the already-loaded libr3moe plugin for the
+     * slots just claimed, before any declare, planner or bring-up step looks it up. Closed in the destructor. */
+    static_assert(RAD_MAX_SLOTS == BC_MOE_REMOTE_MAX_SLOTS, "the remote-MoE slot table must cover every engine slot");
+    {
+        const Plugin* bc_moe_plugin = reg_->plugin("libr3moe");
+        RAD_TRY(bc_remote_admission_.open(bc_moe_plugin ? bc_moe_plugin->handle : nullptr, slot_base_, cfg_.tp,
+            (uint32_t)std::extent_v<decltype(rad::RouteSlot::staging)> + BcMoeRemoteAdmission::kIssueAheadDepth));
+    }
     /* This model's plugin options (rad_abi.h): checked against what the loaded plugins declare
      * (the fleet has done so from the file, before loading; an engine started on its own has not),
      * each plugin getting its own. An architecture plugin reads them from the meta, a kernel's
@@ -1213,6 +1222,11 @@ int Engine::load_plugins() {
     arch_step_ = ap ? ap->arch_step : nullptr;
     arch_pass_key_ = ap ? ap->arch_pass_key : nullptr;
     return RAD_OK;
+}
+
+extern "C" BcMoeRemoteGeneration* bc_moe_remote_of_build(RadBuilder* b) {
+    if (!b) return nullptr;
+    return bc_moe_remote_lookup(rad_build_slot(&static_cast<Builder*>(b)->program().ctx));
 }
 
 RadBuildCtx Engine::build_ctx(int rank, int64_t max_tok) const {

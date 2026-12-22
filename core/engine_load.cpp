@@ -4,6 +4,7 @@
  * RAD_LOADER_INTERNALS_TEST to test the private transfer/fill helpers.
  */
 #include "engine_priv.h"
+#include "place/bc_moe_remote_place.h"
 #include "rad_internal.h"
 #include "engine_hostmem.h"
 #include "build/rad_build.h"
@@ -1841,6 +1842,7 @@ int Engine::load_weights() {
                         tier_name(w.tier));
                 return RAD_E_STATE;
             }
+            if (bc_moe_remote_publish_placeholder(bc_moe_remote_lookup(rad_build_slot(&r->program.ctx)), r->program.ctx.rank, cfg_.max_tok, w, e, *file_, r->mover, (rad_weight)i)) continue;
             if ((w.tier == Tier::Mapped && (!direct || !e)) ||
                 (w.tier == Tier::SSD && ((!direct && !relaid) || !e))) {
                 RAD_ERR("rank %d: '%s' was placed on the %s tier, which reads the container where "
