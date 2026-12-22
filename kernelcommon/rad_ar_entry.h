@@ -1883,8 +1883,12 @@ static int ts3_exact(const RadArgs* a, RadStream s, bool any_size) {
     if (ts_pieces < 1 || ts_pieces > R4D_AR_TS_MAX_PIECES) return RAD_E_INVAL;
     /* `ts_fuse` needs a step that both sends and assembles: three pieces or more. */
     const long ts_fuse = (ts_pieces > 2 && RAD_AR_FN(cfg_ar_ts_fuse)(a) != 0) ? 1L : 0L;
+    /* BC_VTP36_TS3O_ENTRY (rad0033): through the host mailbox every card maps every rank's scratch, so the
+     * reduced shard is written once and read from its owner's scratch. Not over peer access. */
+    const long ts_once = (in->host && RAD_AR_FN(cfg_ar_ts_once)(a) != 0) ? 1L : 0L;
     RAD_AR_TRY("ar_twoshot_3rank_exact",
-        RAD_AR_FN(ar_twoshot_3rank_exact_wp)(weights, ts_pieces, ts_fuse, in->peer_scratch[0], in->peer_scratch[1],
+        RAD_AR_FN(ar_twoshot_3rank_exact_wp)(weights, ts_pieces, ts_fuse, ts_once, in->peer_scratch[0],
+                                   in->peer_scratch[1],
                                    in->peer_flags[0], in->peer_flags[1],
                                    in->my_scratch, in->my_flags, in->my_seq, in->slot16,
                                    c.inp, c.out, c.numel, in->dtype, in->rank,
