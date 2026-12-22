@@ -89,6 +89,7 @@ struct MoveUnit {
     /* Placed before any strategy runs, so every assignment pass skips it and no VRAM total counts
      * it: the mapped tier, --embedding-placement ram and --vision-tower-placement ram. */
     bool preplaced() const { return tier == Tier::Mapped || host_forced; }
+    bool missing_device = false;  // host site forced by a missing device band
     const char* reason = "fits in vram";   /* a fixed string for the report */
 
     /* The group's internal layout, computed once here: `offset[i]` is where weights[i] sits in the
@@ -283,6 +284,7 @@ public:
     /* The placement plan report (spec §16): tier and site per weight class (not per weight), the
      * pool totals, and what did not fit. */
     std::string report(const Program& p) const;
+    int check_device_bands(const Program&, int, bool, const std::string&) const;
 };
 
 /* ------------------------------------------------------------------ the planner */

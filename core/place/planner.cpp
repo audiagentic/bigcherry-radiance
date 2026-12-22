@@ -365,6 +365,7 @@ int Planner::pin_mapped(const Program& prog, Plan* p) {
         if (host_only) {
             mu.site = Site::Host;
             mu.reason = "no device kernel for its op; read from the container's mapping";
+            mu.missing_device = !(ngram && ng == TablePlacement::Disk);
         } else if (ng == TablePlacement::Ram) {
             mu.site = Site::DeviceZeroCopy;
             mu.reason = "--ngram-placement ram: a pinned copy in RAM the card reads in place, made "
@@ -1447,6 +1448,50 @@ int Planner::assign(Plan* p) {
 }
 
 /* ------------------------------------------------------------------ the report (spec §16) */
+int Plan::check_device_bands(const Program& prog, int rank, bool allow,
+                             const std::string& libraries) const {
+    bool failed = false;
+    for (size_t i = 1; i < prog.ops.size(); ++i) {
+        const OpInfo& op = prog.ops[i];
+        if (op.optional_declined || op.lora_declined) continue;
+        // Follow Ctx's device-backend site decision. A zero-copy device read
+        // of a host allocation is still a device operation.
+        bool host = !op.device_bufs && !op.weights.empty();
+        bool missing = false;
+        for (rad_weight w : op.weights) {
+            if (!w || w >= weight.size() || weight[w].site != Site::Host) {
+                host = false;
+                break;
+            }
+            const int u = weight[w].unit;
+            if (u >= 0 && (size_t)u < units.size() && units[u].missing_device) missing = true;
+        }
+        // A policy-selected host site can legitimately use a reference row
+        // (disk n-gram lookup). The upstream whole-op check still applies.
+        if (host && !missing) continue;
+        for (const Band& band : op.bands) {
+            const auto* device = band.dom[RAD_DOMAIN_DEVICE].row;
+            const auto* cpu = band.dom[RAD_DOMAIN_HOST].row;
+            if (!device && !cpu) continue;
+            const auto* chosen = host ? cpu : device;
+            const bool forced = host && (!device || device->reference);
+            if (host ? !forced : device && !device->reference) continue;
+            failed = true;
+            const std::string msg = fmt(
+                "rank %d op #%zu %s (%s) band %s: %s row %s%s. Device selection: %s. "
+                "Kernel libraries: %s. Supply a library covering this shape or restore the missing format.",
+                rank, i, op.op.c_str(), op.base.str().c_str(), band.span.c_str(),
+                host ? "host" : "device", chosen ? chosen->plugin.c_str() : "absent",
+                forced ? " forced by missing device coverage" : chosen ? " is a reference" : "",
+                !band.miss[RAD_DOMAIN_DEVICE].empty() ? band.miss[RAD_DOMAIN_DEVICE].c_str() :
+                    device ? device->plugin.c_str() : "no matching device kernel", libraries.c_str());
+            if (allow) RAD_WARN("%s (--debug-accept-reference-kernels)", msg.c_str());
+            else RAD_ERR("%s", msg.c_str());
+        }
+    }
+    return failed && !allow ? RAD_E_NOKERNEL : RAD_OK;
+}
+
 std::string Plan::report(const Program& prog) const {
     /* One line per weight class (weight_class_key), not per weight. */
     struct Row {

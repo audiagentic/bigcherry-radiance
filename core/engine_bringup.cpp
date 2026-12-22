@@ -3806,6 +3806,18 @@ int Engine::start() {
     }
 
     RAD_TRY(plan());
+    if (!device_is_host()) {
+        std::vector<std::string> kernels;
+        for (const auto& plugin : reg_->plugins())
+            if (plugin.kind == RAD_PLUGIN_KERNEL) kernels.push_back(plugin.name);
+        const std::string names = join(kernels);
+        bool refused = false;
+        for (const auto& rank : ranks_)
+            if (rank->plan.check_device_bands(rank->program, rank->index,
+                                               cfg_.accept_reference_kernels, names) < 0)
+                refused = true;
+        if (refused) return RAD_E_NOKERNEL;
+    }
     RAD_TRY(bc_plan_memory_done());
     bringup.unlock();
     /* Pause active GPU steps around load_weights(), configure_kv(), seed_host_copies(), and
