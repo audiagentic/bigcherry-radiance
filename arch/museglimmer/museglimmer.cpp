@@ -228,6 +228,7 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     Model& m = g_model[rad_build_slot(ctx)];
     m = Model{};
     m.nm = Names(ctx->scope);
+    m.g.tp_owned_ok = true; /* BC_GLM04_OPTIN: --tp-ownership spans below, IQ8R only */
     RAD_ARCH_TRY(geom_from(m.g, meta, ctx, "bf16", RAD_BF16));
 
     /* A routed model is not this family. */
@@ -414,7 +415,15 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
      * by whole groups instead: the first nb % world ranks take one group more, and the FFN
      * all-reduce sums the partials as usual. */
     int64_t ff_lo = 0, ff_hi = 0;
-    if (m.rotated_i8 && g.world > 1 && g.n_ff_all % m.rot_group == 0 &&
+    if (g.tp_owned) { /* BC_GLM04_IQ8R */
+        if (!m.iq8r) {
+            fprintf(stderr, "radiance: museglimmer: --tp-ownership requires an IQ8R trunk\n");
+            return RAD_E_UNSUPPORTED;
+        }
+        ff_lo = g.own_ff_lo;
+        ff_hi = ff_lo + g.n_ff;
+        if (ff_lo % m.rot_group || ff_hi % m.rot_group) return RAD_E_INVAL;
+    } else if (m.rotated_i8 && g.world > 1 && g.n_ff_all % m.rot_group == 0 &&
         g.n_ff % m.rot_group != 0 && g.n_ff_all >= (int64_t)g.world * m.rot_group) {
         const int64_t nb = g.n_ff_all / m.rot_group;
         const int64_t base = nb / g.world, extra = nb % g.world;
@@ -492,6 +501,10 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     m.w_lm_head  = decl_w(b, nm.f("output.weight"),
                           weight_codes_dtype(b, nm.f("output.weight"), RAD_BF16),
                           {g.n_vocab, g.n_embd}, RAD_ACCESS_VOCAB, RAD_SHARD_ROW, grp_model());
+    if (g.tp_owned) { /* BC_GLM04_VOCAB: the vocabulary keeps the even split, given as explicit spans (as rad0018) */
+        RAD_ARCH_TRY(rad_weight_shard_span(b, m.w_tok, g.vocab_off, g.vocab_off + g.n_vocab));
+        RAD_ARCH_TRY(rad_weight_shard_span(b, m.w_lm_head, g.vocab_off, g.vocab_off + g.n_vocab));
+    }
 
     m.op_embed = rw(b, RAD_OP(b, "embed_lookup",
                         RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("n_embd", g.n_embd),
@@ -648,7 +661,10 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
             nm.ckpt("%s.%lld.self_attn.gate_proj.weight", pre, (long long)l);
         const char* const src_k = nm.ckpt("%s.%lld.self_attn.k_proj.weight", pre, (long long)l);
         const char* const src_v = nm.ckpt("%s.%lld.self_attn.v_proj.weight", pre, (long long)l);
-        const bool kv_repl = g.world > g.n_head_kv_all;
+        const int64_t own_q0 = g.tp_owned ? g.own_q_lo * g.head_dim : 0; /* BC_GLM04_RANGES */
+        const int64_t own_q1 = g.tp_owned ? own_q0 + q_dim : 0;
+        const int64_t q_all = g.n_head_all * g.head_dim;
+        const bool kv_repl = g.tp_owned || g.world > g.n_head_kv_all;
         const int64_t kv_lo = kv_repl ? g.kv_off : 0;
         const int64_t kv_hi = kv_repl ? g.kv_off + kv_dim : 0;
         const int64_t kv_all = g.n_head_kv_all * g.head_dim;
@@ -671,13 +687,15 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
                 if (lay.rot & x.bit) {
                     RAD_ARCH_TRY(rot_linear(l, *x.r, base, {x.src}, x.n, g.n_embd, RAD_SHARD_ROW,
                                             first ? m.a_h : h_shared, x.y, {},
-                                            x.is_kv ? kv_lo : 0, x.is_kv ? kv_hi : 0));
+                                            x.is_kv ? kv_lo : own_q0, x.is_kv ? kv_hi : own_q1)); /* BC_GLM04_INPUTS */
                     first = false;
                 } else {
                     RAD_ARCH_TRY(plain_linear(lay, __builtin_ctz(x.bit), *x.p, base, {x.src},
                                               x.n, g.n_embd, RAD_SHARD_ROW, (int)l, m.b_h, x.y));
                     if (x.is_kv && kv_repl)
                         RAD_ARCH_TRY(x.p->span_parts(b, &kv_lo, &kv_hi, &kv_all, 1));
+                    else if (g.tp_owned && !x.is_kv) /* BC_GLM04_MIXED */
+                        RAD_ARCH_TRY(x.p->span_parts(b, &own_q0, &own_q1, &q_all, 1));
                 }
             }
         } else {
@@ -698,6 +716,10 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
             if (kv_repl) {
                 RAD_ARCH_TRY(lay.lk.span_parts(b, &kv_lo, &kv_hi, &kv_all, 1));
                 RAD_ARCH_TRY(lay.lv.span_parts(b, &kv_lo, &kv_hi, &kv_all, 1));
+            }
+            if (g.tp_owned) { /* BC_GLM04_PLAIN */
+                RAD_ARCH_TRY(lay.lq.span_parts(b, &own_q0, &own_q1, &q_all, 1));
+                RAD_ARCH_TRY(lay.lgate.span_parts(b, &own_q0, &own_q1, &q_all, 1));
             }
         }
         /* Fuse weightless Q/K RMSNorm, optional sliding NeoX RoPE (with YaRN), and paged KV store
@@ -792,10 +814,12 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         /* A rotated o_proj quantises its gated product into its int8 pair. */
         if (lay.rot & kRotO)
             RAD_ARCH_TRY(rot_linear(l, lay.ro, nm.f("blk.%d.attn_output", (int)l), {src_o},
-                                    g.n_embd, q_dim, RAD_SHARD_COL, m.a_attn, m.b_h, {}));
+                                    g.n_embd, q_dim, RAD_SHARD_COL, m.a_attn, m.b_h, {}, own_q0, own_q1)); /* BC_GLM04_OPROJ */
         else
             RAD_ARCH_TRY(plain_linear(lay, 4, lay.lo, nm.f("blk.%d.attn_output", l), {src_o},
                                       g.n_embd, q_dim, RAD_SHARD_COL, l, m.b_attn, m.b_h));
+        if (g.tp_owned && !(lay.rot & kRotO)) /* BC_GLM04_PLAIN_O */
+            RAD_ARCH_TRY(rad_weight_shard_span(b, lay.lo.w, own_q0, own_q1));
 
         if (g.world > 1)
             lay.op_ar = decl_all_reduce(b, g, m.b_h);
@@ -1029,6 +1053,10 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
                                                    &m.df2, &m.df2w, &m.kv_draft));
             m.have_df2 = true;
         } else {
+            if (g.tp_owned) { /* BC_GLM04_DFLASH1 */
+                fprintf(stderr, "radiance: museglimmer: --tp-ownership supports the DFlash2 drafter only\n");
+                return RAD_E_UNSUPPORTED;
+            }
             RAD_ARCH_TRY(declare_muse_dflash(&m.df, &m.dfw, &m.kv_draft, b, nm, meta, ctx, g,
                                              m.taps, (int)g.n_layer, m.w_tok, m.w_lm_head));
             m.have_df = true;
