@@ -161,6 +161,7 @@ struct Layer {
 
     /* The layer's calibration inputs (rad_calib_full.h): -1 where the run does not record it. */
     int cs_in = -1, cs_o = -1, cs_mlp = -1, cs_down = -1;
+    rad_op op_ar_ov = 0, op_far_ov = 0; /* BC_GLM10_LAYER */
 };
 
 struct Model {
@@ -214,10 +215,22 @@ struct Model {
     /* --calib-dir: the whole Hessian of every linear's input over a --calib-corpus run. */
     CalibFull calib;
     int       cs_head = -1;
+
+    /* BC_GLM10: two-piece prefill state; pinned integers are immutable for pass replay. */
+    bool pipe_on = false, pipe_noted = false, pipe_serial_noted = false;
+    int64_t pipe_min_rows = 0;
+    rad_op op_embed_ar_ov = 0;
+    rad_buf b_pipe_cu = 0, b_pipe_used[2] = {};
+    rad_op op_pipe_used[2] = {};
+    int32_t* pipe_tbl = nullptr;
 };
 
 /* Declare runs once per rank of an instance, on the rank's own thread (spec §1, §9); every
  * instance's state is its slot's (rad_build_slot / rad_slot). */
+/* BC_GLM10_DEFAULTS: the existing pipelined floor and compute bands. */
+static const int64_t kPipeMinRows = 1024;
+static int64_t pipe_rows(int64_t T) { return ((T + 1) / 2 + 63) / 64 * 64; }
+
 static Model g_model[MAX_SLOTS];
 
 static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* ctx) {
@@ -226,6 +239,7 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         return RAD_E_INVAL;
 
     Model& m = g_model[rad_build_slot(ctx)];
+    if (m.pipe_tbl) rad_dev_free(m.pipe_tbl, RAD_MEM_HOST_PINNED); /* BC_GLM10_FREE */
     m = Model{};
     m.nm = Names(ctx->scope);
     m.g.tp_owned_ok = true; /* BC_GLM04_OPTIN: --tp-ownership spans below, IQ8R only */
@@ -512,8 +526,41 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
                                    RAD_INT("vocab_offset", g.vocab_off)),
                         RAD_WEIGHTS(m.w_tok)),
                     {}, {m.b_x});
+    RAD_ARCH_TRY(rad_lane1_window_begin(b)); /* BC_GLM10_WINDOW_BEGIN */
     if (g.world > 1)
         m.op_embed_ar = decl_all_reduce_exact(b, g, m.b_x);
+
+    /* BC_GLM10: the existing pipeline options select the rotated-int8 trunk.
+     * Calibration keeps the serial graph. Only an exact wire can preserve the
+     * serial reduction when its message is split into pieces. */
+    {
+        m.pipe_min_rows = ctx->pipelined_prefill_min_rows > 0
+                            ? ctx->pipelined_prefill_min_rows : kPipeMinRows;
+        const bool want = ctx->pipelined_prefill == BC_PIPE_OFF ? false
+                        : ctx->pipelined_prefill == BC_PIPE_ON ? g.world >= 2
+                        : (g.world == 2 || (g.world == 3 && g.tp_owned));
+        m.pipe_on = want && g.wire_exact && g.n_layer > 0 &&
+                    g.max_tok >= m.pipe_min_rows && m.rotated_i8 && m.a_h.q8_fed &&
+                    !m.calib.on && rad_op_declared(b, "kv_len_trim");
+    }
+    if (m.pipe_on) {
+        RAD_ARCH_TRY(rad_buf_concurrent(b, m.b_x));
+        RAD_ARCH_TRY(rad_buf_concurrent(b, m.a_h.x));
+        RAD_ARCH_TRY(rad_buf_concurrent(b, m.a_h.cq()));
+        RAD_ARCH_TRY(rad_buf_concurrent(b, m.a_h.cs()));
+        m.op_embed_ar_ov = decl_all_reduce_overlap(b, g, m.b_x, 1);
+        m.b_pipe_cu = decl_b(b, nm.f("pipe_cu"), RAD_I32, {g.max_seqs + 2});
+        RAD_ARCH_TRY(rad_buf_concurrent(b, m.b_pipe_cu));
+        for (int i = 0; i < 2; ++i) {
+            m.b_pipe_used[i] = decl_b(b, nm.f("pipe_used_%d", i), RAD_I32, {g.max_seqs});
+            RAD_ARCH_TRY(rad_buf_concurrent(b, m.b_pipe_used[i]));
+            m.op_pipe_used[i] = rw(b, RAD_OP(b, "kv_len_trim",
+                                        RAD_PARAMS(RAD_RANGE("trim", 1, g.max_tok),
+                                                   RAD_INT("max_seqs", g.max_seqs)),
+                                        RAD_NOWEIGHTS),
+                                   {}, {m.b_pipe_used[i]});
+        }
+    }
     /* The embedding norm, after the vocabulary shard's reduction: a weightless RMS norm at
      * rms_norm_eps, in place. Weightless because MuseGlimmerTextNormedEmbedding has no gain. */
     m.op_embed_norm = rw(b, RAD_OP(b, "rmsnorm",
@@ -823,6 +870,8 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
 
         if (g.world > 1)
             lay.op_ar = decl_all_reduce(b, g, m.b_h);
+        if (m.pipe_on)
+            lay.op_ar_ov = decl_all_reduce_overlap(b, g, m.b_h, 1); /* BC_GLM10_ATTN_AR */
         /* The branch's own norm, at post_norm_eps, before the residual add. */
         lay.op_post = rw(b, RAD_OP(b, "rmsnorm",
                              RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("n", g.n_embd),
@@ -888,6 +937,8 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         }
         if (g.world > 1)
             lay.op_far = decl_all_reduce(b, g, m.b_h);
+        if (m.pipe_on)
+            lay.op_far_ov = decl_all_reduce_overlap(b, g, m.b_h, 1); /* BC_GLM10_FFN_AR */
         lay.op_fpost = rw(b, RAD_OP(b, "rmsnorm",
                               RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("n", g.n_embd),
                                          RAD_F64("eps", m.post_eps), RAD_F64("wadd", 1.0),
@@ -976,6 +1027,8 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         m.cs_head = (int)m.calib.sites.size();
         RAD_ARCH_TRY(m.calib.site(b, g, -1, "lm_head.input", "lm_head", m.b_h, g.n_embd, g.n_embd));
     }
+
+    RAD_ARCH_TRY(rad_lane1_window_end(b)); /* BC_GLM10_WINDOW_END */
 
     m.op_gather = rw(b, RAD_OP(b, "gather_rows",
                          RAD_PARAMS(RAD_RANGE("M", 1, g.max_logit_rows), RAD_INT("n", g.n_embd),
@@ -1105,6 +1158,8 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     return RAD_OK;
 }
 
+#include "rad_museglimmer_pipeline.h" /* BC_GLM10_PIPELINE */
+
 static void step(RadCtx* c, const RadBatch* batch) {
     Model& m = g_model[rad_slot(c)];
 
@@ -1129,6 +1184,17 @@ static void step(RadCtx* c, const RadBatch* batch) {
         if (batch->draft_pass > 0) m.df.step(c, batch);
         else                       m.df.context(c, batch);
         return;
+    }
+
+
+    {   /* BC_GLM10_DISPATCH */
+        PipeStep s{};
+        bool failed = false;
+        if (pipe_ready(c, batch, m, &s, &failed)) {
+            step_pipelined(c, batch, m, s);
+            return;
+        }
+        if (failed) return;
     }
 
     RAD_ISSUE(c, m.op_embed,
