@@ -54,12 +54,12 @@ static int64_t rank_room(const Config& cfg, const VramFacts& f, size_t rank) {
 }
 
 int64_t vram_budget_rank_spare_mib(const Config& cfg, const std::vector<VramFacts>& per_rank,
-                                   size_t rank) {
+                                   size_t rank, bool named_only) {
     if (cfg.vram_claim > 0 || rank >= per_rank.size()) return 0;
     bool named = false;
     for (size_t i = 0; i < per_rank.size() && i < cfg.devices.size(); ++i)
         named = named || cfg.card_headroom_mib.count(cfg.devices[i]) != 0;
-    if (!named) return 0;
+    if (named_only && !named) return 0; /* BC_VTP33_SPARE_FILTER */
     int64_t least = INT64_MAX;
     for (size_t i = 0; i < per_rank.size(); ++i)
         least = std::min(least, rank_room(cfg, per_rank[i], i));

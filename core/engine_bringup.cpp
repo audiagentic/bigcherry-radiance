@@ -2899,6 +2899,62 @@ int Engine::plan() {
                          ranks_[i]->device, (long long)add);
             }
         }
+
+        /* BC_VTP33_OWN_SPLIT (rad0029): an uneven dense world gives every rank its own split. It
+         * replaces the cheaper-rank re-split above, which in a dense world only shrinks a cheaper
+         * rank's KV pool (its weights pool cannot grow past its weights) and frees nothing. Each weights pool holds its own rank's weights; each KV
+         * pool takes the common pool, what its weights pool gave back and the room above the least rank after its own reserves. The common token count is the least any rank pages
+         * in its own pool, and each KV pool is cut to the least whole MiB that pages it. */
+        {
+            bool own = ranks_.size() > 1 && facts.size() == ranks_.size() &&
+                       !broker_ && cfg_.vram_claim <= 0 && cfg_.gpu_memory_mib <= 0;
+            int64_t statics_max = 0;
+            for (const VramFacts& f : facts) {
+                own = own && f.experts == 0 && !f.unified;
+                statics_max = std::max(statics_max, f.statics);
+            }
+            own = own && (statics_max + kMiB - 1) / kMiB <= cfg_.vram_weights_mib;
+            std::vector<std::unique_ptr<KVManager>> own_kv(ranks_.size());
+            std::vector<int64_t> own_w(ranks_.size(), cfg_.vram_weights_mib);
+            std::vector<int64_t> own_pool(ranks_.size(), cfg_.vram_kv_mib);
+            int64_t T_common = -1, T_own = -1;
+            for (size_t i = 0; own && i < ranks_.size(); ++i) {
+                own_w[i] = std::max<int64_t>((facts[i].statics + kMiB - 1) / kMiB, 1);
+                own_pool[i] = cfg_.vram_kv_mib + (cfg_.vram_weights_mib - own_w[i]) +
+                              vram_budget_rank_spare_mib(cfg_, facts, i, false);
+                own_kv[i] = std::make_unique<KVManager>();
+                own_kv[i]->set_drafter_window_snapshot(drafter_window_snap(ranks_[i]->program));
+                if (declare_ring_windows(*own_kv[i], ranks_[i]->program) != RAD_OK ||
+                    own_kv[i]->plan_groups(ranks_[i]->program.kv_groups, cfg_) != RAD_OK) {
+                    own = false;
+                    break;
+                }
+                /* The common split's count: what every rank pages in the common pool, which is
+                 * what the cheaper-rank re-split (if any) also settled on. */
+                const int64_t tc = own_kv[i]->paged_tokens(cfg_.vram_kv_mib * kMiB);
+                const int64_t to = own_kv[i]->paged_tokens(own_pool[i] * kMiB);
+                if (tc == KVManager::kUnboundedTokens || to == KVManager::kUnboundedTokens) continue;
+                if (T_common < 0 || tc < T_common) T_common = tc;
+                if (T_own < 0 || to < T_own) T_own = to;
+            }
+            if (own && T_own > T_common && T_common > 0) {
+                std::vector<int64_t> need(ranks_.size(), cfg_.vram_kv_mib);
+                for (size_t i = 0; own && i < ranks_.size(); ++i) {
+                    need[i] = own_kv[i]->pool_mib_for_tokens(T_own, own_pool[i]);
+                    if (need[i] < 0) own = false;
+                }
+                for (size_t i = 0; own && i < ranks_.size(); ++i) {
+                    rank_cfg_[i].vram_weights_mib = own_w[i];
+                    rank_cfg_[i].vram_kv_mib      = need[i];
+                    RAD_INFO("kv: rank %d's own split: weights pool %lld MiB (its weights), KV pool "
+                             "%lld MiB of the %lld it could take, so every rank pages %lld tokens "
+                             "instead of the common split's %lld", ranks_[i]->index,
+                             (long long)own_w[i], (long long)need[i], (long long)own_pool[i],
+                             (long long)T_own, (long long)T_common);
+                }
+                if (own) kv_planned_tokens_ = T_own;
+            }
+        }
         /* What each rank's host pool must hold: every weight resident, less its weights pool. */
         auto overflow_mib = [&]() {
             std::vector<int64_t> over(ranks_.size(), 0);
