@@ -2709,7 +2709,16 @@ static const int64_t kArAcq[]      = { 0, 1 };
  * band's top. Read only by that adapter; declared by every all-reduce table so one
  * RADIANCE_TUNE=all_reduce:ts_min=N pin is legal for every row the op resolves to. */
 static const int64_t kArTsMin[]    = { 0, 16384, 32768, 65536, 131072, 262144 };
+/* BC_VTP36_TS3P_VALUES (rad0032): the three-rank exact two-shot's piece count and weight rule. */
+static const int64_t kArTsPieces[] = { 1, 2, 4, 8, 16 };
+static const int64_t kArTsDuplex[] = { 0, 1 };
+static const int64_t kArTsPiecesMin[] = { 0, 524288, 1048576, 2097152, 4194304, 8388608 };
 static const RadTunable tAr[] = {
+  /* BC_VTP36_TS3P_AXES_AR (rad0032): read by the three-rank exact two-shot only */
+  { "ts_pieces", kArTsPieces, NELEM(kArTsPieces), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
+  { "ts_pieces_min", kArTsPiecesMin, NELEM(kArTsPiecesMin), 0, "three-rank exact two-shot: elements from which ts_pieces applies; 0 = the instance piece floor" },
+  { "ts_fuse", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot in pieces: 1 = a step sends the next piece and assembles the previous one in one loop, so both link directions carry bytes at once" },
+  { "ts_duplex", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot: 1 = the duplex link weights where the settled ones apply" },
   { "nblocks",  kArNblocks,  NELEM(kArNblocks),  0, "blocks in the grid. 0 = scale with the message and clamp" },
   { "nthreads", kArNthreads, NELEM(kArNthreads), 1024, "threads per block; the fused fp8 row overrides this for bit-exactness" },
   { "drain",    kArDrain,    NELEM(kArDrain),    3, "store-drain wait before the flag: 3 = s_wait_storecnt, 1 = vmcnt" },
@@ -2738,6 +2747,11 @@ static const RadTunable tArQ84[] = {
  * all-reduce pinned, 4 blocks beat 8 by about 1.6 % at 18K-64K tokens, and 8 beat 16 and 24. */
 static const int64_t kArNblocksLane4[] = { 0, 4, 8, 16, 24 };
 static const RadTunable tArTs4Lane[] = {
+  /* BC_VTP36_TS3P_AXES_TS4LANE (rad0032): read by the three-rank exact two-shot only */
+  { "ts_pieces", kArTsPieces, NELEM(kArTsPieces), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
+  { "ts_pieces_min", kArTsPiecesMin, NELEM(kArTsPiecesMin), 0, "three-rank exact two-shot: elements from which ts_pieces applies; 0 = the instance piece floor" },
+  { "ts_fuse", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot in pieces: 1 = a step sends the next piece and assembles the previous one in one loop, so both link directions carry bytes at once" },
+  { "ts_duplex", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot: 1 = the duplex link weights where the settled ones apply" },
   { "nblocks",  kArNblocksLane4, NELEM(kArNblocksLane4), 4, "blocks in the grid. 0 = scale with the message and clamp" },
   { "nthreads", kArNthreads, NELEM(kArNthreads), 1024, "threads per block" },
   { "drain",    kArDrain,    NELEM(kArDrain),    3, "store-drain wait before the flag: 3 = s_wait_storecnt, 1 = vmcnt" },
@@ -2750,6 +2764,11 @@ static const RadTunable tArTs4Lane[] = {
  * still keep the link busy and were fastest on Qwen-Image's two-rank pass (ahead of 8 x 512 and
  * 24 x 256). */
 static const RadTunable tArLane[] = {
+  /* BC_VTP36_TS3P_AXES_LANE (rad0032): read by the three-rank exact two-shot only */
+  { "ts_pieces", kArTsPieces, NELEM(kArTsPieces), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
+  { "ts_pieces_min", kArTsPiecesMin, NELEM(kArTsPiecesMin), 0, "three-rank exact two-shot: elements from which ts_pieces applies; 0 = the instance piece floor" },
+  { "ts_fuse", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot in pieces: 1 = a step sends the next piece and assembles the previous one in one loop, so both link directions carry bytes at once" },
+  { "ts_duplex", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot: 1 = the duplex link weights where the settled ones apply" },
   { "nblocks",  kArNblocks,  NELEM(kArNblocks),  8, "blocks in the grid. 0 = scale with the message and clamp" },
   { "nthreads", kArNthreads, NELEM(kArNthreads), 256, "threads per block" },
   { "drain",    kArDrain,    NELEM(kArDrain),    3, "store-drain wait before the flag: 3 = s_wait_storecnt, 1 = vmcnt" },
@@ -7160,6 +7179,19 @@ extern "C" int r4d_cfg_prefetch_nb(const RadArgs* a) {
 }
 extern "C" long r4d_cfg_ar_ts_min(const RadArgs* a) {
     return (long)tune_i(a, tAr, NELEM(tAr), "ts_min");
+}
+/* BC_VTP36_TS3P_CFG (rad0032) */
+extern "C" int r4d_cfg_ar_ts_pieces(const RadArgs* a) {
+    return TUNE(a, tAr, "ts_pieces");
+}
+extern "C" long r4d_cfg_ar_ts_pieces_min(const RadArgs* a) {
+    return (long)tune_i(a, tAr, NELEM(tAr), "ts_pieces_min");
+}
+extern "C" int r4d_cfg_ar_ts_fuse(const RadArgs* a) {
+    return TUNE(a, tAr, "ts_fuse");
+}
+extern "C" int r4d_cfg_ar_ts_duplex(const RadArgs* a) {
+    return TUNE(a, tAr, "ts_duplex");
 }
 extern "C" void r4d_cfg_topk(const RadArgs* a, R4dTopkCfg* out) {
     out->rc  = 0;                      /* derived from pt1 at issue; see the note at tTopk */

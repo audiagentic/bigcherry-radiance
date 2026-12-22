@@ -440,6 +440,11 @@ int  r4d_cfg_ar_tail(const RadArgs*);
 /* The four-rank exact one-shot's size, in elements, from which it takes the exact two-shot instead
  * (0: never); the all-reduce rows' `ts_min` axis. */
 long r4d_cfg_ar_ts_min(const RadArgs*);
+/* BC_VTP36_TS3P_ARGDECL (rad0032): the three-rank exact two-shot's `ts_pieces`, `ts_pieces_min`, `ts_fuse` and `ts_duplex` axes. */
+int  r4d_cfg_ar_ts_pieces(const RadArgs*);
+long r4d_cfg_ar_ts_pieces_min(const RadArgs*);
+int  r4d_cfg_ar_ts_fuse(const RadArgs*);
+int  r4d_cfg_ar_ts_duplex(const RadArgs*);
 /* The prefetch's workgroup count (the row's `nb` axis). */
 int  r4d_cfg_prefetch_nb(const RadArgs*);
 void r4d_cfg_topk   (const RadArgs*, struct R4dTopkCfg*);
