@@ -742,6 +742,36 @@ const std::vector<ConfigOpt>& config_opts() {
                 },
                 [](const Config& c) { /* BC_VTP14_N2_HELP */
                     return or_none(c.tp_ownership, "the even split"); }),
+        opt_custom("--pipelined-prefill", "MODE",
+                "BigCherry VTP14: pipeline a wide one-sequence prefill step\n"
+                "(all-reduces on the second lane): auto (default: the plugin's own\n"
+                "rule), on (any world of 2 or more), off",
+                [](const char*, const char* v, Config* c, ParseCtx*) {
+                    if      (!std::strcmp(v, "auto")) c->pipelined_prefill = 0;
+                    else if (!std::strcmp(v, "on"))   c->pipelined_prefill = 1;
+                    else if (!std::strcmp(v, "off"))  c->pipelined_prefill = 2;
+                    else { RAD_ERR("--pipelined-prefill takes auto, on or off, not '%s'", v); return false; }
+                    return true;
+                },
+                [](const Config& c) { /* BC_VTP14_PIPE_HELP */
+                    return std::string(c.pipelined_prefill == 1 ? "on" : c.pipelined_prefill == 2 ? "off" : "auto"); }),
+        opt_custom("--pipelined-prefill-min-rows", "N",
+                "BigCherry VTP14: the narrowest pipelined prefill step, at least\n"
+                "128 rows; 0 (default) is the plugin's own",
+                [](const char* f, const char* v, Config* c, ParseCtx*) {
+                    int64_t n = 0;
+                    if (!parse_int(f, v, 0, INT64_MAX, &n)) return false;
+                    /* Both pieces of a pipelined step are whole 64-row bands (pipe_rows), so at least 128. */
+                    if (n != 0 && n < 128) {
+                        RAD_ERR("--pipelined-prefill-min-rows: %lld is below 128 (0 is the plugin's own)", (long long)n);
+                        return false;
+                    }
+                    c->pipelined_prefill_min_rows = n;
+                    return true;
+                },
+                [](const Config& c) { /* BC_VTP14_PIPE_PARSE */
+                    return c.pipelined_prefill_min_rows ? num_s(c.pipelined_prefill_min_rows)
+                                                       : std::string("the plugin's own"); }),
         opt_custom("--p2p", "MODE",
                 "how the collectives reach the other cards: auto (default)\n"
                 "asks the driver, on requires peer access and stops without\n"

@@ -1232,6 +1232,9 @@ RadBuildCtx Engine::build_ctx(int rank, int64_t max_tok) const {
     bc.tp_wire_lossy = cfg_.tp_wire_exact ? 0 : 1;
     /* BC_VTP14_N2_BUILD_CTX: the ownership profile, or null for the even split. */
     bc.tp_ownership = cfg_.tp_ownership.empty() ? nullptr : cfg_.tp_ownership.c_str();
+    /* BC_VTP14_PIPE_BUILD_CTX */
+    bc.pipelined_prefill = cfg_.pipelined_prefill;
+    bc.pipelined_prefill_min_rows = cfg_.pipelined_prefill_min_rows;
     /* The engine always states the KV dtype. RAD_DT_INVALID (zero) remains valid in the ABI for
      * other callers and means the plugin's default. */
     bc.kv_dtype = cfg_.kv_cache_dtype == "i8" ? RAD_I8

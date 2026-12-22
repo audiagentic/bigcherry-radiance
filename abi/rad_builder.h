@@ -362,7 +362,15 @@ typedef struct RadBuildCtx {
      * null for the even division. An architecture that does not opt in refuses a profile.
      * Trailing and zero-defaulted. */
     const char* tp_ownership;
+
+    /* ---- BC_VTP14_PIPE_CTX (BigCherry rad0020) */
+    /* --pipelined-prefill: BC_PIPE_AUTO (0, the plugin's own rule), BC_PIPE_ON or BC_PIPE_OFF;
+     * --pipelined-prefill-min-rows: the narrowest pipelined step, 0 for the plugin's own.
+     * Trailing and zero-defaulted. */
+    int32_t pipelined_prefill;
+    int64_t pipelined_prefill_min_rows;
 } RadBuildCtx;
+enum { BC_PIPE_AUTO = 0, BC_PIPE_ON = 1, BC_PIPE_OFF = 2 };
 
 /* The most instances (engine ranks) one process holds at once; every slot is below it. */
 #define RAD_MAX_SLOTS 32
