@@ -266,6 +266,7 @@ struct Model {
      * cuts a step by, rewritten by every pipelined step from the pinned table `pipe_tbl` of
      * {0, pipe_rows(T), T} for every T, made once; and whether rank 0 has said it pipelines. */
     bool      pipe_on = false;
+    int64_t   pipe_min_rows = 0;   /* BC_VTP14_PIPE_FIELD: the narrowest pipelined step (rad0020) */
     rad_buf   b_pipe_cu = 0;
     int32_t*  pipe_tbl = nullptr;
     bool      pipe_tbl_tried = false;
@@ -1270,7 +1271,14 @@ static int declare_trunk(RadBuilder* b, const RadModelMeta* meta, const RadBuild
      * bounds, so those leave the sharing pool (Ctx::lane1_; the drafter taps are copied on the
      * first lane, pipe_taps); the bounds also because no declared op reads them, which would leave
      * a transient dead before the kernels that take them raw. */
-    m.pipe_on = g.world == 2 && g.max_tok >= kPipeMinRows && !m.b_proj_on &&
+    /* BC_VTP14_PIPE_MODE (rad0020): --pipelined-prefill. auto is upstream's two ranks, and also
+     * three ranks under --tp-ownership; on is any world of two or more; off never. The narrowest
+     * step is --pipelined-prefill-min-rows, or kPipeMinRows. */
+    m.pipe_min_rows = ctx->pipelined_prefill_min_rows > 0 ? ctx->pipelined_prefill_min_rows : kPipeMinRows;
+    const bool pipe_want = ctx->pipelined_prefill == BC_PIPE_OFF ? false
+                         : ctx->pipelined_prefill == BC_PIPE_ON ? g.world >= 2
+                         : (g.world == 2 || (g.world == 3 && g.tp_owned));
+    m.pipe_on = pipe_want && g.max_tok >= m.pipe_min_rows && !m.b_proj_on &&
                 m.relay_layer < 0;
     if (m.pipe_on) {
         RAD_ARCH_TRY(rad_buf_concurrent(b, m.b_x));
@@ -1848,7 +1856,7 @@ static void pipe_hand(void* u, int64_t r0, int64_t n) {
  * step replays the same copy. */
 static const int32_t* pipe_ready(RadCtx* c, const RadBatch* batch, Model& m, bool* failed) {
     const int64_t T = batch->n_tok;
-    if (!m.pipe_on || !m.b_pipe_cu || T < kPipeMinRows || T > m.g.max_tok ||
+    if (!m.pipe_on || !m.b_pipe_cu || T < m.pipe_min_rows || T > m.g.max_tok || /* BC_VTP14_PIPE_READY */
         batch->phase != RAD_PHASE_PREFILL)
         return nullptr;
     /* A prefill step wide enough that runs serially says why, once, so a deployment that never
@@ -1919,7 +1927,7 @@ static void step_pipelined(RadCtx* c, const RadBatch* batch, Model& m, const int
         if (g.rank == 0)
             fprintf(stderr, "radiance: qwen35: prefill steps of one sequence from %lld rows are "
                             "pipelined: two pieces, block boundaries on the second lane\n",
-                    (long long)kPipeMinRows);
+                    (long long)m.pipe_min_rows); /* BC_VTP14_PIPE_NOTE_ROWS */
     }
 
     RAD_ISSUE(c, m.op_embed,

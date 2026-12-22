@@ -1090,6 +1090,10 @@ struct Config {
      * back. */
     /* BC_VTP14_N2_CONFIG: --tp-ownership, an asymmetric ownership profile; empty is the even split. */
     std::string tp_ownership;
+    /* BC_VTP14_PIPE_CONFIG: --pipelined-prefill auto|on|off (0|1|2) and its narrowest step, 0 the
+     * plugin's own. */
+    int     pipelined_prefill = 0;
+    int64_t pipelined_prefill_min_rows = 0;
     int   p2p = RAD_P2P_AUTO;         /* --p2p auto|on|off */
     /* BC_VTP14_N1_CONFIG: --rank-devices, rank i on the i-th card (canonical PCI addresses).
      * Empty: radiance's own device choice, one architecture. */
