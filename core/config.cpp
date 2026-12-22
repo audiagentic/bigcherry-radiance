@@ -3,6 +3,7 @@
  * and the operator's to make; re-optimising it quietly would make benchmarks irreproducible
  * (spec §6).
  */
+#include "cache_method.h"
 #include "rad_core.h"
 #include "mem/packed_kv.h"
 #include "bc_prefill_governor.h" /* BC_VTP42_GOV_INCLUDE */
@@ -1038,6 +1039,21 @@ const std::vector<ConfigOpt>& config_opts() {
                 "                                    a different container of the same architecture, vocabulary\n"
                 "                                    and KV/state layout (default off)",
                 &Config::handoff_mixed_quant),
+
+        opt_custom("--kv-cache-method", "NAME",
+                "which entries the host KV tier copies and gives up, and which\n"
+                "                                    leave VRAM: copy-all (default) or overlap",
+                [](const char*, const char* v, Config* c, ParseCtx*) {
+                    if (!bc::kv_cache::is_cache_method(v)) {
+                        RAD_ERR("--kv-cache-method takes %s, not '%s'", bc::kv_cache::cache_method_list().c_str(), v);
+                        return false;
+                    }
+                    c->kv_cache_method = v;
+                    return true;
+                },
+                [](const Config& c) {
+                    return c.kv_cache_method.empty() ? std::string(bc::kv_cache::kDefaultCacheMethod) : c.kv_cache_method;
+                }),
 
         opt_custom("--lora", "ADAPTER",
                 "NAME=PATH: serve a LoRA adapter beside the base model\n"

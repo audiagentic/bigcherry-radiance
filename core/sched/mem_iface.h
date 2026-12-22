@@ -244,6 +244,8 @@ struct IPrefixCache {
         return lookup(r, nullptr, cap);
     }
     virtual const std::vector<int32_t>& cached_groups() const = 0;
+    /* An admitted request adopted the entries covering tokens [r.cache_counted, r.n_cached). */
+    virtual void note_adopted(const Request&) {}
     /* The drafter's refill window (Scheduler::init): retention keeps a snapshot that deep below a
      * session's tip, so a refill-capped hit has one to end on (PrefixCache::set_drafter_floor). */
     virtual void set_drafter_floor(int64_t) {}
@@ -264,6 +266,9 @@ struct IPrefixCache {
      * whose blocks are shorter than the entry (PrefixCache::blocks_per_entry). Returns the number
      * of entries freed. */
     virtual int64_t trim(int64_t n_entries) = 0;
+    /* The free blocks the scheduler keeps in reserve for a cached group (trim_prefix_cache): the near-term demand a
+     * cache method may want copied ahead. */
+    virtual void note_reserve(int32_t /*group*/, int64_t /*blocks*/) {}
     /* Like trim(), sparing entries on the first `n_tokens` of `r` (prompt ++ output) so a
      * post-publish reserve trim cannot evict unshared head blocks of the chain just published. */
     virtual int64_t trim_sparing(const Request& /*r*/, int64_t /*n_tokens*/, int64_t n_entries) {
@@ -679,7 +684,7 @@ struct PCBinding final : IPrefixCache {
         const int64_t need = (int64_t)want.size() - m->restore_room();
         if (need <= 0) return want;
         const int64_t k = m->trim_for(r.prompt, mm_, need);
-        if (k < need && flush_fn && flush_fn()) (void)m->trim_for(r.prompt, mm_, need - k);
+        if (k < need && flush_for(need - k, true)) (void)m->trim_for(r.prompt, mm_, need - k);
         /* Landing copies may have moved records; take the chain again against the room made. */
         if (whole_only) {
             want = eligible(INT64_MAX, nullptr);   /* BC_RSC26_HOST_TOKENS_P2 */
@@ -693,7 +698,18 @@ struct PCBinding final : IPrefixCache {
         return want;
     }
     void begin_step() override { m->begin_step(); }
-    void retire_ckpt_slot(int32_t slot) override { m->retire_ckpt_slot(slot); }
+    void note_adopted(const Request& r) override {
+        media_keys(r, &mm_, salt_id);
+        m->note_adopted(sequence_tokens(r), mm_, r.cache_counted, r.n_cached);
+    }
+    /* prompt ++ output: after a preemption the recompute's hit reaches into the output. */
+    static std::vector<int32_t> sequence_tokens(const Request& r) {
+        std::vector<int32_t> toks;
+        toks.reserve(r.prompt.size() + r.output.size());
+        toks.insert(toks.end(), r.prompt.begin(), r.prompt.end());
+        toks.insert(toks.end(), r.output.begin(), r.output.end());
+        return toks;
+    }
     void hold(const Request& r) override {
         media_keys(r, &mm_, salt_id);
         m->hold(r.id, r.prompt, mm_);
@@ -706,25 +722,32 @@ struct PCBinding final : IPrefixCache {
      * prompt alone would stop hitting at the first assistant token. */
     int insert(const Request& r, const std::vector<std::vector<int32_t>>& blocks,
                int64_t n_tokens) override {
-        std::vector<int32_t> toks;
-        toks.reserve(r.prompt.size() + r.output.size());
-        toks.insert(toks.end(), r.prompt.begin(), r.prompt.end());
-        toks.insert(toks.end(), r.output.begin(), r.output.end());
+        const std::vector<int32_t> toks = sequence_tokens(r);
         if (n_tokens > (int64_t)toks.size()) n_tokens = (int64_t)toks.size();
         /* r.id is the session, the same id reserve_checkpoint keys its snapshots by.
          * The slot rides along so the session row knows which adapter answered last. */
         media_keys(r, &mm_, salt_id);
-        return m->insert(r.id, toks, mm_, blocks, n_tokens, r.session_label, r.lora_slot);
+        return m->insert(r.id, toks, mm_, blocks, n_tokens, r.session_label, r.lora_slot, r.cache_counted);
     }
     /* Installed by the engine when the idle tiers are on: lands every pending host copy now and
      * returns whether any landed. Runs on the step thread under the scheduler's lock. */
     std::function<bool()> flush_fn;
+    /* flush_fn for `need` entries of room (PrefixCache::set_demand). */
+    bool flush_for(int64_t need, bool restore) {
+        if (!flush_fn) return false;
+        m->set_demand(need, restore);
+        struct End {
+            decltype(m) cache;
+            ~End() { cache->set_demand(0, false); }
+        } end{ m };
+        return flush_fn();
+    }
     /* Under pressure, first drop entries whose host copy has landed (trim), then land pending
      * copies and trim again. Only the rest is erased; with tiers on, an erase is warned about,
      * since a later turn will prefill that conversation again. */
     int64_t evict(int64_t n) override {
         int64_t k = m->trim(n);
-        if (k < n && flush_fn && flush_fn()) k += m->trim(n - k);
+        if (k < n && flush_for(n - k, false)) k += m->trim(n - k);
         if (k >= n) return k;
         const int64_t before = m->stats().evictions;
         k += m->evict_lru(n - k);
@@ -742,6 +765,7 @@ struct PCBinding final : IPrefixCache {
         return k;
     }
     int64_t trim(int64_t n) override { return m->trim(n); }
+    void note_reserve(int32_t group, int64_t blocks) override { m->note_reserve(group, blocks); }
     int64_t trim_sparing(const Request& r, int64_t n_tokens, int64_t n) override {
         if (n <= 0 || n_tokens <= 0) return m->trim(n);
         const size_t total = r.prompt.size() + r.output.size();

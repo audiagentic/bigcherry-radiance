@@ -125,6 +125,8 @@ struct Engine::Rank {
 struct TierPump {
     std::vector<TierJob> copy;
     std::vector<int>     copy_st;    /* per rank: 0 in flight, 1 landed, negative failed */
+    uint64_t             issued_ns = 0;
+    bool                 saving = false; /* the stop before a save: copy what lives only in VRAM */
     int64_t              max_copy = 0;
     int                  slow_budget = 0;   /* capacity drops one plan may make */
 };

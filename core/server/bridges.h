@@ -219,12 +219,18 @@ public:
         const IdleTiers::Stats& s = tiers_->stats();
         c.to_host = s.to_host; c.dropped = s.dropped; c.promoted = s.promoted;
         c.host_drops = s.host_drops; c.failures = s.failures;
+        if (tiers_->host_on()) c.cache_method = tiers_->method().name();
         c.held_back = s.held_back;
         c.rebind_lost = s.rebind_lost;   /* BC_RSC26_REBIND_LOST_ADAPTER */
         c.verify_checked = s.verify_checked; c.verify_failed = s.verify_failed;   /* BC_RSC26_TIER_VERIFY_ADAPTER */
         c.host_bytes = s.host_bytes;
         c.restores = s.restores; c.restore_ns = s.restore_ns;
         c.flushes = s.flushes; c.flush_ns = s.flush_ns;
+        c.copy_batches = s.copy_batches; c.copy_ns = s.copy_ns; c.copy_ns_max = s.copy_ns_max;
+        c.copy_bytes = s.copy_bytes; c.front_clean = s.front_clean; c.front_unclean = s.front_unclean;
+        c.paced = s.paced;
+        c.issued_idle = s.issued[0]; c.issued_prefill = s.issued[1]; c.issued_decode = s.issued[2];
+        c.issued_unknown = s.issued[3]; c.issued_flush = s.issued[4];
         c.ck_bytes = tiers_->ckpt_bytes();
         c.ck_slots = tiers_->ckpt_slots();
         c.host_on = tiers_->host_on();

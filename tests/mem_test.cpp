@@ -8422,7 +8422,8 @@ TEST(the_vram_budget_never_grants_more_than_the_card) {
 
 TEST(vram_budget_kv_zero_dense_offload_gets_1mib_kv_pool) {
     constexpr int64_t MiB = 1 << 20;
-    constexpr int64_t GiB = 1024 * MiB;
+    /* A sixteenth of a GiB: the host backend really allocates the pools, and 31 GiB does not fit a CI runner. */
+    constexpr int64_t GiB = 64 * MiB;
     for (const char* pl : { "layer_offload", "auto" }) {
         Config c = derive_config();
         c.placement = pl;
@@ -8440,7 +8441,7 @@ TEST(vram_budget_kv_zero_dense_offload_gets_1mib_kv_pool) {
         CHECK_EQ(rc, RAD_OK);
         CHECK_EQ(c.vram_kv_mib, 1ll);
         CHECK_EQ(c.vram_weights_mib, (b.claimable + MiB - 1) / MiB);
-        CHECK(has(err, "38.00 GiB"));
+        CHECK(has(err, "2.38 GiB"));
 
         Pools p;
         CHECK_OK(configure_pools(p, c, /*vram_capacity=*/0));
@@ -8688,6 +8689,8 @@ struct TierRun {
                 ++seen["restored"];
             }
         }
+        /* As the engine does after the rebinds: a failed promotion's subtree leaves the index. */
+        x.f.pc.settle();
     }
 
     bool check() {
@@ -8796,6 +8799,7 @@ struct TierRun {
             x.t.plan(1 + (int)r.below(4), &jobs);
             what = fmt("capacity plan %zu", jobs.size());
             for (TierJob& j : jobs) { x.t.report(j, true); ++seen["host drop"]; }
+            x.f.pc.settle();   /* as the engine does after a capacity pass */
         } else if (k < 67) {
             what = "drop_clean";
             seen["dropped"] += x.f.pc.drop_clean();
@@ -9167,8 +9171,83 @@ TEST(sweep_dead_leaves_a_shared_prefix_and_a_live_sequence_alone) {
     const auto c = tok_run(33000, 320);
     publish_hybrid(y, 3, c, { 320 });                  /* sequence 3 still holds its blocks */
     y.f.pc.drop_offdevice(chain_of(c)[19]);            /* as if the host tier lost the end */
+    y.f.pc.settle();
     CHECK_EQ(y.f.pc.sweep_dead(), 0);
     CHECK_EQ(y.f.pc.size(), 19ll);
+}
+
+/* Prefix closure (RSC30): a snapshot a pass is reading or writing outlives the entry it sits on. Removing the entry
+ * takes it out of lookup's reach at once; its slot goes back when the step ends, or after the save lands. */
+TEST(a_snapshot_in_use_outlives_its_removed_prefix_until_the_step_ends) {
+    for (const bool handed_out : { true, false }) {
+        TierFixture x;
+        CHECK_OK(x.build(/*with_linear=*/true, /*ckpt_slots=*/8));
+        x.f.pc.set_policy(std::make_unique<KeepAll>());
+        const auto a = tok_run(36000, 336);
+        publish_hybrid(x, 1, a, { 128 });
+        x.f.kv.free_sequence(1);
+        const std::vector<BlockHash> hs = chain_of(a);
+        const int64_t free0 = x.f.kv.free_checkpoint_slots();
+        int32_t slot = -1;
+        if (handed_out) {
+            ckpt_at(x.f, 1, hs, 256);
+            x.f.pc.begin_step();
+            CHECK_EQ(x.f.pc.lookup(a, {}).n_linear_tokens, 256);   /* handed to this step's pass */
+        } else {
+            CHECK_OK(x.f.pc.reserve_checkpoint(1, 256, hs[256 / 16 - 1], &slot));   /* its save is pending */
+        }
+        SessionRelease out;
+        CHECK_OK(x.f.pc.release_session(std::string(), 1, /*keep_tokens=*/144, &out));
+        CHECK_EQ(out.snapshots, 0ll);                  /* the one at 256 is in use */
+        CHECK(!x.f.pc.indexed(hs[15]));
+        CHECK_EQ(x.f.pc.lookup(a, {}).n_linear_tokens, 128);   /* out of reach already */
+        if (!handed_out) x.f.pc.commit_checkpoint(hs[15]);     /* the save lands after the removal */
+        CHECK_EQ(x.f.kv.free_checkpoint_slots(), free0 - 1);
+        x.f.pc.begin_step();
+        CHECK(x.f.pc.checkpoints(1) == (std::vector<int64_t>{ 128 }));
+        CHECK_EQ(x.f.kv.free_checkpoint_slots(), free0);
+        CHECK_EQ(x.f.pc.lookup(a, {}).n_linear_tokens, 128);
+    }
+}
+
+/* A snapshot in use when its prefix goes is dead: publishing the same key again before the step ends does not bring
+ * it back, nor does its save landing after. clear() treats one in use the same way. */
+TEST(a_dead_snapshot_stays_dead_when_its_key_is_published_again) {
+    for (int how = 0; how < 3; ++how) {   /* 0 handed out, 1 save pending, 2 handed out and the cache cleared */
+        TierFixture x;
+        CHECK_OK(x.build(/*with_linear=*/true, /*ckpt_slots=*/8));
+        x.f.pc.set_policy(std::make_unique<KeepAll>());
+        const auto a = tok_run(37000, 336);
+        publish_hybrid(x, 1, a, { 128 });
+        x.f.kv.free_sequence(1);
+        const std::vector<BlockHash> hs = chain_of(a);
+        const int64_t free0 = x.f.kv.free_checkpoint_slots();
+        int32_t slot = -1;
+        if (how == 1) {
+            CHECK_OK(x.f.pc.reserve_checkpoint(1, 256, hs[256 / 16 - 1], &slot));
+        } else {
+            ckpt_at(x.f, 1, hs, 256);
+            x.f.pc.begin_step();
+            CHECK_EQ(x.f.pc.lookup(a, {}).n_linear_tokens, 256);
+        }
+        if (how == 2) {
+            x.f.pc.clear();
+        } else {
+            SessionRelease out;
+            CHECK_OK(x.f.pc.release_session(std::string(), 1, /*keep_tokens=*/144, &out));
+        }
+        CHECK(!x.f.pc.indexed(hs[15]));
+        publish(x.f, 2, a, 320);                       /* the same chain again, recomputed */
+        x.f.kv.free_sequence(2);
+        CHECK(x.f.pc.indexed(hs[15]));
+        if (how == 1) x.f.pc.commit_checkpoint(hs[15]);   /* the old save lands after */
+        CHECK(x.f.pc.lookup(a, {}).n_linear_tokens < 256);   /* not the dead state */
+        int32_t again = -1;
+        CHECK_EQ(x.f.pc.reserve_checkpoint(2, 256, hs[15], &again), RAD_E_FULL);   /* nor its slot, this step */
+        x.f.pc.begin_step();
+        CHECK_EQ(x.f.kv.free_checkpoint_slots(), free0 + (how == 2 ? 1 : 0));
+        CHECK(x.f.pc.lookup(a, {}).n_linear_tokens < 256);
+    }
 }
 
 /* Intact hybrid conversations whose deepest snapshot sits below the tip have unusable
@@ -9215,13 +9294,18 @@ TEST(sweep_dead_catches_interior_block_eviction) {
     const auto a = tok_run(38000, 320);                /* 20 blocks */
     publish_hybrid(x, 1, a, { 80, 160, 320 });         /* checkpoints at blocks 5, 10, 20 */
     x.f.kv.free_sequence(1);
+    const int64_t free_before = x.f.kv.spare_tokens();
     x.f.pc.drop_offdevice(chain_of(a)[7]);             /* interior gap at block 7 */
-    CHECK_EQ(x.f.pc.size(), 19ll);
+    CHECK_EQ(x.f.pc.size(), 20ll);                     /* recorded; settle() removes */
+    /* Block 7 takes everything chained after it (13 entries) and the two deepest snapshots. */
+    CHECK_EQ(x.f.pc.settle(), 13);
+    CHECK_EQ(x.f.pc.size(), 7ll);
 
-    /* Blocks 8..19 (12 unreachable past gap) + blocks 5..6 (2 past resume=5) = 14 reclaimed. */
-    CHECK_EQ(x.f.pc.sweep_dead(), 14);
+    /* Blocks 5..6 are past resume=5. */
+    CHECK_EQ(x.f.pc.sweep_dead(), 2);
     CHECK_EQ(x.f.pc.stats().ckpt_dead, 2ll);           /* snapshots at 160 and 320 retired */
-    CHECK_EQ(x.f.pc.stats().drop[kDropVram][kDropDead], 14ll);
+    CHECK_EQ(x.f.pc.stats().drop[kDropVram][kDropDead], 2ll);
+    CHECK(x.f.kv.spare_tokens() > free_before);
     CHECK_EQ(x.f.pc.size(), 5ll);
     const CacheHit h = x.f.pc.lookup(a, {});
     CHECK_EQ(h.n_attn_tokens, 80);
@@ -9229,6 +9313,48 @@ TEST(sweep_dead_catches_interior_block_eviction) {
     REQUIRE_EQ(x.t.sessions().size(), 1u);
     CHECK_EQ(x.t.sessions()[0].n_tokens, 80);
     CHECK_EQ(x.f.pc.sweep_dead(), 0);
+}
+
+/* The tiers give up a host-only entry and tell the cache, which removes it at settle(): until then nothing
+ * past it is served, and afterwards its subtree and the host slots are gone. */
+TEST(a_dropped_host_entry_serves_nothing_past_it_and_settle_frees_its_subtree) {
+    TierFixture x;
+    CHECK_OK(x.build());
+    const auto a = tok_run(38700, 336);
+    publish(x.f, 1, a, 320);                           /* twenty 16-token blocks */
+    x.f.kv.free_sequence(1);
+    CHECK_EQ(copy_now(x.t).size(), 20u);
+    CHECK_EQ(x.f.pc.drop_clean(), 20);
+    CHECK_EQ(x.t.arena().used_slots(), 20);
+    CHECK_EQ((int64_t)x.f.pc.restorable_from(a, {}).size(), 20ll);
+
+    const BlockHash gone = chain_of(a)[7];
+    x.t.forget(gone);
+    x.f.pc.drop_offdevice(gone);
+
+    /* Before settle(): still indexed. A restore still lists what lies past the dropped entry, and even with all
+     * of it brought back the hit stops at the gap. */
+    CHECK_EQ(x.f.pc.size(), 20ll);
+    CHECK_EQ(x.f.pc.lookup(a, {}).n_attn_tokens, 0);
+    const std::vector<BlockHash> listed = x.f.pc.restorable_from(a, {});
+    CHECK_EQ((int64_t)listed.size(), 19ll);
+    for (const BlockHash& k : listed) {
+        TierJob j;
+        REQUIRE(x.t.plan_promote(k, &j));
+        int32_t b = -1;
+        CHECK_OK(x.f.kv.reserve_block(G_FULL, &b));
+        j.started = true;
+        j.blocks = { b };
+        x.t.report(j, true, rad_mono_ns());
+        CHECK_OK(x.f.pc.rebind(k, j.blocks));
+    }
+    CHECK_EQ(x.f.pc.lookup(a, {}).n_attn_tokens, 7 * 16);
+    const int64_t spare = x.f.kv.spare_tokens();
+
+    CHECK_EQ(x.f.pc.settle(), 13);
+    CHECK_EQ(x.f.pc.size(), 7ll);
+    CHECK(x.f.kv.spare_tokens() > spare);              /* the restored blocks past the gap went back */
+    CHECK_EQ(x.f.pc.lookup(a, {}).n_attn_tokens, 7 * 16);
 }
 
 /* Intact tail reclamation respects shared prefixes (owners > 1), live sequences, held waiting
@@ -9292,6 +9418,7 @@ TEST(sweep_dead_intact_tail_respects_shared_live_held_and_promoting_blocks) {
         TierJob j1;
         REQUIRE(x.t.plan_promote(ch[1], &j1));
         x.f.pc.drop_offdevice(ch[2]);                  /* reach = 2, resume = 0 */
+        CHECK_EQ(x.f.pc.settle(), 1);
         CHECK_EQ(x.f.pc.sweep_dead(), 0);
         CHECK(!x.t.doomed(ch[1]));
     }
