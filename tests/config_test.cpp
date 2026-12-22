@@ -733,6 +733,7 @@ const std::map<std::string, std::vector<std::string>>& legal_values() {
         { "--checkpoint-policy", { "tip-only" } },
         { "--checkpoint-dtype", { "bf16" } },
         { "--prefix-resume", { "nearest" } },
+        { "--kv-tier-verify", { "sample" } },   /* BC_RSC26_TIER_VERIFY_CONFIG_TEST */
         { "--num-speculative-tokens", { "2" } }, { "--spec-ngram", { "4" } },
         { "--spec-ngram-min", { "1" } }, { "--spec-ngram-max", { "6" } },
         { "--draft-window", { "fixed" } }, { "--draft-short-from", { "4" } },
