@@ -378,6 +378,15 @@ inline int AttnGatedQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l
         const LinearBF16 out = decl_linear_bf16(b, g, nm.f("blk.%d.attn_output.weight", l),
                                                 {g.n_embd, q_dim}, RAD_SHARD_COL, grp_layer(l));
         o.w = out.w; o.bf16 = true; o.N = g.n_embd; o.K = q_dim;
+        /* BC_VTP14_N2_ATTN_SPANS: --tp-ownership. Each query head's gate rows sit beside it (2 * head_dim
+         * rows a head), and each rank's query heads share its own KV heads. */
+        if (g.tp_owned) {
+            const int64_t qlo = g.own_q_lo * g.head_dim, klo = g.own_kv_lo * g.head_dim;
+            RAD_ARCH_TRY(rad_weight_shard_span(b, qg.w, 2 * qlo, 2 * (qlo + q_dim)));
+            RAD_ARCH_TRY(rad_weight_shard_span(b, kp.w, klo, klo + kv_dim));
+            RAD_ARCH_TRY(rad_weight_shard_span(b, vp.w, klo, klo + kv_dim));
+            RAD_ARCH_TRY(rad_weight_shard_span(b, o.w, qlo, qlo + q_dim));
+        }
         RAD_ARCH_TRY(nq_h.declare(b, g, w_norm, fold ? w.h.x : w.x, w.h, g.n_embd,
                                   fold ? w.x : 0, 0, ar_in));
         qg.op = rw(b, RAD_OP(b, "gemm_nt",
