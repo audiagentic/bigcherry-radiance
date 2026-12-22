@@ -77,6 +77,9 @@ static int rad_ar_caught(const char* who, const char* what, int code = RAD_E_DEV
 
 /* ------------------------------------------------------------------ the rendezvous */
 
+#ifdef RAD_AR_BC_SHARED_rad0017 /* BC_VTP14_N3_INCLUDE */
+#include "bc_ar_share.h"
+#endif
 namespace {
 
 struct Rendezvous {
@@ -91,6 +94,9 @@ struct Rendezvous {
     /* Each rank's card's link, which the eight-rank two-shot's weights are derived from. */
     RAD_AR_LINK_T ar8_link[RAD_AR_SYM(MAX_RANKS)];
     int  failed = 0;
+#ifdef RAD_AR_BC_SHARED_rad0017 /* BC_VTP14_N3_OWNER */
+    int  owner = 0;
+#endif
     int  failed_epoch = -1;
 };
 
@@ -103,6 +109,9 @@ std::mutex                                       g_rv_mu;
 std::map<long long, std::unique_ptr<Rendezvous>> g_rvs;
 
 Rendezvous& rv_for(long long group) {
+#ifdef RAD_AR_BC_SHARED_rad0017 /* BC_VTP14_N3_SHARED_RV */
+    if (Rendezvous* shared = bc_ar_shared_rv<Rendezvous>(group)) return *shared;
+#endif
     std::lock_guard<std::mutex> lk(g_rv_mu);
     std::unique_ptr<Rendezvous>& r = g_rvs[group];
     if (!r) r.reset(new Rendezvous());
@@ -122,6 +131,9 @@ int rv_barrier_impl(Rendezvous& rv, int rank, int world) {
     const uint32_t bit = 1u << (unsigned)rank;
     const uint32_t all = (1u << (unsigned)world) - 1u;
     std::unique_lock<std::mutex> lk(rv.m);
+#ifdef RAD_AR_BC_SHARED_rad0017 /* BC_VTP14_N3_POISON */
+    if (rv.failed) return RAD_E_STATE;
+#endif
     const int e = rv.epoch;
     rv.arrived_mask |= bit;
     if (rv.arrived_mask == all) {
@@ -133,6 +145,9 @@ int rv_barrier_impl(Rendezvous& rv, int rank, int world) {
         rv.cv.notify_all();
         return bad ? RAD_E_STATE : RAD_OK;
     }
+#ifdef RAD_AR_BC_SHARED_rad0017 /* BC_VTP14_N3_WAIT */
+    return bc_ar_rv_wait(rv, lk, e, world, bit);
+#endif
     const bool ok = rv.cv.wait_for(lk, std::chrono::seconds(60),
                                    [&] { return rv.epoch != e; });
     /* A rank that gave up takes its arrival back: a peer that failed before arriving would
@@ -495,6 +510,10 @@ constexpr long kLocpackScaleDiv = 32;
  * difference on a 5120-wide residual is 40 MiB a slot. */
 constexpr long long kSlotCapBytes = 4LL << 20;
 
+#ifdef RAD_AR_BC_SHARED_rad0017 /* BC_VTP14_N3_FREE_DECL */
+void free_allocs(ArInst* in);
+
+#endif
 /* Build the world. `max_numel` is the largest message any launch on this instance carries.
  *
  * One sizing rule for the whole family: a slot holds a full message. The one-shots need exactly
@@ -720,6 +739,9 @@ int build(ArInst* in, int rank, int world, long long max_numel, int dtype_code, 
 #endif
     {
         std::lock_guard<std::mutex> lk(rv.m);
+#ifdef RAD_AR_BC_SHARED_rad0017 /* BC_VTP14_N3_PUBLISH */
+        if (const int rc_ = bc_ar_before_publish(rv, in, dev, free_allocs)) return rc_;
+#endif
         rv.scratch[rank] = sc;
         rv.flags[rank]   = fl;
         rv.seq[rank]     = sq;
@@ -837,6 +859,10 @@ int acquire(const CacheKey& k, ArInst** out, int row_window = 0, int model_windo
 #else
     int rc = build(in, k.rank, k.world, k.numel, k.dtype, k.host, k.whole, row_window,
                    model_window);
+#endif
+#ifdef RAD_AR_BC_SHARED_rad0017 /* BC_VTP14_N3_FAILED_RANK */
+    if (rc != RAD_OK) return bc_ar_build_failed(rv_for(k.group), in, rc, free_allocs);
+    bc_ar_build_done<ArInst>();
 #endif
     if (rc != RAD_OK) { free_allocs(in); delete in; return rc; }
     {

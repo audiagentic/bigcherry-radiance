@@ -15,6 +15,7 @@
 #include "mm/media.h"
 
 #include "build/startup.h"
+#include "plugin/bc_shared_slot.h" /* BC_VTP14_N3_RETIRE_INCLUDE */
 #include "build/rad_build.h"
 #include "device/device.h"
 #include "format/radfile.h"
@@ -1260,6 +1261,8 @@ Engine::~Engine() {
                       r->index, rad_dev_last_error());
             r->ctx.shutdown();
         }
+        // BC_VTP14_N3_RETIRE: rank workers have joined, and the library and devices are still live.
+        bc_shared_slot_retire_owner(owner_);
         if (cards_claimed_) {
             const std::vector<int> cards = rank_devices();
             (void)rad_dev_cards_claim(cards.data(), (int)cards.size(), 0);

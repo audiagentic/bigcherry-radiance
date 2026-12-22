@@ -19,6 +19,8 @@
 #define RAD_AR_CFG_T    R4dArCfg
 #define RAD_AR_EXTENDED 1
 
+#define RAD_AR_BC_SHARED_rad0017 1 /* BC_VTP14_N3_SELECT */
+
 #include "rad_ar_entry.h"
 
 int r4d_ihc_junction_args(const RadArgs* a, r4d_ihc::R4dIhcJunction* o);

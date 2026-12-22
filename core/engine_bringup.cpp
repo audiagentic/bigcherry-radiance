@@ -20,6 +20,7 @@
 
 #include "build/startup.h"
 #include "plugin/bc_rank_devices.h" /* BC_VTP14_N1_ENGINE_INCLUDE */
+#include "plugin/bc_shared_slot.h" /* BC_VTP14_N3_ENGINE_INCLUDE */
 #include "plugin/bc_rank_engine.h"
 #include "format/tunecache.h"
 #include "build/rad_build.h"
@@ -3480,6 +3481,15 @@ int Engine::start() {
         if (bc_rank_collectives_agree(colls, &why) != RAD_OK) {
             RAD_ERR("--rank-devices: the ranks' collectives differ: %s", why.c_str());
             return RAD_E_STATE;
+        }
+        /* BC_VTP14_N3_ENGINE_RECEIPT: which libraries met at the shared all-reduce rendezvous. */
+        {
+            std::string users;
+            const std::string k = "libr4d.ar.rendezvous/v2/group=" + std::to_string(slot_base_);
+            for (const std::string& u : bc_shared_slot_users(k))
+                    users += (users.empty() ? "" : ", ") + u;
+            RAD_INFO("rank receipt: all-reduce rendezvous shared by %s",
+                     users.empty() ? "no library (no all-reduce was initialised)" : users.c_str());
         }
     }
     {
