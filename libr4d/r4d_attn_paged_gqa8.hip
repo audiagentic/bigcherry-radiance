@@ -121,7 +121,7 @@ using std::max;
 // a->splits > 1 with a->scratch set is the KV split (r4d_attn_prefill_split.h): segments in the
 // scratch, then the merge. Head_dim 256 and 128 entries set it (their rows declare the scratch);
 // the 64 leg has no split instance and always runs the plain form, unchanged.
-template <int HEAD_DIM, int OPT, int KVP>
+template <int HEAD_DIM, int OPT, int KVP, RadKVLayout Layout = RAD_KVQ_NONE>
 static int g8_prefill_launch(const R4DArgs* a, hipStream_t s) {
     if (a->head_dim != HEAD_DIM || a->block_size != G8_BLOCK_SIZE) return -1;
     if (a->q_heads / a->kv_heads != G8_GQA) return -2;
@@ -139,7 +139,7 @@ static int g8_prefill_launch(const R4DArgs* a, hipStream_t s) {
     if constexpr (CAN_SPLIT) {
         if (split_form) {
             hipLaunchKernelGGL((r4d_attn_prefill_kernel<G8_P_NWARPS, G8_P_TILE, HEAD_DIM, G8_GQA,
-                                                        G8_BLOCK_SIZE, KVP, OPT | O_PSPLIT>),
+                                                        G8_BLOCK_SIZE, KVP, OPT | O_PSPLIT, 0, Layout>),
                                grid, dim3(G8_P_NWARPS * 32), 0, s, *a);
             CHK8();
             return r4d_prefill_combine<HEAD_DIM, G8_D_JPB, G8_D_VECMIN, (OPT & O_I4R) ? 1 : 0>(
@@ -147,7 +147,7 @@ static int g8_prefill_launch(const R4DArgs* a, hipStream_t s) {
         }
     }
     hipLaunchKernelGGL((r4d_attn_prefill_kernel<G8_P_NWARPS, G8_P_TILE, HEAD_DIM, G8_GQA,
-                                                G8_BLOCK_SIZE, KVP, OPT>),
+                                                G8_BLOCK_SIZE, KVP, OPT, 0, Layout>),
                        grid, dim3(G8_P_NWARPS * 32), 0, s, *a);
     CHK8();
     return 0;
@@ -275,7 +275,7 @@ static int g8_usel_emit(const R4DArgs* a, RadStream stream) {
 }
 #endif
 
-template <int HEAD_DIM, int KVP, int XOPT = 0>
+template <int HEAD_DIM, int KVP, int XOPT = 0, RadKVLayout Layout = RAD_KVQ_NONE>
 /* Two dispatches: the attention kernel and the split-KV combine. R4DArgs is passed by value (184
  * bytes) like any other kernel argument. Non-null `gq` adds the output gate and quantiser to the
  * combine (attn_paged_gate_quant; R4DGateQuant in r4d_attn_decode_h256_gqa6.hip). `XOPT` adds
@@ -321,7 +321,7 @@ static int g8_decode_launch(const R4DArgs* a, RadStream stream,
     const bool chain = a->chain && (!gq || G8_GQA != 12 || r4d_chain_rows_ok(r4d_q_total(*a)));
 #define G8_LAUNCH_K(K_, NW, OPT_)                                                              \
     emit_rc = R4D_EMIT(stream, (K_<NW, G8_D_TILE, HEAD_DIM, G8_GQA, G8_BLOCK_SIZE, KVP,        \
-                                   G8_D_OPT | OPT_ | XOPT>),                                   \
+                                   G8_D_OPT | OPT_ | XOPT, 0, Layout>),                                   \
                        dim3(splits, a->kv_heads, a->num_seqs), dim3(NW * 32), 0, *a, splits)
 #define G8_LAUNCH(NW, OPT_)                                                                    \
     do { if (chain) G8_LAUNCH_K(r4dchain_attn_decode, NW, OPT_);                            \
@@ -749,11 +749,17 @@ extern "C" int GQ_SYM(r4d_rad_attn_decode_ghq_h128_gqa, _i8)(const RadArgs* a, R
  * quantiser. */
 extern "C" int r4d_try_attn_qsa_pair_ghq_i8(const RadArgs*, RadStream);
 
-#define G8_I8_ENTRIES(TAG, ROWB, XOPT)                                                        \
+/* The byte caches share the split/merge shims; the packed one is checked for its tensor type. */
+static bool g8_b16_cache(const RadArgs* a) {
+    const RadTensor* kv = r4d_opt(a, AP_KV);
+    return kv && kv->dtype == RAD_U8;
+}
+#define G8_BYTE_ENTRIES(TAG, ROWB, XOPT, LAYOUT)                                                        \
 extern "C" int64_t GQ_SYM(r4d_rad_attn_prefill_h256_gqa, _##TAG##_scratch)(const RadArgs* a) { \
     return g8_prefill_scratch(a, ROWB, ((XOPT) & O_I4R) != 0);                                 \
 }                                                                                              \
 extern "C" int GQ_SYM(r4d_rad_attn_prefill_h256_gqa, _##TAG)(const RadArgs* a, RadStream s) { \
+    if ((XOPT) == 0 && !g8_b16_cache(a)) return R4D_NO(RAD_E_DTYPE);                           \
     R4DArgs r;                                                                                 \
     const int rc = fill_paged_row(a, &r, 256, ROWB);                                           \
     if (rc != RAD_OK) return rc;                                                               \
@@ -762,21 +768,23 @@ extern "C" int GQ_SYM(r4d_rad_attn_prefill_h256_gqa, _##TAG)(const RadArgs* a, R
     if (((XOPT) & O_I4R) && r.splits == 1 &&                                                   \
         !(a->scratch && a->scratch_bytes >= (int64_t)r4d_decode_scratch(&r, 1, 0)))            \
         r.splits = 0;   /* no room for the one-segment split form: the plain form */           \
-    return g8_prefill_launch<256, G8_P_OPT_256 | (XOPT), 0>(&r, (hipStream_t)s);               \
+    return g8_prefill_launch<256, G8_P_OPT_256 | (XOPT), 0, LAYOUT>(&r, (hipStream_t)s);               \
 }                                                                                              \
 extern "C" int64_t GQ_SYM(r4d_rad_attn_decode_h256_gqa, _##TAG##_scratch)(const RadArgs* a) {  \
     return g8_decode_scratch(a, 256, ROWB);                                                    \
 }                                                                                              \
 extern "C" int GQ_SYM(r4d_rad_attn_decode_h256_gqa, _##TAG)(const RadArgs* a,                  \
                                                             RadStream stream) {                \
+    if ((XOPT) == 0 && !g8_b16_cache(a)) return R4D_NO(RAD_E_DTYPE);                           \
     R4DArgs r;                                                                                 \
     const int rc = g8_decode_common(a, &r, 256, ROWB);                                         \
     if (rc != RAD_OK) return rc;                                                               \
     r.i4r_rot = ((XOPT) & O_I4R) ? rad_kv_i4r_rot_mask() : 0;                                  \
-    return g8_decode_launch<256, 0, (XOPT)>(&r, stream);                                       \
+    return g8_decode_launch<256, 0, (XOPT), LAYOUT>(&r, stream);                                       \
 }                                                                                              \
 extern "C" int GQ_SYM(r4d_rad_attn_decode_gq_h256_gqa, _##TAG)(const RadArgs* a,               \
                                                                RadStream stream) {             \
+    if ((XOPT) == 0 && !g8_b16_cache(a)) return R4D_NO(RAD_E_DTYPE);                           \
     R4DArgs r;                                                                                 \
     const int rc = g8_decode_common(a, &r, 256, ROWB);                                         \
     if (rc != RAD_OK) return rc;                                                               \
@@ -784,7 +792,7 @@ extern "C" int GQ_SYM(r4d_rad_attn_decode_gq_h256_gqa, _##TAG)(const RadArgs* a,
     R4DGateQuant gq{};                                                                         \
     const int gc = g8_gate_quant_args(a, r, &gq);                                              \
     if (gc != RAD_OK) return gc;                                                               \
-    return g8_decode_launch<256, 0, (XOPT)>(&r, stream, &gq);                                  \
+    return g8_decode_launch<256, 0, (XOPT), LAYOUT>(&r, stream, &gq);                                  \
 }                                                                                              \
 extern "C" int GQ_SYM(r4d_rad_attn_decode_ghq_h256_gqa, _##TAG)(const RadArgs* a,              \
                                                                 RadStream stream) {            \
@@ -795,6 +803,7 @@ extern "C" int GQ_SYM(r4d_rad_attn_decode_ghq_h256_gqa, _##TAG)(const RadArgs* a
             if (qrc != RAD_E_UNSUPPORTED) return qrc;                                          \
         }                                                                                      \
     }                                                                                          \
+    if ((XOPT) == 0 && !g8_b16_cache(a)) return R4D_NO(RAD_E_DTYPE);                           \
     R4DArgs r;                                                                                 \
     const int rc = g8_decode_common(a, &r, 256, ROWB);                                         \
     if (rc != RAD_OK) return rc;                                                               \
@@ -802,15 +811,18 @@ extern "C" int GQ_SYM(r4d_rad_attn_decode_ghq_h256_gqa, _##TAG)(const RadArgs* a
     R4DGateQuant gq{};                                                                         \
     const int gc = g8_gate_quant_args(a, r, &gq, true);                                        \
     if (gc != RAD_OK) return gc;                                                               \
-    return g8_decode_launch<256, 0, (XOPT)>(&r, stream, &gq);                                  \
+    return g8_decode_launch<256, 0, (XOPT), LAYOUT>(&r, stream, &gq);                                  \
 }
-G8_I8_ENTRIES(i8, 516, O_KVI8)
+G8_BYTE_ENTRIES(i8, 516, O_KVI8, RAD_KVQ_NONE)
 /* The rotated int4 and int6 caches (kv-cache-dtype i4r, i6r): a token's row 256 + 4 = 260 bytes and
  * 384 + 4 = 388. Only at the 4-token page, Qwen3.8-Flash-Next's (gqa 6 at four ranks, 12 at one or
  * two). */
 #if G8_BLOCK_SIZE == 4
-G8_I8_ENTRIES(i4r, 260, O_KVI4R)
-G8_I8_ENTRIES(i6r, 388, O_KVI6R)
+G8_BYTE_ENTRIES(i4r, 260, O_KVI4R, RAD_KVQ_NONE)
+G8_BYTE_ENTRIES(i6r, 388, O_KVI6R, RAD_KVQ_NONE)
 #endif
-#undef G8_I8_ENTRIES
+#if G8_BLOCK_SIZE == 4 && (R4D_ATTN_GQA == 6 || R4D_ATTN_GQA == 8 || R4D_ATTN_GQA == 12)
+G8_BYTE_ENTRIES(b16i8, (16 * R4dKvBytes<RAD_KVQ_B16I8>::row16), 0, RAD_KVQ_B16I8)
+#endif
+#undef G8_BYTE_ENTRIES
 #endif

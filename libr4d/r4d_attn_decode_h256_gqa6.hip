@@ -116,6 +116,7 @@ __host__ __device__ __forceinline__ int r4d_attn_wlo(int ctx, int q_len, int qro
 // template parameter defaulting to 0, full attention compiles with no window code.
 // The body: its blocks return early (empty slots, tiles past the window), so the chained form
 // (r4d_chain.h) wraps it below rather than bracketing it in place.
+#if 0 /* BC_B16_UPSTREAM_TEMPLATE_BEGIN (rad0056 decode) */
 template<int NWARPS, int TILE, int HEAD_DIM, int GQA, int BS, int KVP, int OPT,
          int WIN = 0>
 __device__ __forceinline__
@@ -922,6 +923,8 @@ void r4dchain_attn_decode(const R4DArgs a, int splits)
     r4d_chain_done();
 }
 
+#endif /* BC_B16_UPSTREAM_TEMPLATE_END (rad0056 decode) */
+#include "bc_b16_decode_impl.h"
 // Vectorised merge, used by the h256 launcher whenever the split count fits a wave. Bit-identical
 // to splitkv_combine_body below; only the thread map differs. One wave owns one output row and
 // each lane HEAD_DIM/32 dims, so a segment is one 16-byte load per lane; a block carries JPB rows.

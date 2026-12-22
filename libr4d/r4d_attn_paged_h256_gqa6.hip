@@ -70,7 +70,7 @@ static int prefill_combine(const R4DArgs* a, int splits, hipStream_t s);
 // KVP: 0 = the int8 cache (XOPT carries its option bits), 1 = bf16 cache.
 // a->splits > 1 with a->scratch set (the plugin entries below, prefill_splits) is the split form:
 // segments in the scratch, then the merge. Anything else is the plain form, unchanged.
-template <int KVP, int XOPT = 0>
+template <int KVP, int XOPT = 0, RadKVLayout Layout = RAD_KVQ_NONE>
 static int prefill_launch(const R4DArgs* a, hipStream_t s) {
     if (a->head_dim != A_HEAD_DIM || a->block_size != A_BLOCK_SIZE) return -1;
     if (a->q_heads / a->kv_heads != A_GQA) return -2;
@@ -82,14 +82,14 @@ static int prefill_launch(const R4DArgs* a, hipStream_t s) {
     if constexpr (CAN_SPLIT) {
         if (splits > 1) {
             hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
-                                                        KVP, P_OPT | XOPT | O_PSPLIT>),
+                                                        KVP, P_OPT | XOPT | O_PSPLIT, 0, Layout>),
                                grid, dim3(P_NWARPS * 32), 0, s, *a);
             CHK();
             return prefill_combine(a, splits, s);
         }
     }
     hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
-                                                KVP, P_OPT | XOPT>),
+                                                KVP, P_OPT | XOPT, 0, Layout>),
                        grid, dim3(P_NWARPS * 32), 0, s, *a);
     CHK();
     return 0;
@@ -126,7 +126,7 @@ extern "C" long r4d_attn_decode_h256_gqa6_scratch_bytes(const R4DArgs* a) {
     return r4d_decode_scratch(a, r4d_decode_splits(a, D_TILE), D_OPT);
 }
 
-template <int KVP, int XOPT = 0>
+template <int KVP, int XOPT = 0, RadKVLayout Layout = RAD_KVQ_NONE>
 static int decode_launch(const R4DArgs* a, hipStream_t s) {
     if (a->head_dim != A_HEAD_DIM || a->block_size != A_BLOCK_SIZE) return -1;
     if (a->q_heads / a->kv_heads != A_GQA) return -2;
@@ -137,7 +137,7 @@ static int decode_launch(const R4DArgs* a, hipStream_t s) {
 
     /* `a->chain`: the chained forms (r4d_chain.h) of the attention kernel and of its merge. */
 #define D_LAUNCH_K(K_, NW)                                                                    \
-    hipLaunchKernelGGL((K_<NW, D_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE, KVP, D_OPT | XOPT>),   \
+    hipLaunchKernelGGL((K_<NW, D_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE, KVP, D_OPT | XOPT, 0, Layout>),   \
                        dim3(splits, a->kv_heads, a->num_seqs), dim3(NW * 32), 0, s, *a, splits)
 #define D_LAUNCH(NW)                                                                          \
     do { if (a->chain) D_LAUNCH_K(r4dchain_attn_decode, NW);                                  \
@@ -378,6 +378,40 @@ extern "C" int r4d_attn_decode_h128_gqa9w_bf16kv(const R4DArgs*, hipStream_t);
         return rc != RAD_OK ? rc : fn(&r, (hipStream_t)s);                                         \
     }
 
+/* Resident B16, Qwen35's H256/GQA6/page16 dense attention. */
+template<RadKVLayout Layout>
+static int b16_page16_launch(const RadArgs* a, RadStream s, bool prefill) {
+    if (check_dims_once() != RAD_OK) return R4D_NO(RAD_E_SHAPE);
+    const RadTensor* cache = r4d_opt(a, AP_KV);
+    if (!cache || cache->dtype != RAD_U8) return R4D_NO(RAD_E_DTYPE);
+    constexpr int row = 16 * R4dKvBytes<Layout>::row16;
+    R4DArgs r;
+    const int rc = prefill ? fill_paged_row(a, &r, A_HEAD_DIM, row)
+                           : decode_common(a, &r, A_HEAD_DIM, 0, row);
+    if (rc != RAD_OK) return rc;
+    if (prefill) {
+        r.splits = prefill_splits(a, &r);
+        return prefill_launch<0, 0, Layout>(&r, (hipStream_t)s);
+    }
+    return decode_launch<0, 0, Layout>(&r, (hipStream_t)s);
+}
+
+#define BC_B16_PAGE16(name, layout) \
+extern "C" int r4d_rad_attn_prefill_h256_gqa6_page16_##name(const RadArgs* a, RadStream s) { \
+    return b16_page16_launch<layout>(a, s, true); \
+} \
+extern "C" int64_t r4d_rad_attn_prefill_h256_gqa6_page16_##name##_scratch(const RadArgs* a) { \
+    return prefill_scratch(a, 16 * R4dKvBytes<layout>::row16); \
+} \
+extern "C" int r4d_rad_attn_decode_h256_gqa6_page16_##name(const RadArgs* a, RadStream s) { \
+    return b16_page16_launch<layout>(a, s, false); \
+} \
+extern "C" int64_t r4d_rad_attn_decode_h256_gqa6_page16_##name##_scratch(const RadArgs* a) { \
+    return decode_scratch(a, A_HEAD_DIM, 0, 16 * R4dKvBytes<layout>::row16); \
+}
+BC_B16_PAGE16(b16i8, RAD_KVQ_B16I8)
+#undef BC_B16_PAGE16
+
 /* The i8 cache: a token's row is 2 * 256 + 4 = 516 bytes (int8 K and V, an f16 scale each). */
 extern "C" int r4d_rad_attn_prefill_h256_i8(const RadArgs* a, RadStream s) {
     if (check_dims_once() != RAD_OK) return R4D_NO(RAD_E_SHAPE);
@@ -394,6 +428,17 @@ DEF_DEC(r4d_rad_attn_decode_h256_bf16, r4d_attn_decode_h256_gqa6_bf16kv, true, 2
 DEF_DEC(r4d_rad_attn_decode_h128_bf16, r4d_attn_decode_h128_gqa4_bf16kv, false, 128, 1)
 DEF_SCR(r4d_rad_attn_decode_h128_i8_scratch, 128, 1, 260)
 DEF_DEC(r4d_rad_attn_decode_h128_i8, r4d_attn_decode_h128_gqa4_i8kv, false, 128, 1, 260)
+
+/* Qwen35 DFlash2: the H128/GQA4 native cache stays E4M3 over a packed trunk. */
+extern "C" int r4d_rad_attn_decode_h128_gqa4_fp8(const RadArgs* a, RadStream s) {
+    const RadTensor* cache = r4d_opt(a, AP_KV);
+    if (!cache || cache->dtype != RAD_F8E4M3) return R4D_NO(RAD_E_DTYPE);
+    R4DArgs r;
+    const int rc = decode_common(a, &r, 128, 1);
+    if (rc != RAD_OK) return rc;
+    return r4d_attn_decode_h128_gqa4_fp8kv(&r, (hipStream_t)s);
+}
+
 
 /* Gemma 4 dense sliding window (head_dim 256, gqa 2, window 1024) decode. */
 DEF_SCR(r4d_rad_attn_decode_h256_gqa2_scratch, 256, 2)

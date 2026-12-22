@@ -1632,6 +1632,8 @@ inline void Dflash2::step(RadCtx* c, const RadBatch* batch) const {
  * validates geometry/scalars, declares the drafter KV group and activation buffers, invokes
  * Dflash2::declare(), and registers the drafter with the core. */
 struct Dflash2MetaOpts {
+    /* Over a packed trunk the drafter keeps a native E4M3 cache (H128/GQA4/page16 only). */
+    bool        native_cache_over_packed = false;
     const char* tag          = "DFlash2";
     const char* log_prefix   = "radiance";
     const char* ck_head      = "lm_head.weight";
@@ -1841,7 +1843,14 @@ inline int declare_dflash2_from_meta(RadBuilder* b, Names& nm, const RadModelMet
             RAD_ARCH_TRY(rad_kv_group_replicated(b, df->kv_full));
         }
     } else {
-        RAD_ARCH_TRY(drafter_kv_group(b, nm, ctx, dg, dc.window, o.base_layer, kv_out));
+        const bool native_e4m3 = o.native_cache_over_packed && ctx->kv_layout != RAD_KVQ_NONE;
+        if (native_e4m3 && (dg.head_dim != 128 || dg.gqa() != 4 || dc.block > 16)) {
+            fprintf(stderr, "radiance: qwen35: DFlash2 over a B16 trunk requires "
+                            "H128/GQA4/page16 and at most 16 query rows\n");
+            return RAD_E_UNSUPPORTED;
+        }
+        RAD_ARCH_TRY(drafter_kv_group(b, nm, ctx, dg, dc.window, o.base_layer, kv_out,
+                                      0, "kv_draft", native_e4m3));
         if (dc.repl_layers) RAD_ARCH_TRY(rad_kv_group_replicated(b, *kv_out));
     }
 

@@ -340,6 +340,11 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
 
     /* ---- two KV groups (spec §7.2): the sliding layers' pool recycles blocks below the window,
      * the full layers' does not. A group with no bound layers is a declare error. */
+    const bool packed = ctx->kv_layout != RAD_KVQ_NONE;   /* BC_GLM09 */
+    if (packed && (ctx->kv_layout != RAD_KVQ_B16I8 || g.head_dim != 128 || g.gqa() != 16)) {   /* only gqa-16 rows exist */
+        fprintf(stderr, "radiance: museglimmer: the packed cache is bf16_i8 at head_dim 128 with 16 queries a KV head on each rank\n");
+        return RAD_E_UNSUPPORTED;
+    }
     const uint32_t kvdt = rad_kv_cache_dtype(ctx, RAD_BF16);
     RadKVGroupDecl sd{};
     sd.kind      = RAD_KV_WINDOW;
@@ -347,14 +352,16 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     sd.window    = m.window;
     sd.n_head_kv = g.n_head_kv;
     sd.head_dim  = g.head_dim;
+    sd.kv_layout = ctx->kv_layout;
     m.kv_win = rad_decl_kv_group(b, nm.f("kv_sliding"), &sd);
     RadKVGroupDecl gd{};
     gd.kind      = RAD_KV_FULL;
     gd.dtype     = kvdt;
     gd.n_head_kv = g.n_head_kv;
     gd.head_dim  = g.head_dim;
+    gd.kv_layout = ctx->kv_layout;
     m.kv_full = rad_decl_kv_group(b, nm.f("kv_full"), &gd);
-    g.kv_dtype = rad_dtype_name(kvdt);
+    g.kv_dtype = packed ? rad_kvq_desc(ctx->kv_layout)->name : rad_dtype_name(kvdt);
     if (m.kv_win == 0 || m.kv_full == 0) {
         fprintf(stderr, "radiance: museglimmer: a KV group failed to declare\n");
         return RAD_E_INVAL;
@@ -1228,6 +1235,10 @@ static int probe(const RadModelMeta* meta, RadArchProbe* out) {
     if (!meta || !out) return RAD_E_INVAL;
     out->chain_pays = RAD_CHAIN_ALWAYS;
     if (MuseTower::present(meta)) out->enc_merge = 4;
+    {   /* BC_GLM09: the 16/8 cache at head_dim 128 */
+        const auto hd = meta->head_dim ? meta->head_dim : (meta->n_head ? meta->n_embd / meta->n_head : 0);
+        out->kv_layout_ok = hd == 128 ? (1u << RAD_KVQ_B16I8) : 0;
+    }
     /* The drafter denoises `block_size` positions, the anchor row proposes nothing. */
     if (muse_draft_is_dflash2(meta)) {
         const long long bs = rad_meta_geti(meta, "draft.dflash_config.block_size", 16);

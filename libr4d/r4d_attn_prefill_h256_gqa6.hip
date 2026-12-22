@@ -148,6 +148,7 @@ __device__ __forceinline__ void r4d_prefill_store_partial(const R4DArgs& a, int 
 // WIN enables a sliding window (a.window positions ending at each row's causal limit), as in the
 // decode kernel. Keys below the window are masked, and the KV walk starts at the tile holding the
 // workgroup's earliest window token. window <= 0 (or WIN off) is full attention.
+#if 0 /* BC_B16_UPSTREAM_TEMPLATE_BEGIN (rad0056 prefill) */
 template<int NWARPS, int TILE, int HEAD_DIM, int GQA, int BS, int KVP, int OPT, int WIN = 0>
 __global__ __launch_bounds__(NWARPS * 32) __attribute__((amdgpu_waves_per_eu(1, HEAD_DIM == 256 ? 6 : 8)))
 void r4d_attn_prefill_kernel(const R4DArgs a)
@@ -943,3 +944,6 @@ void r4d_attn_prefill_kernel(const R4DArgs a)
         *(uint4*)(op + dt * 16 + 8 * h) = make_uint4(tw[0], tw[1], tw[2], tw[3]);
     }
 }
+
+#endif /* BC_B16_UPSTREAM_TEMPLATE_END (rad0056 prefill) */
+#include "bc_b16_prefill_impl.h"

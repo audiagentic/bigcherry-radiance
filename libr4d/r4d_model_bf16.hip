@@ -4,7 +4,7 @@
 #include "r4d.h"
 #include "r4d_args.h"
 #include "r4d_emit.h"
-#include "r4d_common.h"
+#include "r4d_b16_kv.h"
 #include "r4d_fp8_wmma.h"
 #include "r4d_chain.h"
 #include "r4d_kv_i4r.h"
@@ -55,6 +55,45 @@ __global__ __launch_bounds__(kThreads) void kv_store_fp8_kernel(
                                              fminf(fmaxf(vf[3], -448.0f), 448.0f), pv, true);
         *(uint32_t*)(c + d)            = (uint32_t)pk;
         *(uint32_t*)(c + head_dim + d) = (uint32_t)pv;
+    }
+}
+
+// Resident B16 stores: BF16 K bytes followed by V codes and optional group scales.
+template<RadKVLayout Layout, uint32_t HD = 256>
+__global__ __launch_bounds__(kThreads) void kv_store_b16_kernel(
+    const uint16_t* __restrict__ k, const uint16_t* __restrict__ v,
+    const int32_t* __restrict__ slot, uint8_t* __restrict__ kv,
+    uint32_t heads, uint32_t page, uint32_t blocks, uint32_t k_ld, uint32_t v_ld) {
+    using Format = R4dKvBytes<Layout>;
+    constexpr uint32_t hd = HD, row = hd / 16 * Format::row16;
+    constexpr uint32_t value = hd / 16 * Format::value16;
+    constexpr uint32_t scale = hd / 16 * Format::value_scale16;
+    const uint32_t t = blockIdx.x;
+    const int32_t sl = slot[t];
+    if (sl < 0 || (uint32_t)sl / page >= blocks) return;
+    const uint32_t blk = (uint32_t)sl / page, off = (uint32_t)sl % page;
+    for (uint32_t j = threadIdx.x * 4u; j < heads * hd; j += kThreads * 4u) {
+        const uint32_t h = j / hd, d = j % hd;
+        uint8_t* dst = kv + (((size_t)blk * heads + h) * page + off) * row;
+        const uint16_t* key = k + (size_t)t * k_ld + j;
+        *(uint2*)(dst + 2 * d) = make_uint2((uint32_t)key[0] | ((uint32_t)key[1] << 16),
+                                            (uint32_t)key[2] | ((uint32_t)key[3] << 16));
+        const uint16_t* src = v + (size_t)t * v_ld + j;
+        const float a = bf16_to_f32(src[0]), b = bf16_to_f32(src[1]);
+        const float c = bf16_to_f32(src[2]), d4 = bf16_to_f32(src[3]);
+        uint32_t codes;
+        if constexpr (Layout == RAD_KVQ_B16I8) {
+            constexpr uint32_t group = Format::group;
+            float amax = fmaxf(fmaxf(fabsf(a), fabsf(b)), fmaxf(fabsf(c), fabsf(d4)));
+            for (int mask = group / 8; mask >= 1; mask >>= 1)
+                amax = fmaxf(amax, __shfl_xor(amax, mask, 32));
+            const uint32_t sb = r4d_b16_scale_bits(amax);
+            const float sc = (float)__builtin_bit_cast(_Float16, (uint16_t)sb);
+            codes = r4d_b16_i8_code(a, sc) | (r4d_b16_i8_code(b, sc) << 8) |
+                    (r4d_b16_i8_code(c, sc) << 16) | (r4d_b16_i8_code(d4, sc) << 24);
+            if (d % group == 0) *(uint16_t*)(dst + scale + 2 * (d / group)) = (uint16_t)sb;
+        }
+        *(uint32_t*)(dst + value + d) = codes;
     }
 }
 
@@ -767,6 +806,31 @@ static int kv_store_geom(const RadArgs* a, KvStoreGeom* g, long long row_per_hd1
     return RAD_OK;
 }
 
+
+template<RadKVLayout Layout>
+static int kv_store_b16(const RadArgs* a, RadStream stream) {
+    KvStoreGeom g{};
+    const int rc = kv_store_geom(a, &g, R4dKvBytes<Layout>::row16);
+    if (rc != RAD_OK) return rc;
+    if (g.kv->dtype != RAD_U8) return R4D_NO(RAD_E_DTYPE);
+    const bool h128 = g.head_dim == 128 && Layout == RAD_KVQ_B16I8;   // the packed 16/8 row also at head_dim 128 (GLM09)
+    if ((g.head_dim != 256 && !h128) || (g.block_size != 4 && g.block_size != 16))
+        return R4D_NO(RAD_E_SHAPE);
+    if (h128)
+        return R4D_EMIT(stream, (kv_store_b16_kernel<Layout, 128>), dim3((uint32_t)g.T), dim3(kThreads), 0,
+                        (const uint16_t*)r4d_p(g.k), (const uint16_t*)r4d_p(g.v),
+                        (const int32_t*)r4d_p(g.sm), (uint8_t*)r4d_wp(g.kv),
+                        (uint32_t)g.kv_heads, (uint32_t)g.block_size, (uint32_t)g.n_blocks,
+                        (uint32_t)g.k_ld, (uint32_t)g.v_ld);
+    return R4D_EMIT(stream, (kv_store_b16_kernel<Layout, 256>), dim3((uint32_t)g.T), dim3(kThreads), 0,
+                    (const uint16_t*)r4d_p(g.k), (const uint16_t*)r4d_p(g.v),
+                    (const int32_t*)r4d_p(g.sm), (uint8_t*)r4d_wp(g.kv),
+                    (uint32_t)g.kv_heads, (uint32_t)g.block_size, (uint32_t)g.n_blocks,
+                    (uint32_t)g.k_ld, (uint32_t)g.v_ld);
+}
+extern "C" int r4d_rad_kv_store_b16i8(const RadArgs* a, RadStream stream) {
+    return kv_store_b16<RAD_KVQ_B16I8>(a, stream);
+}
 
 /* The E4M3 store. `k_scale` and `v_scale` are the attention side's descales (one per sequence and
  * head there, a constant here); 1.0 is vLLM's default and the fp8kv kernels' assumption when the

@@ -666,7 +666,8 @@ inline int AttnGatedQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l
     /* The resolve belongs here rather than in the indexer: it must follow this layer's store,
      * since a block copied in from the mirror has to carry this step's tokens. Its band is the
      * step's widest launch and its row `qsa_topk + 1` wide, as the attention declares. */
-    if (qsa_sel && qsa_nsel)
+    const bool resident_packed = rad_kvq_from_name(g.kv_dtype) != RAD_KVQ_NONE;
+    if (!resident_packed && qsa_sel && qsa_nsel)
         op_resolve = kv_resolve_declare(b, g, kv, qsa_sel, qsa_nsel, qsa_topk + 1);
 
     op_kv_store = rw(b, RAD_OP(b, "kv_store",
@@ -680,7 +681,7 @@ inline int AttnGatedQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l
     /* The streamed store: kv_store's operands and parameters plus the residency map and the layer's
      * mirror row, which the batch carries (store_cache). `block_size` does not bind the group;
      * `attn_paged` already has. */
-    if (rad_op_declared(b, "kv_store_streamed"))
+    if (!resident_packed && rad_op_declared(b, "kv_store_streamed"))
         op_kv_stream = rw(b, RAD_OP(b, "kv_store_streamed",
                              RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok),
                                         RAD_INT("head_dim", g.head_dim),
@@ -715,7 +716,7 @@ inline int AttnGatedQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l
                                         {w.qg, w.k, w.cos_sin, w.v});
         /* The fold for a streamed group: also writes the mirror and consults the residency map,
          * whose operands are added at issue. */
-        if (rad_op_declared(b, "qk_norm_rope_gate_kv_store_streamed"))
+        if (!resident_packed && rad_op_declared(b, "qk_norm_rope_gate_kv_store_streamed"))
             op_fused_stream = decl_qk_fused("qk_norm_rope_gate_kv_store_streamed", fkp, fk_n,
                                             {w.qg, w.k, w.cos_sin, w.v});
     }
