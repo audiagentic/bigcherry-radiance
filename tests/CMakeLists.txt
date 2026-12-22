@@ -1710,3 +1710,8 @@ endforeach()
 if(TEST vision_cache_test)
   set_tests_properties(vision_cache_test PROPERTIES ENVIRONMENT "RADIANCE_DS41_VISION_MIB=16")
 endif()
+
+add_executable(bc_kv_layout_contract_test bc_kv_layout_contract_test.c)
+target_include_directories(bc_kv_layout_contract_test PRIVATE ${CMAKE_SOURCE_DIR}/abi)
+add_test(NAME bc_kv_layout_contract_test COMMAND bc_kv_layout_contract_test)
+set_tests_properties(bc_kv_layout_contract_test PROPERTIES LABELS "unit;fast")
