@@ -1676,6 +1676,23 @@ int Engine::run_server() {
                      cfg_.served_model_name.c_str(), min);
         }
     }
+    if (!gen_ && loop_status_.load(std::memory_order_acquire) >= 0 &&
+        bc_remote_admission_.finish()) {
+        const auto deadline = std::chrono::steady_clock::now() +
+                              std::chrono::milliseconds(bc_remote_admission_.stop_budget_ms());
+        if (!bc_remote_admission_.wait_stepper_finished(deadline)) {
+            bc_remote_admission_.fault();
+            fatal("model %s: remote MoE stepper did not finish within its shutdown deadline",
+                  cfg_.served_model_name.c_str());
+        }
+        const int stepper_status = loop_status_.load(std::memory_order_acquire);
+        if (stepper_status < 0) return stepper_status;
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count();
+        if (bc_remote_admission_.wait_finished(std::max<int64_t>(0, remaining)) < 0)
+            return fail_loop(RAD_E_STATE);
+        bc_remote_admission_.engine_idle();
+    }
     srv.retire();
     if (live) live->stop();
     const int st = loop_status_.load(std::memory_order_acquire);

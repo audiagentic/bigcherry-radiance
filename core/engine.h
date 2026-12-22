@@ -19,6 +19,7 @@
  */
 #pragma once
 #include "rad_core.h"
+#include "place/bc_moe_remote_engine.h"
 #include "rad_spechub.h"   /* RadMtpCoupleDraw/State: the coupled MTP wire rows */
 #include "cvec.h"
 #include <map>
@@ -766,6 +767,7 @@ private:
     /* The release point. Width is tp + 1: the scheduler thread also takes part. */
     std::unique_ptr<RankBarrier>  barrier_;
     std::atomic<const RadBatch*>  step_batch_{nullptr};
+    BcMoeRemoteAdmission bc_remote_admission_;
     /* What a release asks the ranks to issue: the forward pass and its sampler (kIssueAll), the
      * forward pass alone (kIssueModel: the next step's, issued before this one is read back), or
      * that pass's sampler alone (kIssueSampler, once the host has committed its inputs). Every

@@ -1748,6 +1748,7 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
             if (lay.mlp.gfold) { gs.sh = lay.mlp.w.sout; gs.sg = lay.mlp.w.sgate; }
             gs.top_k  = lay.mlp.c.top_k;
             gs.rows   = lay.mlp.c.rows;
+            gs.bc_remote_layer = lay.mlp.bc_remote.publish != 0;
             RAD_ARCH_TRY(lay.hc_ffn.declare_gather(b, gs));
             lay.mlp.gather_out_rows  = lay.hc_ffn.gather_rows;
             lay.mlp.gather_out_rows6 = lay.hc_ffn.gather_rows6;

@@ -1655,7 +1655,11 @@ int Ctx::run_step(const RadBatch* b) {
     prof_n_      = 0;
     kvstream_enter(this, b);
     {
-        const int rc = run_pass(b);
+        /* The rank thread installed this parent's immutable admission
+         * ticket before releasing this pass. Never derive it from b->step.
+         * An encoder pass (b->enc, the vision/audio tower) is no step of the token stream: the engine admits no
+         * ticket for it and it runs no MoE layer, so it publishes nothing to the helper and needs no ticket. */
+        const int rc = (b->enc == 0 && bc_moe_remote_before_pass(bc_remote_, rank_, bc_remote_ticket_, stream_) < 0) ? RAD_E_STATE : run_pass(b);
         if (rc < 0 && step_status_ >= 0) step_status_ = rc;
     }
 

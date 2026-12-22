@@ -23,6 +23,7 @@
 #include "rowprefetch.h"
 #include "stager.h"
 #include "wtab.h"
+#include "bc_moe_remote.h"
 #include "device/device.h"
 
 #include <atomic>
@@ -266,6 +267,9 @@ public:
     /* The runtime LoRA slot every row of the generator passes that follow runs with, -1 for none
      * (Ctx::issue_lora). Set by the pass loop before it releases the rank for a pass. */
     void set_gen_lora_slot(int32_t s) { gen_lora_slot_ = s; }
+    /* The engine's remote-MoE generation (null: no hand-off) and this parent's immutable admission ticket; the rank thread
+     * sets both before it releases the rank for a pass, and Ctx::run_pass reads them. */
+    void bc_moe_remote_issue(BcMoeRemoteGeneration* g, BcMoeRemoteTicket t) { bc_remote_ = g; bc_remote_ticket_ = t; }
 
     /* ---------------------------------------------------------- run-phase queries */
     const RadBatch* batch()      const { return batch_; }
@@ -542,6 +546,8 @@ private:
     int  bind_ops();
     int  issue_lora(rad_op h, const RadOperand* opd, int n_opd, int64_t n);
     int32_t gen_lora_slot_ = -1;
+    BcMoeRemoteGeneration* bc_remote_ = nullptr;
+    BcMoeRemoteTicket bc_remote_ticket_{};
     int  bind_routing();
     int  bind_profiling();
     int  check_domain(rad_op h, int domain) const;

@@ -1273,6 +1273,7 @@ Engine::~Engine() {
         for (auto& r : ranks_) r->kv.free_stream(rad_device_allocator());
         step_state_fini();
         ranks_.clear();
+        bc_remote_admission_.close();
         for (TableCopy& c : table_copies_) table_copy_free(&c);
         table_copies_.clear();
         for (TableCopy& c : table_files_) ::munmap(c.base, c.bytes);
@@ -1645,6 +1646,7 @@ void Engine::rank_loop(int index) {
                     r.xp_pool_epoch = ep;
                 }
             }
+            r.ctx.bc_moe_remote_issue(bc_remote_admission_.generation(), b->enc ? BcMoeRemoteTicket{} : bc_remote_admission_.issued_ticket());
             int s = what == kIssueSampler ? RAD_OK : r.ctx.run_step(b);
             if (s < 0) {
                 RAD_ERR("rank %d step %d: %s", index, b->step, r.ctx.step_error());
@@ -1746,6 +1748,8 @@ int Engine::issue_ahead(const RadBatch** out) {
     /* A flex release or a quiet window waits for a step boundary with nothing in flight. */
     if (flex_pending_.load(std::memory_order_acquire) || quiet_pending_.load(std::memory_order_acquire))
         return RAD_OK;
+    if (bc_remote_admission_.finishing()) return RAD_OK;
+    if (!bc_remote_admission_.try_ahead((int)ranks_.size())) return bc_remote_admission_.ahead_status();
     for (int i = 0; i < serial_rows_ && serial_done_ > 0; ++i)
         /* --draft-depth adaptive: the row's own chain (Engine::depth_row_nodes); else the rounds
          * every row ran. */
@@ -1757,6 +1761,7 @@ int Engine::issue_ahead(const RadBatch** out) {
         sched_.expect_draft(block_row_[(size_t)i].seq, k_exp);
     }
     const RadBatch* nb = sched_.step_next();
+    if (bc_remote_admission_.bind_ahead(nb) < 0) return RAD_E_STATE;
     if (!nb) return RAD_OK;
     /* Its rows' tokens, positions and slots, advanced on the card behind this step's acceptance
      * and drafts. */
@@ -1790,6 +1795,7 @@ void Engine::phase_mark(int p) {
  *   - sets `loop_status_`, which run_server watches to stop HTTP, so the process exits with the
  *     error instead of queueing requests nothing will drain (spec §17). */
 int Engine::fail_loop(int st) {
+    bc_remote_admission_.fault();
     stopping_.store(true, std::memory_order_release);
     ranks_stopping_.store(true, std::memory_order_release);
     wake_hold();
@@ -1855,7 +1861,7 @@ int Engine::step_loop() {
     /* A step that runs for 20 s reports where the step loop waits: its syscall and its stack.
      * Every iteration, idle or not, marks progress, so only a stuck step is reported. */
     rad::StallWatch step_watch("step", 20000);
-    while (!stopping_.load(std::memory_order_acquire)) {
+    while (!stopping_.load(std::memory_order_acquire) && (ahead || !bc_remote_admission_.finishing())) {
         step_watch.progress();
         phase_t_ = std::chrono::steady_clock::now();
         /* Release tp_lock before host/fleet boundary operations that acquire their own TpStepLock
@@ -1895,9 +1901,10 @@ int Engine::step_loop() {
          * the idle wait below. */
         const uint64_t woke = issued ? 0 : sched_.wake_seq();
         int step_st = RAD_OK;
-        if (issued) sched_.promote_next();
-        else        b = sched_.step(&step_st);
+        const int bc_remote_status = bc_remote_admission_.step(issued, b, sched_, (int)ranks_.size(), &step_st);
         if (step_st < 0) return fail_loop(step_st);
+        if (bc_remote_status < 0) return fail_loop(RAD_E_STATE);
+        if (bc_remote_status > 0) break;
         if (memory_fence_status() < 0) return fail_loop(memory_fence_status());
         if (!b) {
             if (gpu_work_pending) {
@@ -1912,6 +1919,7 @@ int Engine::step_loop() {
             /* Idle: back off in small steps instead of spinning; the first wait is short so a new
              * request into an empty engine is not delayed. */
             step_batch_.store(nullptr, std::memory_order_release);
+            bc_remote_admission_.engine_idle();
             drain_completed();
             sched_.publish(/*idle=*/true);
             for (auto& rk : ranks_) rk->ctx.ct_idle();   /* the CPU tail's workers may sleep */
@@ -1961,6 +1969,7 @@ int Engine::step_loop() {
             sched_.wait_idle(woke, std::chrono::microseconds(idle * 100));
             continue;
         }
+        bc_remote_admission_.engine_step();
         idle = 0;
         if (t_on) phase_mark(PH_PLAN);
 
@@ -2214,6 +2223,7 @@ int Engine::step_loop() {
         }
         st = mark_step_end(b, so);
         if (st < 0) return fail_loop(st);
+        if (bc_remote_admission_.seal(ranks_) < 0) return fail_loop(RAD_E_DEVICE);
         if (step_tps_ev) {
             st = rad_event_record(step_tps_ev, ranks_[0]->ctx.stream());
             if (st < 0) return fail_loop(st);
@@ -2392,6 +2402,7 @@ int Engine::step_loop() {
         /* The step ends here, after its draft rounds, so step timing includes them
          * (Scheduler::step_finished). Non-final prefill chunks that did not sync with the device
          * pass their completion event so prefill_tps credits them on real GPU completion. */
+        if (bc_remote_admission_.host_done() < 0) return fail_loop(RAD_E_STATE);
         const bool step_synced = embedding_ || so.n_rows > 0 || !gpu_work_pending;
         if (step_synced) {
             if (step_tps_ev) prefill_ev_free_[prefill_ev_free_n_++] = step_tps_ev;
@@ -4494,6 +4505,7 @@ int Engine::serve(std::unique_ptr<StallWatch> watch) {
     std::thread stepper([this, &stepped] {
         EngineScope es(owner_, cfg_.served_model_name.c_str());
         if (gen_) gen_loop(); else step_loop();
+        bc_remote_admission_.note_stepper_finished();
         /* Abort the barrier only after the step/gen loop has finished its last step and joined
          * all rank threads, so ranks are guaranteed parked at the release barrier rather than
          * running r.ctx.run_step() concurrently with teardown. */
@@ -4517,6 +4529,7 @@ int Engine::serve(std::unique_ptr<StallWatch> watch) {
     /* Stop the step loop before the server's storage is destroyed: Request::sink points into it,
      * and an unfinished request still writes there (server.h). Do not abort the barrier here while
      * stepper/ranks may be mid-step; stepper aborts it once every rank is parked. */
+    if (!bc_remote_admission_.clean()) bc_remote_admission_.fault();
     stopping_.store(true, std::memory_order_release);
     wake_hold();
     if (!gen_) sched_.wake();
