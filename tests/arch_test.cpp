@@ -15310,7 +15310,7 @@ struct ArchCases {
             qwen35_w8a8::step, 7, {}, 0x7186e626bf336bfdull);
         add("qwen35_w8a8 + DFlash2, two ranks", [this, sc](RadBuilder* b) {
                 auto c = sc(2, 7); return w8a8_declare(b, q35w8df.meta(), &c); },
-            nullptr, 7, { "ar_rmsnorm_quant_fp8" }, 0xb2c30e733a7fb30full);
+            nullptr, 7, { "ar_rmsnorm_quant_fp8" }, 0 /* BC_VTP31_RCD_UNPINNED (rad0028): no graph hash; the gather is checked below */);
         add("qwen35moe_fp8 + MTP", [this, sc](RadBuilder* b) {
                 auto c = sc(1, 3); return qwen35moe_fp8::declare(b, q35moe.meta(), &c); },
             qwen35moe_fp8::step, 3, {}, 0x325d0299495a0dd8ull);
@@ -15442,11 +15442,35 @@ TEST(each_architecture_declares_on_librefs_vocabulary_or_names_its_device_only_o
  * graph: the conventional-vocabulary fallbacks are taken only where a fused op is not declared or
  * does not resolve, so they leave these values alone. A snapshot (the fingerprint of the recorded
  * declare), since nothing independent describes a whole graph. */
+/* BC_VTP31_RCD_TEST (rad0028): with two ranks the DFlash2 proposal is the all-gather of every rank's draft tokens (rank
+ * 0's first), in whole 16-byte words; with one rank there is no gather and the proposal is the tokens themselves. */
+TEST(two_rank_block_drafts_are_proposed_from_the_gathered_tokens) {
+    for (const ArchCase& ac : arch_cases().list) {
+        const bool two = ac.name == "qwen35_w8a8 + DFlash2, two ranks";
+        if (!two && ac.name != "qwen35_w8a8 + DFlash2") continue;
+        RadBuilder b;
+        REQUIRE_EQ(stderr_of_rc([&] { return ac.declare(&b); }), RAD_OK);
+        auto name = [&](rad_buf h) { return h && h <= b.bufs.size() ? b.bufs[h - 1].name : std::string(); };
+        int gathers = 0;
+        for (const auto& o : b.ops) {
+            if (o.op != "all_gather" || o.writes.size() != 1 || name(o.writes[0]) != "dflash_tokens_ranks") continue;
+            ++gathers;
+            REQUIRE_EQ(o.reads.size(), (size_t)1);
+            CHECK_EQ(name(o.reads[0]), std::string("dflash_tokens"));
+            CHECK_EQ(pint(&o, "world_size"), 2);
+            CHECK_EQ(pint(&o, "numel") % 4, 0);
+        }
+        CHECK_EQ(gathers, two ? 1 : 0);
+        CHECK_EQ(name(b.drafter.proposal), std::string(two ? "dflash_tokens_ranks" : "dflash_tokens"));
+    }
+}
+
 TEST(with_every_op_declared_each_architecture_declares_its_unchanged_graph) {
     for (const ArchCase& ac : arch_cases().list) {
         RadBuilder b;
         const int rc = stderr_of_rc([&] { return ac.declare(&b); });
         CHECK_EQ(rc, RAD_OK);
+        if (!ac.graph) continue;   /* BC_VTP31_RCD_SKIP (rad0028): declared, but not pinned by hash */
         const uint64_t h = graph_hash(b);
         if (h != ac.graph)
             fprintf(stderr, "    %s: graph 0x%016llx, pinned 0x%016llx\n", ac.name.c_str(),

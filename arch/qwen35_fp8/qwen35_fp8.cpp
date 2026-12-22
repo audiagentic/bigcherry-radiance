@@ -377,6 +377,7 @@ static int declare_dflash2(RadBuilder* b, const RadModelMeta* meta, const RadBui
     o.allow_couple = true;
     o.tree         = &m.tree;
 #endif
+    o.rank_consistent_drafts = true;  /* BC_VTP31_RCD_Q35 (rad0028): every rank verifies rank 0's block draft */
     RAD_ARCH_TRY(declare_dflash2_from_meta(b, m.nm, meta, ctx, m.g, o, &m.df, &m.dfw, &m.kv_draft));
     m.have_df = true;
     return RAD_OK;
