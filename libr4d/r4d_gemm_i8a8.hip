@@ -601,7 +601,11 @@ constexpr uint32_t kpar_waves(uint32_t sb, uint32_t nt, uint32_t kw = 4u, bool s
     if (kw == 8u) return nt <= 2u ? 10u : 5u;
     if (sb == kBlock)
         return nt <= 2u ? 10u : 5u;
+#if defined(__gfx1201__)
+    return nt == 1u ? 8u : nt == 2u ? 6u : nt == 3u ? 8u : 7u;
+#else
     return nt == 1u ? 10u : nt == 2u ? 9u : nt == 3u ? 8u : 7u;
+#endif
 }
 
 /* Waves per SIMD for paired 2-tile-per-wave K-parallel blocks (gemm_i8_kpar2_kernel). */
@@ -619,7 +623,11 @@ constexpr uint32_t kpar_waves_2x(uint32_t kw, uint32_t nt) {
     if (kw >= 12u) return nt <= 2u ? 6u : 5u;
     if (kw >= 8u)  return nt <= 2u ? 8u : 5u;
     if (kw == 1u)  return nt == 1u ? 10u : nt == 2u ? 7u : 5u;
+#if defined(__gfx1201__)
+    return nt == 1u ? 6u : nt == 2u ? 6u : 5u;
+#else
     return nt == 1u ? 10u : nt == 2u ? 8u : 5u;
+#endif
 }
 
 /* K-parallel group accumulation over one 16-row weight tile `rt` for K-slice wave `kw_id`.
@@ -666,8 +674,16 @@ __device__ __forceinline__ void gemm_i8_kpar_accum(
 #pragma unroll
         for (uint32_t p = 0; p < 2u; ++p) {
             const uint8_t* const src = base + (size_t)p * r4d_fp8::kTileBytes + aoff;
+#if defined(__gfx1201__)
+            const r4d_u32x4 v = *(const r4d_u32x4*)src;
+#else
             const r4d_u32x4 v = __builtin_nontemporal_load((const r4d_u32x4*)src);
+#endif
+#if defined(__gfx1201__)
+            const r4d_u32x4 w = *(const r4d_u32x4*)(src + 16);
+#else
             const r4d_u32x4 w = __builtin_nontemporal_load((const r4d_u32x4*)(src + 16));
+#endif
             a[p].v = StageU4(v[0], v[1], v[2], v[3]);
             a[p].w = StageU4(w[0], w[1], w[2], w[3]);
         }
@@ -894,8 +910,16 @@ __device__ __forceinline__ void gemm_i8_kpar2_accum(
 #pragma unroll
         for (uint32_t p = 0u; p < 2u; ++p) {
             const uint8_t* const src = base + (size_t)p * r4d_fp8::kTileBytes + aoff;
+#if defined(__gfx1201__)
+            const r4d_u32x4 v = *(const r4d_u32x4*)src;
+#else
             const r4d_u32x4 v = __builtin_nontemporal_load((const r4d_u32x4*)src);
+#endif
+#if defined(__gfx1201__)
+            const r4d_u32x4 w = *(const r4d_u32x4*)(src + 16);
+#else
             const r4d_u32x4 w = __builtin_nontemporal_load((const r4d_u32x4*)(src + 16));
+#endif
             a[p].v = StageU4(v[0], v[1], v[2], v[3]);
             a[p].w = StageU4(w[0], w[1], w[2], w[3]);
         }
