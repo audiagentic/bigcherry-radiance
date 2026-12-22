@@ -1259,6 +1259,9 @@ struct LinearQ {
     int  span_parts(RadBuilder* b, const int64_t* lo, const int64_t* hi, const int64_t* total,
                     int n) const {
         RAD_ARCH_TRY(rad_weight_shard_span_parts(b, w, lo, hi, total, n));
+        /* BC_VTP14_N2F_SPAN_PARTS_WREF: 2.3 LinearQ refuses MXFP4 before declaring a weight;
+         * it no longer has a reference plane. DenseQ retains the supported MXFP4 drafter
+         * reference view and the explicit span overload above. */
         if (!ws) return RAD_OK;
         if (ws_row_div == 1) return rad_weight_shard_span_parts(b, ws, lo, hi, total, n);
         int64_t slo[RAD_MAX_ROW_PARTS], shi[RAD_MAX_ROW_PARTS], stot[RAD_MAX_ROW_PARTS];
@@ -2228,6 +2231,27 @@ struct DenseQ {
     int declare_w8h(RadBuilder* b, const char* wn, const char* sn, const RadEncoding& enc,
                     int64_t N, int64_t K, int access, int shard, RadWeightGroup grp,
                     std::initializer_list<int64_t> row_parts = {});
+    /* BC_VTP14_N2F_DENSE_SPAN: this rank's uneven slice [lo, hi) of the split dimension (rows of each row
+     * part for RAD_SHARD_ROW, columns for RAD_SHARD_COL), applied to every plane: block fp8's scale
+     * blocks are 128 each way; MXFP4's scale and reference planes keep the rows and take K in 32s.
+     * Call after declare(). */
+    int span(RadBuilder* b, int shard, int64_t lo, int64_t hi) const {
+        if (shard != RAD_SHARD_ROW && shard != RAD_SHARD_COL) return RAD_E_INVAL;
+        const bool rows = shard == RAD_SHARD_ROW;
+        const int64_t div = w8h ? (rows ? 1 : g8) : mx ? (rows ? 1 : RAD_MX_GROUP) : RAD_SCALE_GROUP;
+        if (div <= 0 || lo < 0 || hi <= lo || lo % div || hi % div || ((mx || w8h) && rows && (lo % 16 || hi % 16))) {
+            fprintf(stderr, "radiance: a span [%lld, %lld) cuts this weight's scale blocks\n",
+                    (long long)lo, (long long)hi);
+            return RAD_E_INVAL;
+        }
+        RAD_ARCH_TRY(rad_weight_shard_span(b, w, lo, hi));
+        /* Two-level int8 scales have logical [N,K] views, one-level scales [N,K/group]. */
+        if (s) RAD_ARCH_TRY(rad_weight_shard_span(b, s,
+            (w8h && (rows || w8h_two)) ? lo : lo / div,
+            (w8h && (rows || w8h_two)) ? hi : hi / div));
+        if (ref) RAD_ARCH_TRY(rad_weight_shard_span(b, ref, lo / div, hi / div));
+        return RAD_OK;
+    }
     /* Rows [lo, hi) of the stored block-fp8 weight `src_wn` (codes and scale plane; mapped by
      * whoever declared it), read as an [hi - lo, K] weight named `<base>`: a row slice that need
      * not be a rank's even share, and may be the same rows on every rank. Whole 128-row blocks,

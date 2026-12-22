@@ -169,7 +169,9 @@ inline int MlpQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l, cons
                               0, ar_in));
     RAD_ARCH_TRY(gate_up.declare(b, nm, g, nm.f("blk.%d.ffn_gate_up", l),
                                  2 * g.n_ff, g.n_embd, RAD_SHARD_ROW, grp_layer(l),
-                                 { src.gate, src.up }, w.h, w.gate_up, 0, { g.n_ff, g.n_ff }));
+                                 { src.gate, src.up }, w.h, w.gate_up, 0, { g.n_ff, g.n_ff },
+                                 /* BC_VTP14_N2F_MLP_GATE_UP: each of gate and up spans alike */
+                                 g.tp_owned ? g.own_ff_lo : 0, g.tp_owned ? g.own_ff_lo + g.n_ff : 0));
 
     /* The bf16 silu product is written only if the down projection reads the bf16 plane
      * (LinearQ::reads_x); a block-fp8 down_proj reads only codes and scales, and so does an
@@ -208,7 +210,9 @@ inline int MlpQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l, cons
                                        &gated_rows);
     RAD_ARCH_TRY(down.declare(b, nm, g, down_base,
                               g.n_embd, g.n_ff, RAD_SHARD_COL, grp_layer(l),
-                              { src.down }, w.ffn, w.h.x));
+                              { src.down }, w.ffn, w.h.x, 0, {},
+                              /* BC_VTP14_N2F_MLP_DOWN */
+                              g.tp_owned ? g.own_ff_lo : 0, g.tp_owned ? g.own_ff_lo + g.n_ff : 0));
 
     if (g.world > 1)
         op_ar = decl_all_reduce(b, g, w.h.x);

@@ -311,14 +311,17 @@ inline int AttnGatedQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l
      * Under a smaller attention world (Geom::attn_world) q|gate and the output also take this
      * rank's heads [attn_rank * n_head, +n_head) as a span. An attention-zero rank declares none
      * of them (see the `fill` below). */
-    const bool    a_spanned  = g.attn_world != g.world;
+    /* BC_VTP14_N2F_ATTN_SPANS: under --tp-ownership (Geom::tp_owned) every rank spans its own query
+     * heads [own_q_lo, +n_head) and KV heads [kv_off, +kv_dim). */
+    const bool    a_spanned  = g.attn_world != g.world || g.tp_owned;
     const bool    kv_spanned = g.world > g.n_head_kv_all || a_spanned;
+    const int64_t q_first    = g.tp_owned ? g.own_q_lo : g.attn_rank * g.n_head;
     const int64_t kv_span_lo = kv_spanned ? g.kv_off : 0;
     const int64_t kv_span_hi = kv_spanned ? g.kv_off + kv_dim : 0;
-    const int64_t qg_span_lo = a_spanned ? g.attn_rank * qg_dim : 0;
-    const int64_t qg_span_hi = a_spanned ? (g.attn_rank + 1) * qg_dim : 0;
-    const int64_t o_span_lo  = a_spanned ? g.attn_rank * q_dim : 0;
-    const int64_t o_span_hi  = a_spanned ? (g.attn_rank + 1) * q_dim : 0;
+    const int64_t qg_span_lo = a_spanned ? q_first * 2 * g.head_dim : 0;
+    const int64_t qg_span_hi = a_spanned ? q_first * 2 * g.head_dim + qg_dim : 0;
+    const int64_t o_span_lo  = a_spanned ? q_first * g.head_dim : 0;
+    const int64_t o_span_hi  = a_spanned ? q_first * g.head_dim + q_dim : 0;
 
     if (n_rot <= 0 || n_rot > g.head_dim || (n_rot & 1)) {
         fprintf(stderr, "radiance: rotary_dim %lld is not an even width inside head_dim %lld\n",

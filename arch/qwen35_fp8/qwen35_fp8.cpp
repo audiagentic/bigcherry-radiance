@@ -454,6 +454,8 @@ static int declare_trunk(RadBuilder* b, const RadModelMeta* meta, const RadBuild
     /* "bf16" is the activation dtype every op but the fp8 linears matches on: norms, rope,
      * attention, delta-net kernels and collectives run on bf16, and E4M3 activations exist only
      * between quant_act_fp8 and the GEMM that reads them. */
+    /* BC_VTP14_N2F_OPTIN: this plugin declares --tp-ownership spans (rad0019). */
+    m.g.tp_owned_ok = true;
     RAD_ARCH_TRY(geom_from(m.g, meta, ctx, "bf16", RAD_BF16));
 
 #if QWEN35_MOE
@@ -580,10 +582,20 @@ static int declare_trunk(RadBuilder* b, const RadModelMeta* meta, const RadBuild
     gc.chunk = 64;
 
     int s;
-    if ((s = divide_or_fail(n_head_k_all, g.world, "linear_num_key_heads",   &gc.n_head_k)) < 0)
-        return s;
-    if ((s = divide_or_fail(n_head_v_all, g.world, "linear_num_value_heads", &gc.n_head_v)) < 0)
-        return s;
+    if (g.tp_owned) { /* BC_VTP14_N2F_GDN_HEADS: the delta net's uneven split (Config::k_first) */
+        if ((s = bc_own_linear_heads(g, n_head_k_all, n_head_v_all, "qwen35")) != RAD_OK) return s;
+        gc.n_head_k     = g.own_gdn_k;
+        gc.n_head_v     = g.own_gdn_v;
+        gc.k_first      = g.own_gdn_k_lo;
+        gc.v_first      = g.own_gdn_v_lo;
+        gc.n_head_k_all = n_head_k_all;
+        gc.n_head_v_all = n_head_v_all;
+    } else {
+        if ((s = divide_or_fail(n_head_k_all, g.world, "linear_num_key_heads",   &gc.n_head_k)) < 0)
+            return s;
+        if ((s = divide_or_fail(n_head_v_all, g.world, "linear_num_value_heads", &gc.n_head_v)) < 0)
+            return s;
+    }
 
     const int64_t q_dim    = g.q_dim();
     const int64_t kv_dim   = g.kv_dim();
@@ -706,6 +718,26 @@ static int declare_trunk(RadBuilder* b, const RadModelMeta* meta, const RadBuild
     m.b_gate_up = decl_b(b, nm.f("gate_up"),   g.act_dtype, {g.max_tok, 2 * g.n_ff});
     m.a_ffn.x   = decl_b(b, nm.f("ffn"),       g.act_dtype, {g.max_tok, g.n_ff});
 #else
+    /* BC_RUM06_TP_SCALE: the container's probed group, not its Hadamard width,
+     * must divide this rank's V and FFN shards (and their starting columns).
+     * Refuse the split before declaring activation buffers or linears. */
+    if (g.tp_owned && m.trunk_i8) {
+        const int64_t group = m.trunk_g8;
+        const int64_t v_width = gc.v_dim();
+        const int64_t v_start = gc.v_first * gc.head_v;
+        const int64_t ff_width = g.n_ff;
+        const int64_t ff_start = g.own_ff_lo;
+        if (group <= 0 || v_width % group || v_start % group ||
+            ff_width % group || ff_start % group) {
+            fprintf(stderr, "radiance: qwen35: --tp-ownership rank %d: V shard %lld columns "
+                            "(start %lld), FFN shard %lld columns (start %lld) must be whole "
+                            "multiples of the container's int8 scale group %lld\n",
+                    g.rank, (long long)v_width, (long long)v_start, (long long)ff_width,
+                    (long long)ff_start, (long long)group);
+            return RAD_E_SHAPE;
+        }
+    }
+
     /* ---- activation buffers. Every activation that feeds a GEMM has an fp8 copy: an E4M3 plane
      * of the same shape and an f32 scale plane with one column per 128. They are transients that
      * liveness analysis can share, but not free: the largest, `ffn`'s, is 8192 x 17408 bytes
@@ -1034,6 +1066,18 @@ static int declare_trunk(RadBuilder* b, const RadModelMeta* meta, const RadBuild
                              {g.n_vocab, g.n_embd}, RAD_ACCESS_VOCAB, RAD_SHARD_ROW, grp_model());
     }
 #endif
+
+    /* BC_VTP14_N2F_VOCAB: the vocabulary does not divide by three; this rank's rows are
+     * [vocab_off, vocab_off + n_vocab), whole 128-row blocks (vocab_per_rank). */
+    if (g.tp_owned) {
+        if (m.n_vcls || !m.w_lm_head) {
+            fprintf(stderr, "radiance: qwen35: --tp-ownership reads a plain output.weight, not a "
+                            "vocabulary-weighted head\n");
+            return RAD_E_UNSUPPORTED;
+        }
+        RAD_ARCH_TRY(rad_weight_shard_span(b, m.w_tok, g.vocab_off, g.vocab_off + g.n_vocab));
+        RAD_ARCH_TRY(rad_weight_shard_span(b, m.w_lm_head, g.vocab_off, g.vocab_off + g.n_vocab));
+    }
 
     m.op_embed = rw(b, RAD_OP(b, "embed_lookup",
                         RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("n_embd", g.n_embd),
