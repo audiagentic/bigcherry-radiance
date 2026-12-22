@@ -12,6 +12,7 @@
 #include "server/sink.h"
 
 #include <algorithm>
+#include <deque>
 #include <chrono>
 #include <thread>
 #include <cstdint>
@@ -10705,6 +10706,126 @@ TEST(an_end_of_generation_token_after_accepted_drafts_ends_the_request_after_the
             CHECK_EQ(f.sch.find(id)->finish_reason, std::string("stop"));
         }
     }
+}
+
+/* ---------------------------------------------- RSC20: a device error from any KV growth */
+/* The scheduler grows a request's KV in places it may also skip: a held-back chunk growing back, a
+ * step issued ahead, a serial head's lookahead and a block drafter's depth. A failed loan recall can
+ * answer any of them. Each ensure() call of a short mixed run is failed once in turn: at most the
+ * request that asked fails, with the device's status, or nothing fails at all, and every other
+ * request ends as in the run without a fault. */
+namespace {
+struct EnsureFaultRun {
+    int64_t calls = 0, preemptions = 0;
+    uint64_t faulted = 0;
+    std::vector<uint64_t> ids;
+    std::vector<int> state, status;
+    std::vector<size_t> produced;
+    bool left_kv = false;
+};
+
+enum class Drafting { StepAhead, SerialHead, Block };
+
+EnsureFaultRun ensure_fault_run(Drafting mode, int64_t fault_call) {
+    std::deque<server::Sink> sinks;
+    Fixture f(/*blocks=*/4096, /*states=*/64, /*max_tok=*/512, /*max_ctx=*/8192);
+    f.cfg.max_seqs = 4;
+    f.cfg.long_prefill_token_threshold = 1024;
+    if (mode == Drafting::SerialHead) {
+        f.start_serial_drafter(4);
+    } else if (mode == Drafting::Block) {
+        f.cfg.n_spec = 7;
+        f.prog.drafter.kind = RAD_DRAFT_BLOCK;
+        f.prog.drafter.window = 512;
+        f.add_draft_window("draft", 512);
+        CHECK_OK(f.start());
+    } else {
+        f.cfg.busy_prefill_chunk = -1;
+        CHECK_OK(f.start());
+    }
+    f.kv.ensure_fault_call = fault_call;
+
+    EnsureFaultRun r;
+    auto submit = [&](int n_prompt, int max_tokens) {
+        sinks.emplace_back();
+        r.ids.push_back(f.submit_to(&sinks.back(), n_prompt, max_tokens));
+    };
+    submit(100, 24);
+    submit(1500, 8);
+    for (int k = 0; k < 200; ++k) {
+        if (k == 2) { submit(700, 8); submit(90, 8); }
+        const bool stepped = f.sch.step() != nullptr;
+        if (!stepped) { if (k > 2) break; continue; }
+        for (uint64_t id : r.ids)
+            if (Request* q = f.sch.find(id))
+                if (q->state == ReqState::Running) q->speculation_fixed = true;
+        if (mode == Drafting::SerialHead) {
+            int rounds = 4;
+            Scheduler::SerialRow rows[4];
+            (void)f.sch.serial_begin(&rounds, rows, 4);
+            (void)f.sch.serial_batch(0, 1);
+            f.commit_plain(11);
+            f.sch.serial_end(1);
+        } else if (mode == Drafting::Block) {
+            Scheduler::BlockRow rows[4];
+            (void)f.sch.block_begin(8, 7, 0, 99, rows, 4);
+            f.sch.block_end();
+            f.commit_plain(11);
+        } else {
+            const bool ahead = f.sch.step_next() != nullptr;
+            f.commit_plain(11);
+            if (ahead) { f.sch.promote_next(); f.commit_plain(11); }
+        }
+    }
+    r.calls = f.kv.ensure_calls;
+    r.faulted = f.kv.ensure_faulted_id;
+    r.preemptions = f.sch.metrics().preemptions;
+    for (size_t i = 0; i < r.ids.size(); ++i) {
+        const Request* q = f.sch.find(r.ids[i]);
+        r.state.push_back(q ? (int)q->state : -1);
+        r.produced.push_back(q ? q->output.size() : 0);
+        r.status.push_back(sinks[i].status());
+        r.left_kv = r.left_kv || f.kv.has_sequence(r.ids[i]);
+    }
+    return r;
+}
+
+void ensure_fault_sweep(Drafting mode) {
+    const EnsureFaultRun clean = ensure_fault_run(mode, -1);
+    for (int st : clean.state) CHECK_EQ(st, (int)ReqState::Finished);
+    CHECK(!clean.left_kv);
+    int64_t failed_runs = 0, skipped_runs = 0;
+    for (int64_t call = 0; call < clean.calls; ++call) {
+        const EnsureFaultRun r = ensure_fault_run(mode, call);
+        REQUIRE(r.faulted != 0);
+        CHECK_EQ(r.preemptions, clean.preemptions);
+        CHECK(!r.left_kv);
+        bool failed = false;
+        for (size_t i = 0; i < r.ids.size(); ++i) {
+            if (r.state[i] == (int)ReqState::Failed) {
+                CHECK_EQ(r.ids[i], r.faulted);
+                CHECK_EQ(r.status[i], RAD_E_DEVICE);
+                failed = true;
+            } else {
+                CHECK_EQ(r.state[i], (int)ReqState::Finished);
+                CHECK_EQ(r.produced[i], clean.produced[i]);
+            }
+        }
+        failed ? ++failed_runs : ++skipped_runs;
+    }
+    CHECK(failed_runs > 0);
+    CHECK(skipped_runs > 0);
+}
+}  /* namespace */
+
+TEST(a_device_error_from_a_step_issued_aheads_kv_growth_harms_no_other_request) {
+    ensure_fault_sweep(Drafting::StepAhead);
+}
+TEST(a_device_error_from_a_serial_heads_kv_growth_harms_no_other_request) {
+    ensure_fault_sweep(Drafting::SerialHead);
+}
+TEST(a_device_error_from_a_block_drafters_kv_growth_harms_no_other_request) {
+    ensure_fault_sweep(Drafting::Block);
 }
 
 /* ================================================================== a recycled slot */

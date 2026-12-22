@@ -3289,7 +3289,17 @@ const RadBatch* Scheduler::step(int* status) {
          * only kEvictRounds times; past that the shortfall is preemption's to fix. */
         int evict_rounds = 0;
         bool failed = false, yielded = false, wait_export = false;
-        while (kv_->ensure_from(r.id, r.n_computed + want, r.n_computed) < 0) {
+        int grew = RAD_OK;
+        while ((grew = kv_->ensure_from(r.id, r.n_computed + want, r.n_computed)) < 0) {
+            /* BC_RSC18_GROWTH_ERROR: only a full pool is a shortage that eviction or preemption can
+             * repair. Any other status, such as a failed loan recall, fails this request with that
+             * status and takes nothing from the cache or from another request, as admission does. */
+            if (grew != RAD_E_FULL) {
+                close_request(s, ReqState::Failed, "kv_allocator", false, true, grew,
+                              "cache allocation failed while the request ran");
+                failed = true;
+                break;
+            }
             /* The cache gives blocks back before a running request does: a cached prefix saves
              * work done once, a running request is work in flight. Nothing else releases the
              * cache's references, so this also keeps publishing from leaking. */
