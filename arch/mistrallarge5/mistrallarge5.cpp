@@ -63,6 +63,7 @@
  * nulls are absent (core/format/checkpoint.cpp). */
 #include <arch/rad_linear.h>
 
+/* NCK06_HEADER */ #include <arch/rad_expert_split.h>
 #include "rad_block_wide_resid.h"
 #include "rad_block_gdp.h"
 #include "rad_block_sdsa.h"
@@ -627,7 +628,7 @@ static int declare_gdp_groups(RadBuilder* b, Model& m) {
     RadKVGroupDecl st{};
     st.kind = RAD_KV_LINEAR;
     st.dtype = RAD_F32;
-    st.n_head_kv = m.gdp_cfg.n_head;
+    /* NCK06_STATE_PLACEHOLDER */ st.n_head_kv = m.gdp_cfg.n_head ? m.gdp_cfg.n_head : 1;
     st.state_dim[0] = m.gdp_cfg.head_v;
     st.state_dim[1] = m.gdp_cfg.head_k;
     m.gdp_state = rad_decl_kv_group(b, m.nm.f("kv_gdp_state"), &st);
@@ -635,7 +636,7 @@ static int declare_gdp_groups(RadBuilder* b, Model& m) {
     cv.kind = RAD_KV_CONV;
     cv.dtype = RAD_BF16;
     cv.n_head_kv = 1;
-    cv.head_dim = m.gdp_cfg.conv_dim();
+    /* NCK06_CONV_PLACEHOLDER */ cv.head_dim = m.gdp_cfg.n_head ? m.gdp_cfg.conv_dim() : 1;
     cv.conv_width = m.gdp_cfg.conv_width;
     m.gdp_conv = rad_decl_kv_group(b, m.nm.f("kv_gdp_conv"), &cv);
     return m.gdp_state && m.gdp_conv ? RAD_OK : RAD_E_INVAL;
@@ -676,7 +677,7 @@ static int buffers(RadBuilder* b, Model& m) {
     if (s.n_gdp) {
         m.gdp_wire.h = m.act;
         m.gdp_wire.out = m.y;
-        RAD_ARCH_TRY(GdpQ::buffers(b, nm, g, m.gdp_cfg, &m.gdp_wire, m.gdp_o_i8, m.gdp_o_g8));
+        /* NCK06_GDP_EMPTY_WIRE */ if (!g.tp_owned || m.gdp_cfg.n_head) RAD_ARCH_TRY(GdpQ::buffers(b, nm, g, m.gdp_cfg, &m.gdp_wire, m.gdp_o_i8, m.gdp_o_g8));
     }
     if (need_sdsa) {
         m.sdsa_wire.in = m.act;
@@ -839,7 +840,7 @@ static int declare_mtp(RadBuilder* b, Model& m, const RadModelMeta* meta, const 
     const bool fuse_sdsa_ar =
         !m.mtp_calib && w.shortcut_moe && Ml5Mtp::can_fuse_sdsa_ar(b, g, w.act);
     m.mtp_sdsa_cfg.reduce_out = !fuse_sdsa_ar;
-    m.mtp_sdsa_cfg.prune_history = !m.mtp_calib && w.shortcut_moe && g.max_seqs > 1;
+    /* NCK06_MTP_PRUNE */ m.mtp_sdsa_cfg.prune_history = !g.tp_owned && !m.mtp_calib && w.shortcut_moe && g.max_seqs > 1;
     RAD_ARCH_TRY(m.mtp_sdsa.declare(b, m.mtp.nm, g, l, m.sdsa_wire,
                                     m.mtp.nm.ckpt("%s.attention", Ml5Mtp::kPre), hc,
                                     m.mtp_sdsa_cfg));
@@ -876,13 +877,20 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     m.nm = Names(ctx->scope);
     auto& nm = m.nm;
     RAD_ARCH_TRY(read_shape(meta, s));
-    if (world != 1 && world != 2 && world != 4) {
+    /* NCK06_WORLD */ const bool owned = world == 3 && ctx->tp_ownership && *ctx->tp_ownership;
+    if (owned && (!ctx->expert_split || !*ctx->expert_split ||
+                  rad_kv_cache_dtype(ctx, RAD_BF16) != RAD_BF16)) {
+        fprintf(stderr, "Nano TP3 requires expert-split, BF16 KV\n");
+        return RAD_E_UNSUPPORTED;
+    }
+    g.tp_owned_ok = g.nck_owned_ok = owned;
+    if (!owned && world != 1 && world != 2 && world != 4) {
         fprintf(stderr, "radiance: mistrallarge5: --tp %d; the head splits are built for 1, 2 or 4 "
                         "ranks\n", world);
         return RAD_E_UNSUPPORTED;
     }
     if ((s.n_gdp && s.gdp.n_head_all % world) ||
-        ((s.n_moe || (s.n_mtp && rad_ctx_draft_head(ctx))) && s.moe.experts % world)) {
+        ((s.n_moe || (s.n_mtp && rad_ctx_draft_head(ctx))) /* NCK06_EQUAL */ && !owned && s.moe.experts % world)) {
         fprintf(stderr, "radiance: mistrallarge5: %lld GDP heads or %lld routed experts do not "
                         "split over %d ranks\n", (long long)s.gdp.n_head_all,
                 (long long)s.moe.experts, world);
@@ -921,7 +929,11 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     /* geom_from checked the SDSA core's heads (n_head / world, the one KV head replicated). */
 
     m.gdp_cfg = s.gdp;
-    m.gdp_cfg.n_head = s.gdp.n_head_all / world;
+    /* NCK06_GDP */ m.gdp_cfg.n_head = owned ? g.own_gdn_k : s.gdp.n_head_all / world;
+    if (owned && (g.own_gdn_k_all != s.gdp.n_head_all || g.own_shared_all != s.moe.shared_ff ||
+                  g.kv_copied || g.n_head_all != 16 || g.n_head_kv_all != 1 ||
+                  g.own_q_split[2] != g.n_head_all || !g.wire_exact))
+        return RAD_E_UNSUPPORTED;
     m.moe_shape = s.moe;
     const uint32_t kv_dt = rad_kv_cache_dtype(ctx, RAD_BF16);
     if (kv_dt != RAD_BF16 && kv_dt != RAD_F8E4M3) {
@@ -950,7 +962,28 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         fprintf(stderr, "radiance: mistrallarge5: checkpoint specifies dsa.fp8_kv_cache=1; "
                         "serving with --kv-cache-dtype bf16 (pass --kv-cache-dtype fp8 for the "
                         "528-byte native cache)\n");
-    if (s.n_moe || m.want_mtp)
+    /* NCK06_EXPERTS */ if (owned) {
+        // Both local MXFP4 launchers require top_k <= n_expert. Refuse
+        // the entire layout on every rank before peers enter a collective.
+        for (int peer = 0; peer < world; ++peer) {
+            bool given = false;
+            int64_t count = 0, base = 0;
+            if (!rad_expert_split(s.moe.experts, world, peer, 2, ctx->expert_split,
+                                  &count, &base, &given) || !given || count < s.moe.top_k) {
+                fprintf(stderr, "Nano TP3 requires even expert counts >= top_k (%lld) on every rank\n",
+                        (long long)s.moe.top_k);
+                return RAD_E_INVAL;
+            }
+            if (peer == g.rank) {
+                m.moe_cfg.n_expert = count;
+                m.moe_cfg.expert_base = base;
+            }
+        }
+        fprintf(stderr, "Nano rank %d q=%lld gdp=%lld@%lld dense=%lld@%lld shared=%lld@%lld experts=%lld@%lld\n",
+                g.rank, (long long)g.n_head, (long long)g.own_gdn_k, (long long)g.own_gdn_k_lo,
+                (long long)g.n_ff, (long long)g.own_ff_lo, (long long)g.own_shared,
+                (long long)g.own_shared_lo, (long long)m.moe_cfg.n_expert, (long long)m.moe_cfg.expert_base);
+    } else if (s.n_moe || m.want_mtp)
         RAD_ARCH_TRY(NemoChonkMoe::expert_window(s.moe, world, ctx->rank, &m.moe_cfg));
     /* The routed and shared updates are summed in the wide write (§4.5), not in the MoE. */
     m.moe_cfg.combine = false;
@@ -1011,7 +1044,8 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         }
     }
     /* The int8 trunk's activations are quantised per the trunk's scale group (declare_trunk). */
-    g.i8_group = m.trunk_i8 ? m.trunk_g8 : 0;
+    /* NCK06_GROUP */ g.i8_group = m.trunk_i8 ? m.trunk_g8 : 0;
+    if (owned && g.i8_group != 128) return RAD_E_UNSUPPORTED;
     if (m.trunk_i8 && s.n_dense && s.ff_dense % m.trunk_g8) {
         fprintf(stderr, "radiance: mistrallarge5: the int8 trunk keeps a scale per %lld columns, "
                         "which does not divide the %lld-wide dense FFN\n",
@@ -1040,7 +1074,11 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     m.head = decl_w(b, nm.f("output.weight"),
                     weight_codes_dtype(b, nm.f("output.weight"), RAD_BF16),
                     { g.n_vocab, g.n_embd }, RAD_ACCESS_VOCAB, RAD_SHARD_ROW, grp_model());
-    if (!m.token || !m.head) return RAD_E_INVAL;
+    /* NCK06_VOCAB */ if (!m.token || !m.head) return RAD_E_INVAL;
+    if (g.tp_owned) {
+        RAD_ARCH_TRY(rad_weight_shard_span(b, m.token, g.vocab_off, g.vocab_off + g.n_vocab));
+        RAD_ARCH_TRY(rad_weight_shard_span(b, m.head, g.vocab_off, g.vocab_off + g.n_vocab));
+    }
     m.embed = rw(b,
                  RAD_OP(b, "embed_lookup",
                         RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("n_embd", g.n_embd),
@@ -1229,10 +1267,10 @@ static void draft_pass(RadCtx* c, Model& m, const RadBatch* batch) {
     /* A history pass with no proposal row fills the draft caches and ends there (calibration
      * runs every row through the layer for its tap instead). */
     if (!m.mtp.w.calib && batch->draft_pass < 0 && batch->n_draft_out <= 0) {
-        m.mtp_sdsa.step_kv_only(c, batch);
+        /* NCK06_MTP_CACHE */ if (!m.g.attn_zero) m.mtp_sdsa.step_kv_only(c, batch);
         return;
     }
-    if (!m.mtp.w.calib && batch->draft_pass < 0 && batch->n_draft_out == 1 &&
+    /* NCK06_MTP_TAIL */ if (!m.g.tp_owned && !m.mtp.w.calib && batch->draft_pass < 0 && batch->n_draft_out == 1 &&
         batch->n_seq == 1 && batch->n_tok > 1) {
         m.mtp_sdsa.step_history_tail1(c, batch);
         m.mtp.step_join_pruned(c, batch);

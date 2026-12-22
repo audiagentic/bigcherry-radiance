@@ -2174,7 +2174,7 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
                                     RAD_INT("parts", 1), RAD_INT("a_group", gin_g),
                                     RAD_F64("limit", act_limit),
                                     RAD_INT("round", c.relu2_round ? 1 : 0),
-                                    RAD_INT("out_group", 32), RAD_INT("ue8m0", 1) };
+                                    /* NCK06_DOT_TOTAL */ RAD_INT("experts_total", c.n_expert_all), RAD_INT("out_group", 32), RAD_INT("ue8m0", 1) };
             rad_op hr = decl_q("moe_gemm_q_relu2_fp8", pr, (int)(sizeof pr / sizeof *pr), tab,
                                true, ep_no_tail || !is_last_co);
             if (hr) {

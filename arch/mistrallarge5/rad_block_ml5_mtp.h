@@ -433,8 +433,14 @@ struct Ml5Mtp {
                                                      w.dpair));
             } else {
                 RAD_ARCH_TRY(dhead.declare_weights(b, head_name(nm), nm.f("draft_head.scale"),
-                                                   hrows, E, dh_split, grp_layer(layer), false,
+                                                   hrows, E, /* NCK06_DRAFT_VOCAB */ dh_split, grp_layer(layer), false,
                                                    true));
+            if (g.tp_owned && dh_shard) {
+                const auto end = g.vocab_off + g.n_vocab;
+                RAD_ARCH_TRY(rad_weight_shard_span(b, dhead.w_dh, g.vocab_off, end));
+                if (dhead.w_dhs)
+                    RAD_ARCH_TRY(rad_weight_shard_span(b, dhead.w_dhs, g.vocab_off, end));
+            }
                 RAD_ARCH_TRY(dhead.declare_gemm(b, g, g.max_logit_rows, hrows, hidden, w.dq, w.ds,
                                                 w.dsum, w.dlog));
                 RAD_ARCH_TRY(dhead.topk.declare_topk(b, g, g.max_logit_rows, hrows, kDraftTopR,

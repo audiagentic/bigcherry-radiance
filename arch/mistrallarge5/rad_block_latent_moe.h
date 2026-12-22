@@ -138,7 +138,7 @@ inline Geom mistrallarge5_expert_geom(const Geom& g, int64_t width) {
  * without crossing a quantisation group (128 or 256). */
 inline bool mistrallarge5_shard_mlp(const Geom& g, int64_t ff) {
     const int64_t grp = g.i8_group ? g.i8_group : (g.w_bf16 ? 1 : (int64_t)RAD_SCALE_GROUP);
-    return g.world > 1 && ff % g.world == 0 && (ff / g.world) % grp == 0;
+    /* NCK06_DIVIDE */ return g.tp_owned || (g.world > 1 && ff % g.world == 0 && /* NCK06_DIVIDE_END */ (ff / g.world) % grp == 0);
 }
 
 /* Whether routed_expert_up_proj (fc2: [embd, latent]) can be column-sharded across `g.world` ranks
@@ -158,7 +158,8 @@ struct NemoChonkRelu2Mlp {
     ActQ      in{}, ff{};
     rad_buf   hup = 0, out = 0;
     int64_t   n_ff = 0;
-    rad_op    op_up_relu2_i8g = 0;
+    /* NCK06_FILL */ rad_op    op_up_relu2_i8g = 0, empty = 0;
+
     int64_t   up_relu2_rows = 0;
 
     int declare(RadBuilder* b, Names& nm, const Geom& g, int layer, const char* up_base,
@@ -169,14 +170,22 @@ struct NemoChonkRelu2Mlp {
         ff = inter;
         hup = up_out;
         out = output;
-        n_ff = sharded ? width / g.world : width;
+        /* NCK06_ROWS */ const bool dense = width == g.n_ff_all;
+        const int64_t lo = g.tp_owned ? (dense ? g.own_ff_lo : g.own_shared_lo) : 0;
+        n_ff = g.tp_owned ? (dense ? g.n_ff : g.own_shared) : (sharded ? width / g.world : width);
+        const int64_t hi = g.tp_owned ? lo + n_ff : 0;
+        if (g.tp_owned && !n_ff) {
+            empty = rw(b, RAD_OP(b, "fill", RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok),
+                       RAD_INT("n", g.n_embd), RAD_STR("dtype", g.dtype)), RAD_NOWEIGHTS), {}, {out});
+            return empty ? RAD_OK : RAD_E_INVAL;
+        }
         op_up_relu2_i8g = 0;
         up_relu2_rows = 0;
         if (!in.x || !hup || !ff.x || !out || n_ff <= 0 || !(clamp > 0)) return RAD_E_INVAL;
         const RadWeightGroup grp = grp_layer(layer);
         RAD_ARCH_TRY(up.declare(b, nm, g, up_base, n_ff, g.n_embd,
                                 sharded ? RAD_SHARD_ROW : RAD_SHARD_NONE, grp,
-                                { src_up }, in, hup));
+                                /* NCK06_UP */ { src_up }, in, hup, 0, {}, lo, hi));
         /* Probe the down projection first: a plain (bf16) one reads the product itself, so the
          * activation writes no codes nobody reads. */
         if (!down.mapped) RAD_ARCH_TRY(down.probe(b, nm, g, down_base, { src_down }));
@@ -208,9 +217,13 @@ struct NemoChonkRelu2Mlp {
         }
         return down.declare(b, nm, g, down_base, g.n_embd, n_ff,
                             sharded ? RAD_SHARD_COL : RAD_SHARD_NONE, grp,
-                            { src_down }, ff, out);
+                            /* NCK06_DOWN */ { src_down }, ff, out, 0, {}, lo, hi);
     }
     void step(RadCtx* c, int64_t T) const {
+        /* NCK06_ZERO_STEP */ if (empty) {
+            RAD_ISSUE_N(c, empty, T, brows(out, T));
+            return;
+        }
         if (op_up_relu2_i8g && T <= up_relu2_rows) {
             RAD_ISSUE_N(c, op_up_relu2_i8g, T,
                         brows(in.cq(), T), brows(in.cs(), T),
@@ -247,7 +260,8 @@ struct NemoChonkDense {
                             Wire* w) {
         if (!b || !w) return RAD_E_INVAL;
         RAD_ARCH_TRY(s.check());
-        const int64_t F = mistrallarge5_shard_mlp(g, s.dense_ff) ? s.dense_ff / g.world : s.dense_ff;
+        /* NCK06_DENSE_WIRE */ if (g.tp_owned && !g.n_ff) return RAD_OK;
+        const int64_t F = g.tp_owned ? g.n_ff : mistrallarge5_shard_mlp(g, s.dense_ff) ? s.dense_ff / g.world : s.dense_ff;
         w->up = decl_b(b, nm.f("mistrallarge5_dense.up"), RAD_BF16, { g.max_tok, F });
         w->ff.x = decl_b(b, nm.f("mistrallarge5_dense.ff"), RAD_BF16, { g.max_tok, F });
         if (!w->up || !w->ff.x) return RAD_E_INVAL;
@@ -266,7 +280,7 @@ struct NemoChonkDense {
         op_ar = 0;
         if (!b || !pre) return RAD_E_INVAL;
         RAD_ARCH_TRY(s.check());
-        if (g.n_embd != s.embd || !w.in.x || !w.out || !w.up || !w.ff.x) {
+        if (g.n_embd != s.embd || !w.in.x || /* NCK06_EMPTY_DENSE */ !w.out || ((!g.tp_owned || g.n_ff) && (!w.up || !w.ff.x))) {
             fprintf(stderr, "radiance: layer %d: the dense FFN reads Wire::in and writes Wire::out "
                             "at width %lld; its scratch is NemoChonkDense::declare_wire's\n",
                     l, (long long)s.embd);
@@ -568,18 +582,18 @@ struct NemoChonkMoe {
         RAD_ARCH_TRY(s.check());
         RAD_ARCH_TRY(check_config(s, c));
         const int64_t T = g.max_tok, slots = pass_rows(g, c) * s.top_k, ne = local_experts(s, c);
-        const int64_t SF = mistrallarge5_shard_mlp(g, s.shared_ff) ? s.shared_ff / g.world
+        /* NCK06_SHARED_WIRE */ const int64_t SF = g.tp_owned ? g.own_shared : mistrallarge5_shard_mlp(g, s.shared_ff) ? s.shared_ff / g.world
                                                                    : s.shared_ff;
-        w->sup = decl_b(b, nm.f("mistrallarge5_moe.shared_up"), RAD_BF16, { T, SF });
-        w->sff.x = decl_b(b, nm.f("mistrallarge5_moe.shared_ff"), RAD_BF16, { T, SF });
+        /* NCK06_SHARED_EMPTY */ if (SF) w->sup = decl_b(b, nm.f("mistrallarge5_moe.shared_up"), RAD_BF16, { T, SF });
+        /* NCK06_SHARED_ACT */ if (SF) w->sff.x = decl_b(b, nm.f("mistrallarge5_moe.shared_ff"), RAD_BF16, { T, SF });
         w->sout = decl_b(b, nm.f("mistrallarge5_moe.shared_out"), RAD_BF16, { T, s.embd });
         w->lat.x = decl_b(b, nm.f("mistrallarge5_moe.latent"), RAD_BF16, { T, s.latent });
         w->ln.x = decl_b(b, nm.f("mistrallarge5_moe.latent_norm"), RAD_BF16, { T, s.latent });
-        if (!w->sup || !w->sff.x || !w->sout || !w->lat.x || !w->ln.x) return RAD_E_INVAL;
+        /* NCK06_SHARED_CHECK */ if ((SF && (!w->sup || !w->sff.x)) || !w->sout || !w->lat.x || !w->ln.x) return RAD_E_INVAL;
         const bool sff_i8 = c.sff_probed ? c.sff_i8 : (g.i8_group != 0);
         const int64_t sff_g8 = sff_i8 ? (c.sff_probed ? c.sff_g8 : g.i8_group)
                                       : (int64_t)RAD_SCALE_GROUP;
-        RAD_ARCH_TRY(w->sff.declare_pair(b, nm, g, "mistrallarge5_moe.shared_ff", SF, 0, sff_i8,
+        /* NCK06_SHARED_PAIR */ if (SF) RAD_ARCH_TRY(w->sff.declare_pair(b, nm, g, "mistrallarge5_moe.shared_ff", SF, 0, sff_i8,
                                          sff_g8, "relu2_clamped_had_quant_i8g"));
         const bool ln_i8 = c.ln_probed ? c.ln_i8 : (g.i8_group != 0);
         const int64_t ln_g8 = ln_i8 ? (c.ln_probed ? c.ln_g8 : g.i8_group)
@@ -667,8 +681,7 @@ struct NemoChonkMoe {
             : (w.lat.q && w.lat.s && w.lat.group == RAD_MX_GROUP && w.lat.ue8m0 &&
                !w.lat.q8_fed && w.moe.eff.q && w.moe.eff.s && w.moe.eff.group == RAD_MX_GROUP &&
                w.moe.eff.ue8m0);
-        if (g.n_embd != s.embd || !w.shortcut.x || !w.in.x || !w.out || !w.sout || !w.sup ||
-            !w.sff.x || !w.lat.x || !lat_ok || !w.ln.x || !w.moe.logits || !w.moe.ids ||
+        if (g.n_embd != s.embd || !w.shortcut.x || !w.in.x || !w.out || /* NCK06_SHARED_BUFFERS */ !w.sout || ((!g.tp_owned || g.own_shared) && (!w.sup || !w.sff.x)) || !w.lat.x || !lat_ok || !w.ln.x || !w.moe.logits || !w.moe.ids ||
             !w.moe.ew) {
             fprintf(stderr, "radiance: layer %d: the latent MoE reads Wire::shortcut and Wire::in "
                             "and writes Wire::out at width %lld; its scratch is "
@@ -696,7 +709,10 @@ struct NemoChonkMoe {
         RAD_ARCH_TRY(lat_q.declare(b, gl, w.lat, s.latent));
         op_fc1_qfp8 = 0;
         fc1_qfp8_rows = 0;
-        if (!g.w_bf16 && fc1.i8 && fc1.i8_rot && !fc1.iqr && !fc1.op_q &&
+        /* NCK06_LATENT_PUBLISH */ auto* remote = bc_moe_remote_of_build(b);
+        const bool publish = bc_moe_remote_wanted_upto(remote, g.max_tok) &&
+                             bc_moe_remote_layer_needed(remote, l);
+        if (!publish && !g.w_bf16 && fc1.i8 && fc1.i8_rot && !fc1.iqr && !fc1.op_q &&
             fc1.w_dtype == RAD_I8 && fc1.ws_dtype == RAD_BF16 &&
             fc1.w_group == RAD_SCALE_GROUP && std::strcmp(fc1.qdt_name, "i8a8h") == 0 &&
             w.shortcut.q8_fed && w.shortcut.q8_rot &&
