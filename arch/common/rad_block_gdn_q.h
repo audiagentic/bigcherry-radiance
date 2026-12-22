@@ -175,9 +175,13 @@ struct GdnQ {
     /* Whether step() with `own_ar` false runs the whole block a piece at a time over `pieces`
      * (its piece path), asked by a caller that must know before it commits to a schedule. */
     bool takes_pieces(const RadBatch* batch, const ArPieces* pieces) const {
-        return pieces && pieces->cu && pieces->cuts(batch->n_tok) &&
-               batch->n_tok <= 2 * pieces->rows && (ext_in || pieces->in_ready) && !op_add &&
-               batch->n_seq == 1 && batch->phase == RAD_PHASE_PREFILL;
+        /* BC_VTP31_MSP_GDN_TAKES (rad0025): or several whole prefill sequences cut between them. */
+        const bool one = pieces && pieces->seq_cut == 0 && pieces->cu &&
+                         batch->n_tok <= 2 * pieces->rows && batch->n_seq == 1;
+        const bool seqs = pieces && pieces->seq_cut > 0 && pieces->seq_cut < batch->n_seq &&
+                          batch->n_seq_decode == 0;
+        return pieces && pieces->cuts(batch->n_tok) && (one || seqs) &&
+               (ext_in || pieces->in_ready) && !op_add && batch->phase == RAD_PHASE_PREFILL;
     }
     /* Whether a step of T rows issues the all-reduce itself, asked by a caller before taking it
      * over; and that all-reduce over rows [r0, r0 + rows) of the output. */
@@ -660,6 +664,31 @@ inline void GdnQ::step(RadCtx* c, const RadBatch* batch, bool own_ar,
             in.step(c, w.h, w.in.x, T, r0, n);
             RAD_ISSUE_N(c, op_ab, n, brow_slice(w.h.x, r0, n, g.n_embd), RAD_W(w_ab),
                         brow_slice(w.ab, r0, n, 2 * H));
+            if (pieces->seq_cut > 0) {
+                /* BC_VTP31_MSP_GDN_SEQS (rad0025): whole sequences [s0, s0 + ns), as the serial path's
+                 * prefill half: their slice of the per-sequence arrays, token operands at their base
+                 * (every kernel here reads its rows from the absolute bounds). */
+                const int64_t s0 = p == 0 ? 0 : pieces->seq_cut;
+                const int64_t ns = p == 0 ? pieces->seq_cut : batch->n_seq - pieces->seq_cut;
+                const int32_t* scu = batch->cu_seqlens + s0;
+                RAD_ISSUE(c, op_conv_prep,
+                          bcol(w.in.x, 0, conv_dim, T), RAD_W(w_conv), RAD_NONE, RAD_W(w_a_log),
+                          RAD_W(w_dt_bias), kv_cache(kv_conv, layer), praw(scu, RAD_I32, ns + 1),
+                          bcol(w.ab, 0, H, T), bcol(w.ab, H, H, T),
+                          praw(cv_idx ? cv_idx + s0 : nullptr, RAD_I32, ns),
+                          praw(batch->ctx_lens + s0, RAD_I32, ns),
+                          brows(w.q, T), brows(w.k, T), brows(w.v, T),
+                          brows(w.gdec, T), brows(w.beta, T));
+                RAD_ISSUE(c, op_kkt,
+                          brows(w.k, T), brows(w.beta, T), brows(w.gdec, T),
+                          praw(scu, RAD_I32, ns + 1), brows(w.kkt, T));
+                RAD_ISSUE(c, op_scan,
+                          brows(w.q, T), brows(w.k, T), brows(w.v, T), brows(w.kkt, T),
+                          brows(w.gdec, T), brows(w.beta, T),
+                          kv_cache(kv_state, layer), praw(scu, RAD_I32, ns + 1),
+                          brows(w.o.x, T), kv_cache(kv_state, layer),
+                          praw2(st_idx ? st_idx + s0 * st_w : nullptr, RAD_I32, ns, st_w));
+            } else {
             RAD_ISSUE_N(c, op_conv_prep, n,
                         bcol(w.in.x, 0, conv_dim, T), RAD_W(w_conv), RAD_NONE, RAD_W(w_a_log),
                         RAD_W(w_dt_bias), kv_cache(kv_conv, layer), praw(cu, RAD_I32, 2),
@@ -676,6 +705,7 @@ inline void GdnQ::step(RadCtx* c, const RadBatch* batch, bool own_ar,
                         kv_cache(kv_state, layer), praw(cu, RAD_I32, 2),
                         brows(w.o.x, T), kv_cache(kv_state, layer),
                         praw2(st_idx, RAD_I32, 1, st_w));
+            } /* BC_VTP31_MSP_GDN_CLOSE (rad0025) */
             RAD_ISSUE_N(c, op_gnorm, n,
                         brow_slice(w.o.x, r0, n, v_dim),
                         bcol_at(w.in.x, r0, in_w, conv_dim, v_dim, n),

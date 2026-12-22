@@ -392,6 +392,10 @@ struct ArPieces {
      * lane behind the previous block's piece), so a block with its own norm takes the piece path
      * as one with an external input does and skips that norm. */
     bool in_ready = false;
+    /* BC_VTP31_MSP_PIECES (rad0025): a step of several whole prefill sequences cut between them,
+     * the first piece sequences [0, seq_cut) and `rows` rows, the second the rest; each block runs
+     * a piece over its slice of the per-sequence arrays. 0 for a cut inside one sequence (cu). */
+    int64_t seq_cut = 0;
     bool cuts(int64_t T) const { return done && rows > 0 && T > rows; }
     void hand(int64_t r0, int64_t n) { done(u, r0, n); ++handed; }
 };

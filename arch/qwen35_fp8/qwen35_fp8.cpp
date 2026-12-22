@@ -1839,12 +1839,13 @@ struct PipeHand {
     RadCtx*      c = nullptr;
     const Model* m = nullptr;
     int64_t      T = 0, s = 0;
+    int64_t      R = 0; /* BC_VTP31_MSP_HAND (rad0025): the first piece's rows */
 };
 static void pipe_hand(void* u, int64_t r0, int64_t n) {
     const PipeHand& h = *(const PipeHand*)u;
     pipe_wait1(h.c);
     if (h.s >= 2) {
-        const int64_t R = pipe_rows(h.T);
+        const int64_t R = h.R; /* BC_VTP31_MSP_HAND_ROWS (rad0025) */
         pipe_taps(h.c, *h.m, h.s / 2 - 1, R, h.T - R);
     }
     pipe_on1(h.c, [&] { pipe_boundary(h.c, *h.m, h.T, h.s, r0, n); });
@@ -1854,7 +1855,8 @@ static void pipe_hand(void* u, int64_t r0, int64_t n) {
  * null for a serial step, and null with `failed` set when the step has been failed. Copied on the
  * step's stream ahead of every layer from the pinned table, whose rows never change, so a captured
  * step replays the same copy. */
-static const int32_t* pipe_ready(RadCtx* c, const RadBatch* batch, Model& m, bool* failed) {
+static const int32_t* pipe_ready(RadCtx* c, const RadBatch* batch, Model& m, bool* failed,
+                                 int64_t* rows_out, int64_t* seq_cut_out) { /* BC_VTP31_MSP_READY_SIG */
     const int64_t T = batch->n_tok;
     if (!m.pipe_on || !m.b_pipe_cu || T < m.pipe_min_rows || T > m.g.max_tok || /* BC_VTP14_PIPE_READY */
         batch->phase != RAD_PHASE_PREFILL)
@@ -1868,7 +1870,24 @@ static const int32_t* pipe_ready(RadCtx* c, const RadBatch* batch, Model& m, boo
         m.pipe_serial_noted = true;
         return nullptr;
     };
-    if (batch->n_seq != 1 || batch->n_seq_decode != 0) return serial("more than one sequence");
+    /* BC_VTP31_MSP_READY (rad0025): a step of several whole prefill sequences is cut between them,
+     * at the boundary nearest half the rows, both pieces at least 64 rows; one sequence is cut
+     * inside it as before. Every rank reads the same bounds, so all cut alike. */
+    int64_t seq_cut = 0, R = pipe_rows(T);
+    if (batch->n_seq_decode != 0) return serial("decode rows in the step");
+    if (batch->n_seq > 1) {
+        const int32_t* hc = batch->cu_seqlens_h;
+        if (!hc) return serial("more than one sequence and no host bounds");
+        int64_t best = -1;
+        for (int64_t s = 1; s < batch->n_seq; ++s) {
+            const int64_t d = 2 * (int64_t)hc[s] - T;
+            const int64_t ad = d < 0 ? -d : d;
+            if (best < 0 || ad < best) { best = ad; seq_cut = s; }
+        }
+        R = hc[seq_cut];
+        if (R < 64 || T - R < 64) return serial("no sequence boundary leaves both pieces 64 rows");
+    }
+    if (batch->ckpt_cut > 0) return serial("checkpoint inside this step"); /* BC_VTP31_MSP_CKPT */
     if (!batch->positions) return serial("no positions");
     if (rope_mixed(batch) || batch->n_mm_rows > 0) return serial("media rows in the step");
     if (dbg_resid_on()) return serial("residual debugging is on");
@@ -1880,9 +1899,9 @@ static const int32_t* pipe_ready(RadCtx* c, const RadBatch* batch, Model& m, boo
         *failed = true;
         return nullptr;
     }
-    const int64_t R = pipe_rows(T);
     ArPieces pc{};
     pc.rows = R; pc.done = pipe_hand; pc.cu = d; pc.in_ready = true;
+    pc.seq_cut = seq_cut; /* BC_VTP31_MSP_READY_PIECES */
     for (const Layer& l : m.layers) {
         if (!(l.full ? l.attn.takes_pieces(batch, &pc) : l.gdn.takes_pieces(batch, &pc)))
             return serial(l.full ? "an attention block cannot run in pieces"
@@ -1915,12 +1934,14 @@ static const int32_t* pipe_ready(RadCtx* c, const RadBatch* batch, Model& m, boo
         *failed = true;
         return nullptr;
     }
+    *rows_out = R; *seq_cut_out = seq_cut; /* BC_VTP31_MSP_READY_OUT */
     return d;
 }
 
-static void step_pipelined(RadCtx* c, const RadBatch* batch, Model& m, const int32_t* pcu) {
+static void step_pipelined(RadCtx* c, const RadBatch* batch, Model& m, const int32_t* pcu,
+                           int64_t R, int64_t seq_cut) { /* BC_VTP31_MSP_STEP (rad0025) */
     const Geom& g = m.g;
-    const int64_t T = batch->n_tok, R = pipe_rows(T);
+    const int64_t T = batch->n_tok;
     const int64_t L = (int64_t)m.layers.size();
     if (!m.pipe_noted) {
         m.pipe_noted = true;
@@ -1945,9 +1966,10 @@ static void step_pipelined(RadCtx* c, const RadBatch* batch, Model& m, const int
 
     for (int64_t li = 0; li < L; ++li) {
         const Layer& l = m.layers[(size_t)li];
-        PipeHand h{c, &m, T, 2 * li};
+        PipeHand h{c, &m, T, 2 * li, R};
         ArPieces pc{};
         pc.rows = R; pc.done = pipe_hand; pc.u = &h; pc.cu = pcu; pc.in_ready = true;
+        pc.seq_cut = seq_cut; /* BC_VTP31_MSP_LOOP */
         if (l.full) l.attn.step(c, batch, false, &pc);
         else        l.gdn.step(c, batch, false, &pc);
         if (pc.handed != 1) {
@@ -2021,8 +2043,9 @@ static void step(RadCtx* c, const RadBatch* batch) {
 
 #if !QWEN35_MOE && !QWEN35_BF16
     bool pipe_failed = false;
-    if (const int32_t* pcu = pipe_ready(c, batch, m, &pipe_failed)) {
-        step_pipelined(c, batch, m, pcu);
+    int64_t pipe_r = 0, pipe_cut = 0; /* BC_VTP31_MSP_CALL (rad0025) */
+    if (const int32_t* pcu = pipe_ready(c, batch, m, &pipe_failed, &pipe_r, &pipe_cut)) {
+        step_pipelined(c, batch, m, pcu, pipe_r, pipe_cut);
         return;
     }
     if (pipe_failed) return;
