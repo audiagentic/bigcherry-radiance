@@ -3895,6 +3895,34 @@ int Engine::start() {
                      lent > 0 ? fmt("up to %s is lent to the experts while no request holds it",
                                     humanb(lent).c_str()).c_str()
                               : "nothing is lent: it is all the cache's");
+        /* BC_RSC17_KV_CAPACITY: the most the cache can really hold, per rank, in tokens: what the
+         * ranks carved, with lent blocks. The pool is shared by all sequences, so one sequence
+         * alone can reach it. */
+        if (bytes > 0 && tokens > 0) {
+            for (size_t i = 0; i < ranks_.size(); ++i) {
+                const KVManager& rk = ranks_[i]->kv;
+                int64_t rank_bytes = 0, rank_tokens = 0;
+                for (const KVGroupPlan& p : rk.plans()) {
+                    rank_bytes += rk.pool_bytes_carved(p.index);
+                    if (!p.paged() || (p.kind == RAD_KV_WINDOW && !p.runtime_win) ||
+                        p.block_size <= 0)
+                        continue;
+                    const int64_t t = p.n_blocks * p.block_size;
+                    if (rank_tokens == 0 || t < rank_tokens) rank_tokens = t;
+                }
+                RAD_INFO("kv capacity: rank %zu (card %d): %lld tokens in %s of KV cache", i,
+                         ranks_[i]->device, (long long)rank_tokens, humanb(rank_bytes).c_str());
+            }
+            if (tokens < mlen)
+                RAD_WARN("kv capacity: one session can hold up to %lld tokens (prompt plus reply), "
+                         "below --max-model-len %lld: a longer prompt is refused and a longer "
+                         "reply fails with kv_exhausted",
+                         (long long)tokens, (long long)mlen);
+            else
+                RAD_INFO("kv capacity: %lld tokens in all, %.2f sessions of --max-model-len %lld; "
+                         "one session is limited to --max-model-len",
+                         (long long)tokens, (double)tokens / (double)mlen, (long long)mlen);
+        }
     }
 
     /* ---- the top of the activation arena, lent while steps are small ----------------------
