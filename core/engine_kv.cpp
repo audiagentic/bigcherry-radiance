@@ -391,6 +391,9 @@ int Engine::configure_kv() {
                     /* The mover is off but the bookkeeping stays: close() forgets the entry and
                      * snapshot sizes that session sizes are computed from, so re-configure with
                      * zero caps. */
+                    RAD_WARN("kv tiers: the host tier was asked for (--prefix-cache-mib %lld) and is OFF: a "
+                             "rank could not set up its transfer. Conversations that leave VRAM are lost.",
+                             (long long)cfg_.prefix_cache_mib);
                     T.close();
                     tc.host_cap_bytes = 0;
                     RAD_TRY(T.configure(tc));

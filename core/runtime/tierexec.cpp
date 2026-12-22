@@ -86,17 +86,17 @@ int TierExec::configure(Registry* reg, KVManager* kv, IdleTiers* tiers,
     for (GroupInfo& gi : gi_)
         if (!gi.replicated && !gi.zero) { gi.off = off; off += gi.n_layers * gi.frag; }
     own_bytes_ = off - rep_bytes_;
-    /* Only a follower with an explicit zero declaration for every block can
-     * take part without a local shard. The leader still owns the logical ids.
+    /* A rank with an explicit zero declaration for every block takes part without a local
+     * shard. The leader, shard or not, still chooses the logical ids and reports each job.
      * Do not treat omitted, streamed or invalid groups as zero declarations. */
     if (off == 0) {
-        if (leader_ || slot_bytes_ <= 0 || gi_.size() != groups.size() ||
+        if (slot_bytes_ <= 0 || gi_.size() != groups.size() ||
             !std::all_of(gi_.begin(), gi_.end(), [](const GroupInfo& g) { return g.zero; })) {
             close();
             return RAD_E_UNSUPPORTED;
         }
         enabled_ = true;
-        report_ = "kv tier transfer: no local cache blocks on this follower";
+        report_ = fmt("kv tier transfer: no local cache blocks on this %s", leader_ ? "leader" : "follower");
         return RAD_OK;
     }
     entry_bytes_ = off;
@@ -790,10 +790,14 @@ int TierExec::issue_restore(std::vector<TierJob>& jobs, RadStream compute,
     if (!enabled_ || jobs.empty()) return RAD_OK;
     if (entry_bytes_ == 0) {
         if (p2p_in || from || slice) return RAD_E_UNSUPPORTED;
+        /* A leader without a shard still chooses the ids the other ranks write into. */
+        if (leader_ && !reserved) reserve_restore(jobs);
         // Mirror the contiguous chain reserved by the leader, including
         // a short reservation. No events, staging buffers or stream waits.
-        for (size_t i = 0; i < jobs.size() && jobs[i].blocks.size() == gi_.size(); ++i)
+        for (size_t i = 0; i < jobs.size() && jobs[i].blocks.size() == gi_.size(); ++i) {
+            jobs[i].started = true;
             (*ok)[i] = 1;
+        }
         return RAD_OK;
     }
     if (p2p_in) {
