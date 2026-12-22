@@ -244,6 +244,15 @@ public:
     Ctx(const Ctx&) = delete;
     Ctx& operator=(const Ctx&) = delete;
 
+    // Single-lane native graph only. The allocation stays owned by Ctx.
+    // After claiming, the caller must write each table on the compute stream,
+    // preserve weight lifetime through completion and never rebind host weights.
+    struct DeviceWeightTable { rad_weight first; int64_t n; void** dst; };
+    int claim_device_weight_tables(std::vector<DeviceWeightTable>& out);
+    bool device_weight_tables_owned() const {
+        // A checked, nonempty table has a host mirror unless claimed.
+        return !wtabs_.empty() && wtabs_[0].checked && wtabs_[0].cur.empty();
+    }
     int  init(const CtxDesc& d);
     void shutdown();
     /* Both compute lanes must finish before their operands may be reassigned. */

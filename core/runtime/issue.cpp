@@ -158,7 +158,7 @@ void* Ctx::resolve_weight(rad_weight w) {
     /* The template carries WeightInfo::ptr, refreshed between steps after a move. In the
      * all-in-VRAM case that is the answer. */
     void* p = w_tmpl_[w].data;
-    if (!residency_) return p;
+    if (!residency_) return device_weight_tables_owned() ? nullptr : p;
 
     const WeightSlot* s = residency_->lookup(w);       /* never blocks -- residency.h */
     if (s) {
@@ -195,6 +195,7 @@ int Ctx::ensure_weight_table(uint64_t key, rad_weight first, int64_t n, size_t* 
     auto it = wtab_of_.find(key);
     if (it != wtab_of_.end()) { *slot_out = it->second; return RAD_OK; }
 
+    if (device_weight_tables_owned()) return RAD_E_STATE;
     WeightTable t;
     t.key   = key;
     t.first = first;
@@ -317,6 +318,35 @@ int Ctx::bind_weight_tables() {
 
 static const bool g_dbg_issue = std::getenv("RADIANCE_DEBUG_ISSUE") != nullptr;
 
+int Ctx::claim_device_weight_tables(std::vector<DeviceWeightTable>& out) {
+    out.clear();
+    if (device_weight_tables_owned() || !residency_ || !program_ || wtabs_.empty() ||
+        stager_ || ct_ || xp_ || lane1_ || wtab_acc_.patch.n || !residency_->changes().empty())
+        return RAD_E_STATE;
+    for (uint8_t direct : w_direct_) if (direct) return RAD_E_STATE;
+    for (const auto& op : program_->ops) {
+        if (op.weights.empty()) continue;
+        if (!op.schema || op.weights.size() != op.weight_opd.size()) return RAD_E_STATE;
+        for (int operand : op.weight_opd)
+            if (operand < 0 || operand >= op.schema->n_operands ||
+                op.schema->operands[operand].role != RAD_OPD_WTAB)
+                return RAD_E_STATE;
+    }
+    for (const auto& t : wtabs_)
+        if (!t.checked || t.n <= 0 || t.cur.size() != (size_t)t.n ||
+            !t.dev || !t.carved || t.full || !t.pend.empty()) return RAD_E_STATE;
+    const int rc = quiesce();
+    if (rc < 0) return rc;
+    out.reserve(wtabs_.size());
+    for (const auto& t : wtabs_)
+        out.push_back({t.first, t.n, static_cast<void**>(t.dev)});
+    // Relinquish the host mirror and residency provider in one transition.
+    // This context is now device-owned until shutdown.
+    for (auto& t : wtabs_) t.cur.clear();
+    residency_ = nullptr;
+    return RAD_OK;
+}
+
 int Ctx::resolve_weight_table(rad_op h, int operand, rad_weight first, int64_t n,
                               RadTensor* out) {
     const uint64_t key = ((uint64_t)h << 32) | (uint32_t)operand;
@@ -376,6 +406,7 @@ int Ctx::resolve_weight_table(rad_op h, int operand, rad_weight first, int64_t n
 }
 
 int Ctx::table_refresh(rad_op h, int operand, WeightTable& t) {
+    if (device_weight_tables_owned()) return RAD_E_STATE;
     const RadTensor& e0 = w_tmpl_[t.first];
     const bool wt_time = g_dbg_issue && rank() == 0;   /* one thread accumulates */
     const auto t_wt0 = wt_time ? std::chrono::steady_clock::now()
@@ -893,6 +924,7 @@ int Ctx::issue_body(rad_op h, const RadOperand* opd, int n_opd, int64_t n) {
         }
 
         case RAD_OPK_WEIGHT: {
+            if (device_weight_tables_owned()) return abort_step_msg(h, RAD_E_STATE, "device-owned tables forbid direct weights");
             const uint32_t wh = o.handle;
             if (wh == RAD_NULL_HANDLE || (size_t)wh >= w_tmpl_.size())
                 return abort_step_msg(h, RAD_E_INVAL,

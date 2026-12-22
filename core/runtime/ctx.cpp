@@ -569,6 +569,7 @@ int Ctx::check_domain(rad_op h, int domain) const {
 
 
 int Ctx::set_op_domain(rad_op h, int domain) {
+    if (device_weight_tables_owned() && domain != RAD_DOMAIN_DEVICE) return RAD_E_STATE;
     int s = check_domain(h, domain);
     if (s < 0) return s;
     if (op_domain_[h].exchange((uint8_t)domain, std::memory_order_relaxed) != (uint8_t)domain)
@@ -985,6 +986,7 @@ void Ctx::dump_profile() const {
 /* Lazy, so an architecture that never asks for a second lane runs exactly the single-lane code
  * path. */
 int Ctx::lane_init() {
+    if (device_weight_tables_owned()) return RAD_E_STATE;
     if (lane1_) return RAD_OK;
     auto rollback = [&](int rc) -> int {
         for (int i = 0; i < 2; ++i) {
@@ -1636,6 +1638,7 @@ int Ctx::run_pass(const RadBatch* b) {
 }
 
 int Ctx::run_step(const RadBatch* b) {
+    if (device_weight_tables_owned() && stager_) return RAD_E_STATE;
     if (!b) return RAD_E_INVAL;
     if (ct_) ct_kick();
     if (!arch_step_) {
