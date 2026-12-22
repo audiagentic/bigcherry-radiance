@@ -694,6 +694,15 @@ private:
         for (const std::string& a : order) groups.push_back(std::move(by[a]));
         return groups;
     }
+    /* BigCherry rad0098: a model whose own config names its cards (models.NAME.cards, used in the listed order) or its
+     * ranks (--rank-devices, admitted by rad0016) has chosen them, mixed architectures included: they are one group.
+     * Only when it names neither, and the planner must choose, does the one-architecture partition apply. */
+    std::vector<std::vector<int>> group_by_arch(const std::vector<int>& cards, const ModelEntry& e) const {
+        if (e.cards.empty() && e.cfg.rank_devices.empty()) return group_by_arch(cards);
+        std::vector<std::vector<int>> groups;
+        if (!cards.empty()) groups.push_back(cards);
+        return groups;
+    }
     std::vector<CardRoom> rooms();
     /* The bytes a model may still claim on `card`: free past the headroom and what is pending. */
     int64_t room_on(int card);
@@ -1163,7 +1172,7 @@ bool Fleet::choose_cards(Model& m, const Config& cfg, std::vector<int>* out, std
     }
     /* An engine's TP ranks must all share one GPU family: partition candidate cards by family
      * (gfx1200 + gfx1201 count as one) and consider only groups with at least `tp` cards. */
-    std::vector<std::vector<int>> groups = group_by_arch(may);
+    std::vector<std::vector<int>> groups = group_by_arch(may, m.entry);
     groups.erase(std::remove_if(groups.begin(), groups.end(),
                                 [tp](const std::vector<int>& g) { return (int)g.size() < tp; }),
                  groups.end());
@@ -2966,7 +2975,7 @@ void Fleet::restore_op(Model& m) {
      * much room; it is worth it only where other homogeneous card choices exist, and only after a
      * while. */
     size_t eligible = 0;
-    for (const auto& grp : group_by_arch(cards_of(m)))
+    for (const auto& grp : group_by_arch(cards_of(m), m.entry))
         if (grp.size() >= m.cards.size()) eligible += grp.size();
     const bool elsewhere = eligible > m.cards.size();
     std::unique_lock<std::recursive_mutex> room(room_mu_, std::defer_lock);
@@ -3303,6 +3312,14 @@ void Fleet::load_op(Model& m) {
         return;
     }
     cfg.devices = chosen;
+    /* BigCherry rad0098: cards of different architectures take the explicit rank path (rad0016), which loads each
+     * rank's own code; the engine's own device choice stays one architecture. */
+    if (cfg.rank_devices.empty() && !m.entry.cards.empty())
+        for (int c : chosen)
+            if (arch_of(c) != arch_of(chosen.front())) {
+                for (int d : chosen) cfg.rank_devices.push_back(dev_pci_address(d));
+                break;
+            }
     cfg.report_once = m.loads > 0;
     RAD_INFO("model %s: loading on card(s) %s", name.c_str(), cards_str(chosen).c_str());
     auto e = std::make_shared<Engine>(cfg);
@@ -3737,7 +3754,7 @@ bool Fleet::room_beside_busy(Model& m, const std::vector<CardRoom>* cached_rooms
             return true;
     }
     const int64_t guess = first_guess(claim, m.entry.cfg);
-    for (const std::vector<int>& grp : group_by_arch(cards_of(m))) {
+    for (const std::vector<int>& grp : group_by_arch(cards_of(m), m.entry)) {
         std::vector<CardRoom> open;
         for (const CardRoom& c : all)
             if (std::find(grp.begin(), grp.end(), c.card) != grp.end()) open.push_back(c);
@@ -3936,7 +3953,7 @@ std::string Fleet::check(const std::string& text, const std::string& origin, Fle
         const std::vector<int>& avail = e.cards.empty() ? default_cards() : e.cards;
         if (!avail.empty()) {
             size_t max_same_arch = 0;
-            for (const auto& grp : group_by_arch(avail))
+            for (const auto& grp : group_by_arch(avail, e))
                 max_same_arch = std::max(max_same_arch, grp.size());
             const int tp = std::max(e.cfg.tp, 1);
             if (tp > (int)max_same_arch) {
@@ -4927,7 +4944,7 @@ int Fleet::run() {
             }
         const std::vector<int>& avail = e.cards.empty() ? default_cards() : e.cards;
         size_t max_same_arch = 0;
-        for (const auto& grp : group_by_arch(avail))
+        for (const auto& grp : group_by_arch(avail, e))
             max_same_arch = std::max(max_same_arch, grp.size());
         const int tp = std::max(e.cfg.tp, 1);
         if (tp > (int)max_same_arch) {
