@@ -4627,6 +4627,25 @@ TEST(only_what_a_turn_added_is_copied_after_a_restore) {
     CHECK(jobs[1].key == bh(5));
 }
 
+TEST(a_restored_entry_the_cache_could_not_take_back_is_counted_apart) { /* BC_RSC26_REBIND_LOST_TEST */
+    IdleTiers t;
+    CHECK_OK(t.configure(tier_config(4096, 1024)));
+    t.note_used(bh(5), {50}, 0);
+    copy_now(t);
+    drop_now(t, bh(5));
+    TierJob up;
+    CHECK(t.plan_promote(bh(5), &up));
+    up.blocks = {51};
+    up.started = true;
+    t.report(up, true);
+    CHECK_EQ(t.stats().promoted, 1);
+    t.forget(bh(5));
+    t.note_rebind_lost();
+    CHECK_EQ(t.stats().rebind_lost, 1);
+    CHECK_EQ(t.stats().failures, 0);
+    CHECK_EQ(t.stats().promoted, 1);
+}
+
 TEST(a_failed_restore_that_started_drops_the_entry) {
     IdleTiers t;
     init_tiers(t);

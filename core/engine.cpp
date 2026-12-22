@@ -4372,6 +4372,10 @@ int Engine::serve(std::unique_ptr<StallWatch> watch) {
                     for (size_t k = 0; k < cg.size() && k < j.blocks.size(); ++k)
                         if (j.blocks[k] >= 0) ranks_[0]->kv.release_block(cg[k], j.blocks[k]);
                     ranks_[0]->tiers.forget(j.key);
+                    /* BC_RSC26_REBIND_LOST: the chain is no longer whole from here; the request must not be told it
+                     * was, and the loss is counted apart from transfer failures. */
+                    ranks_[0]->tiers.note_rebind_lost();
+                    res = RestoreResult::Cut;
                 }
             }
             ranks_[0]->tiers.note_restore((int64_t)(rad_mono_ns() - t0));
