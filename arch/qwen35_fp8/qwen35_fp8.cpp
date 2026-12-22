@@ -1086,13 +1086,19 @@ static int declare_trunk(RadBuilder* b, const RadModelMeta* meta, const RadBuild
     /* BC_VTP14_N2F_VOCAB: the vocabulary does not divide by three; this rank's rows are
      * [vocab_off, vocab_off + n_vocab), whole 128-row blocks (vocab_per_rank). */
     if (g.tp_owned) {
-        if (m.n_vcls || !m.w_lm_head) {
-            fprintf(stderr, "radiance: qwen35: --tp-ownership reads a plain output.weight, not a "
-                            "vocabulary-weighted head\n");
+        /* BC_VTP57_OWNED_VHEAD: a vocabulary-weighted head's classes hold equal rows on every rank
+         * (rows a multiple of 256 x world), so they shard like the even split; the token table and
+         * the id-to-row map are vocabulary-sized and take the rank's share explicitly. */
+        if (!m.n_vcls && !m.w_lm_head) {
+            fprintf(stderr, "radiance: qwen35: --tp-ownership found neither a plain output.weight "
+                            "nor a vocabulary-weighted head\n");
             return RAD_E_UNSUPPORTED;
         }
         RAD_ARCH_TRY(rad_weight_shard_span(b, m.w_tok, g.vocab_off, g.vocab_off + g.n_vocab));
-        RAD_ARCH_TRY(rad_weight_shard_span(b, m.w_lm_head, g.vocab_off, g.vocab_off + g.n_vocab));
+        if (m.n_vcls)
+            RAD_ARCH_TRY(rad_weight_shard_span(b, m.w_vrow, g.vocab_off, g.vocab_off + g.n_vocab));
+        else
+            RAD_ARCH_TRY(rad_weight_shard_span(b, m.w_lm_head, g.vocab_off, g.vocab_off + g.n_vocab));
     }
 
     m.op_embed = rw(b, RAD_OP(b, "embed_lookup",
