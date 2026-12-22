@@ -845,6 +845,9 @@ const std::vector<ConfigOpt>& config_opts() {
                 &Config::max_seqs, 1, INT64_MAX),
         opt_int_z("--max-model-len", "N", "context bound; 0 takes the model's training context",
                 &Config::max_ctx, 0, INT64_MAX, "0 (the model's training context)"),
+        opt_int_z("--kv-cache-tokens", "N",
+                "the KV cache's size in tokens over all sequences; 0, the largest that fits",
+                &Config::kv_cache_tokens, 0, INT64_MAX, "0 (the largest that fits)"),
         opt_custom("--rope-scaling", "SPEC",
                 "yarn:FACTOR[:ORIG]: static YaRN over the container's own rotary\n"
                 "keys, no reconvert (docs/YARN.md); none: off",

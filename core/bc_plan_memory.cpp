@@ -35,6 +35,7 @@ int64_t g_rank_helper_cap = -1;
 int64_t g_rank_stage = 0;
 int64_t g_rank_drift = 0;
 std::string g_rank_ngram_placement;
+int64_t g_rank_context = 0;
 long long g_taken_kb = 0;   /* MemAvailable fallen since this process's first line, at the end of the VRAM split (before any pool) */
 
 v2::PlanHostConsumer consumer(const char* name, int64_t bytes, const char* from, const char* remedy) {
@@ -211,6 +212,7 @@ void bc_plan_memory_helper_cap(int64_t bytes) {
 
 void bc_plan_memory_note_ranks(const std::vector<rad::Config>& rank_cfg, const std::vector<int>& actual_rank_devices) {
     /* Capture each rank's split only after vram_budget_rank_split. */
+    if (!rank_cfg.empty() && rank_cfg.front().ctx_derived) g_rank_context = rank_cfg.front().max_ctx;
     if (!bc_plan::rank_measure_out().empty()) {
         const auto bdfs = bc_serving_engine_bdfs();
         if (bdfs.size() != g_rank_facts.size() || rank_cfg.size() != g_rank_facts.size() ||
@@ -315,6 +317,7 @@ int bc_plan_memory_done() {
         std::ofstream out(rank_tmp, std::ios::binary | std::ios::trunc);
         out << nlohmann::json{{"schema_version", 1}, {"kind", "radiance_p1_rank_demand"},
                               {"ngram_placement", g_rank_ngram_placement},
+                              {"context_tokens", g_rank_context},
                               {"gpu", g_rank_gpu},
                               /* MemAvailable can rise while the engine starts (other processes free memory): the engine
                                * took none of that, so the fall is clamped at zero. */
