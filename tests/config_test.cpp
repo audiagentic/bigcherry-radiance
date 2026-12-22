@@ -53,6 +53,16 @@ struct LogGuard {
 
 }  /* namespace */
 
+/* BC_VTP42_GOV_CONFIG_TEST: the governor spec is validated at parse; empty is arrival. */
+TEST(vtp42_prefill_governor_spec_is_validated) {
+    Config c;
+    CHECK(c.prefill_governor.empty());
+    CHECK_OK(parse({ "--prefill-governor", "kind=budget;factor=1.5;order=remaining;age_ms=120000" }, &c));
+    CHECK_EQ(c.prefill_governor, std::string("kind=budget;factor=1.5;order=remaining;age_ms=120000"));
+    CHECK_EQ(parse_fresh({ "--prefill-governor", "kind=fifo" }), RAD_E_INVAL);
+    CHECK_EQ(parse_fresh({ "--prefill-governor", "kind=cap;max_seqs=-1" }), RAD_E_INVAL);
+}
+
 /* ================================================================== the shape of the call */
 
 TEST(help_is_reported_separately_from_an_error) {
@@ -692,6 +702,7 @@ const std::map<std::string, std::vector<std::string>>& legal_values() {
         { "--tp-attn-split", { "rows" } }, { "--weight-prefetch", { "off" } },
         { "--p2p", { "off" } }, { "--max-num-batched-tokens", { "512" } },
         { "--busy-prefill-chunk", { "256" } }, { "--prefill-interleave", { "2" } },
+        { "--prefill-governor", { "kind=cap;max_seqs=2" } }, /* BC_VTP42_GOV_CONFIG_INVENTORY */
         { "--preempt-wait-ms", { "5000" } },
         { "--sched-max-wait-ms", { "120000" } },
         { "--max-num-seqs", { "4" } },

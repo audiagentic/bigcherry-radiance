@@ -5245,6 +5245,469 @@ TEST(an_explicit_busy_prefill_chunk_holds_the_chunk_to_it) {
         if (e.seq == a) CHECK_EQ(e.n_tokens, 128);
 }
 
+/* BC_VTP42_GOV_TESTS: the prefill governor (cap, order, budget) on the host-only scheduler. */
+static bool vtp42_has(const StepPlan& p, uint64_t id, bool* first = nullptr) {
+    for (const StepEntry& e : p.e) {
+        if (e.seq != id) continue;
+        if (first) *first = e.produces_token;
+        return true;
+    }
+    return false;
+}
+
+TEST(vtp42_one_long_prefill_at_a_time_in_arrival_order) {
+    Fixture f;
+    f.build(/*blocks=*/4096, /*states=*/64, /*max_tok=*/512);
+    f.cfg.prefill_governor = "kind=cap;max_seqs=1";
+    CHECK_OK(f.start());
+    const uint64_t a = f.submit(900, 1);
+    const uint64_t b = f.submit(900, 1);
+    const uint64_t c = f.submit(900, 1);
+    std::vector<uint64_t> first;
+    for (int i = 0; i < 32; ++i) {
+        REQUIRE(f.sch.step() != nullptr);
+        for (const StepEntry& e : f.sch.plan().e)
+            if (e.ctx_len == 0 && e.is_prefill) first.push_back(e.seq);
+        CHECK(f.sch.metrics().prefilling <= 1);
+        f.commit_plain();
+        if (f.sch.find(c)->state == ReqState::Finished) break;
+    }
+    REQUIRE_EQ(first.size(), (size_t)3);
+    CHECK_EQ(first[0], a);
+    CHECK_EQ(first[1], b);
+    CHECK_EQ(first[2], c);
+    CHECK_EQ(f.sch.metrics().preemptions, 0);
+    CHECK(f.sch.metrics().prefill_admissions_deferred > 0);
+}
+
+TEST(vtp42_short_prompt_bypasses_long_queue_at_the_next_step) {
+    Fixture f;
+    f.build(/*blocks=*/4096, /*states=*/64, /*max_tok=*/512);
+    f.cfg.prefill_governor = "kind=cap;max_seqs=1";
+    f.cfg.busy_prefill_chunk = 128;
+    CHECK_OK(f.start());
+    const uint64_t a = f.submit(1200, 8);
+    const uint64_t b = f.submit(1200, 8);
+    REQUIRE(f.sch.step() != nullptr);
+    CHECK(vtp42_has(f.sch.plan(), a));
+    CHECK(!vtp42_has(f.sch.plan(), b));
+    f.commit_plain();
+    const uint64_t short_id = f.submit(32, 8);
+    REQUIRE(f.sch.step() != nullptr);
+    bool first_token = false;
+    CHECK(vtp42_has(f.sch.plan(), short_id, &first_token));
+    CHECK(first_token);
+    CHECK(!vtp42_has(f.sch.plan(), b));
+    f.commit_plain();
+    CHECK(f.sch.metrics().prefill_admissions_deferred > 0);
+}
+
+/* A short prompt larger than the share a busy step leaves it still bypasses a full cap:
+ * it takes its share over a few steps and starts generating long before the running
+ * long prefill ends (the hardware case: ~450-token prompts beside 100k prefills). */
+TEST(vtp42_short_prompt_over_one_share_still_bypasses) {
+    Fixture f;
+    f.build(/*blocks=*/8192, /*states=*/64, /*max_tok=*/512);
+    f.cfg.prefill_governor = "kind=cap;max_seqs=1";
+    f.cfg.busy_prefill_chunk = -1;   /* auto, as served */
+    CHECK_OK(f.start());
+    const uint64_t a = f.submit(4000, 8);
+    const uint64_t b = f.submit(4000, 8);
+    REQUIRE(f.sch.step() != nullptr);
+    f.commit_plain();
+    const uint64_t short_id = f.submit(300, 8);
+    int first_at = -1;
+    for (int i = 0; i < 8 && first_at < 0; ++i) {
+        REQUIRE(f.sch.step() != nullptr);
+        bool first = false;
+        if (vtp42_has(f.sch.plan(), short_id, &first) && first) first_at = i;
+        CHECK(vtp42_has(f.sch.plan(), a));
+        CHECK(!vtp42_has(f.sch.plan(), b));
+        CHECK(f.sch.metrics().prefilling <= 1);
+        f.commit_plain();
+    }
+    CHECK(first_at >= 0);
+    CHECK(f.sch.find(a)->n_computed < 4000);   /* the long prefill is still running */
+}
+
+TEST(vtp42_priorities_before_arrival_at_each_cap_opening) {
+    Fixture f;
+    f.build(/*blocks=*/4096, /*states=*/64, /*max_tok=*/512);
+    f.cfg.prefill_governor = "kind=cap;max_seqs=1";
+    CHECK_OK(f.start());
+    const uint64_t low = f.submit(900, 1, 0);
+    const uint64_t high = f.submit(900, 1, 10);
+    const uint64_t mid = f.submit(900, 1, 5);
+    std::vector<uint64_t> order;
+    for (int i = 0; i < 32 && order.size() < 3; ++i) {
+        REQUIRE(f.sch.step() != nullptr);
+        for (const StepEntry& e : f.sch.plan().e)
+            if (e.is_prefill && e.ctx_len == 0) order.push_back(e.seq);
+        f.commit_plain();
+    }
+    REQUIRE_EQ(order.size(), (size_t)3);
+    CHECK_EQ(order[0], high);
+    CHECK_EQ(order[1], mid);
+    CHECK_EQ(order[2], low);
+}
+
+TEST(vtp42_decoders_keep_their_rows_while_cap_full) {
+    Fixture f;
+    f.build(/*blocks=*/4096, /*states=*/64, /*max_tok=*/512);
+    f.cfg.prefill_governor = "kind=cap;max_seqs=1";
+    f.cfg.busy_prefill_chunk = 128;
+    CHECK_OK(f.start());
+    const uint64_t d = f.submit(64, 200, 10);
+    REQUIRE(f.sch.step() != nullptr);
+    f.commit_plain();
+    const uint64_t a = f.submit(1200, 4);
+    const uint64_t b = f.submit(1200, 4);
+    for (int i = 0; i < 4; ++i) {
+        REQUIRE(f.sch.step() != nullptr);
+        CHECK(vtp42_has(f.sch.plan(), d));
+        CHECK(vtp42_has(f.sch.plan(), a));
+        CHECK(!vtp42_has(f.sch.plan(), b));
+        f.commit_plain();
+    }
+}
+
+TEST(vtp42_preempted_waiter_and_cap_do_not_park_the_engine) {
+    Fixture f;
+    f.build(/*blocks=*/26, /*states=*/64);
+    f.cfg.prefill_governor = "kind=cap;max_seqs=1";
+    f.cfg.preempt_wait_ms = 0;
+    CHECK_OK(f.start());
+    f.submit(287, 64, 5);
+    const uint64_t b = f.submit(128, 64, 0);
+    REQUIRE(f.sch.step() != nullptr);
+    f.commit_plain();
+    REQUIRE(f.sch.step() != nullptr);
+    CHECK_EQ((int)f.sch.find(b)->state, (int)ReqState::Preempted);
+    f.commit_plain();
+    int steps = 0;
+    for (; steps < 120 && f.sch.find(b)->state != ReqState::Running; ++steps) {
+        REQUIRE(f.sch.step() != nullptr);
+        f.commit_plain();
+    }
+    CHECK(steps < 120);
+    CHECK(f.sch.metrics().preemptions > 0);
+}
+
+TEST(vtp42_interleave_two_preserves_decode_holds_and_short_admission) {
+    Fixture f;
+    f.build(/*blocks=*/4096, /*states=*/64, /*max_tok=*/512);
+    f.cfg.prefill_governor = "kind=cap;max_seqs=1";
+    f.cfg.prefill_interleave = 2;
+    f.cfg.busy_prefill_chunk = 128;
+    CHECK_OK(f.start());
+    const uint64_t d = f.submit(64, 300, 10);
+    REQUIRE(f.sch.step() != nullptr);
+    f.commit_plain();
+    const uint64_t a = f.submit(1200, 4);
+    const uint64_t b = f.submit(1200, 4);
+    REQUIRE(f.sch.step() != nullptr);
+    CHECK(vtp42_has(f.sch.plan(), d));
+    CHECK(vtp42_has(f.sch.plan(), a));
+    f.commit_plain();
+    const uint64_t s = f.submit(32, 3);
+    for (int i = 0; i < 2; ++i) {
+        REQUIRE(f.sch.step() != nullptr);
+        CHECK(vtp42_has(f.sch.plan(), d));
+        CHECK(!vtp42_has(f.sch.plan(), a));
+        CHECK(!vtp42_has(f.sch.plan(), s));
+        f.commit_plain();
+    }
+    REQUIRE(f.sch.step() != nullptr);
+    bool first = false;
+    CHECK(vtp42_has(f.sch.plan(), s, &first));
+    CHECK(first);
+    CHECK(!vtp42_has(f.sch.plan(), b));
+    f.commit_plain();
+    CHECK_EQ(f.sch.metrics().steps_held, 2);
+}
+
+/* Specs that mean the same policy plan the same steps, over random schedules: an arrival or a
+ * zero cap is the engine's own order, and a threshold equal to one shared step or an age under
+ * arrival order changes nothing. */
+TEST(vtp42_equivalent_specs_keep_step_plans) {
+    static const char* const pairs[][2] = {
+        { "", "kind=arrival;age_ms=1" },
+        { "", "kind=cap;max_seqs=0" },
+        { "kind=cap;max_seqs=1", "kind=cap;max_seqs=1;long_tokens=512;age_ms=1" },
+        { "kind=cap;max_seqs=2", "kind=cap;max_seqs=2;long_tokens=512" },
+    };
+    for (uint32_t seed = 1; seed <= 200; ++seed) {
+        Fixture a, b;
+        a.build(/*blocks=*/2048, /*states=*/64, /*max_tok=*/512);
+        b.build(/*blocks=*/2048, /*states=*/64, /*max_tok=*/512);
+        a.cfg.busy_prefill_chunk = b.cfg.busy_prefill_chunk = (seed & 1) ? 128 : -1;
+        a.cfg.prefill_governor = pairs[seed % 4][0];
+        b.cfg.prefill_governor = pairs[seed % 4][1];
+        CHECK_OK(a.start());
+        CHECK_OK(b.start());
+        uint32_t rng = seed * 2654435761u;
+        for (int step = 0; step < 16; ++step) {
+            rng = rng * 1664525u + 1013904223u;
+            if ((rng & 3u) != 0 && step < 9) {
+                const int prompt = 1 + (int)((rng >> 8) % 1500);
+                const int priority = (int)((rng >> 20) % 3);
+                REQUIRE_EQ(a.submit(prompt, 24, priority), b.submit(prompt, 24, priority));
+            }
+            const RadBatch* pa = a.sch.step();
+            const RadBatch* pb = b.sch.step();
+            REQUIRE_EQ(pa == nullptr, pb == nullptr);
+            if (!pa) continue;
+            const StepPlan& x = a.sch.plan();
+            const StepPlan& y = b.sch.plan();
+            REQUIRE_EQ(x.e.size(), y.e.size());
+            for (size_t i = 0; i < x.e.size(); ++i) {
+                CHECK_EQ(x.e[i].seq, y.e[i].seq);
+                CHECK_EQ(x.e[i].n_tokens, y.e[i].n_tokens);
+                CHECK_EQ(x.e[i].produces_token, y.e[i].produces_token);
+            }
+            a.commit_plain(7);
+            b.commit_plain(7);
+        }
+    }
+}
+
+/* A mid-size prompt arriving beside three running long prefills: in arrival order it is walked
+ * last and gets a share (an eighth of the step) each step; under remaining order it is walked
+ * first and takes what its checkpoint grid allows, the long prefills keeping one share. */
+static void vtp42_mid_first_token_step(int order, int* out) {
+    *out = 99;
+    Fixture f;
+    f.build(/*blocks=*/8192, /*states=*/64, /*max_tok=*/512);
+    f.cfg.busy_prefill_chunk = -1;   /* auto, as served */
+    f.cfg.checkpoint_interval = 512; /* = the step, as served */
+    f.cfg.prefill_governor = order ? "kind=arrival;order=remaining" : "";
+    CHECK_OK(f.start());
+    f.submit(4000, 8);
+    f.submit(4000, 8);
+    f.submit(4000, 8);
+    REQUIRE(f.sch.step() != nullptr);
+    f.commit_plain();
+    const uint64_t mid = f.submit(1000, 8);
+    for (int i = 0; i < 40; ++i) {
+        REQUIRE(f.sch.step() != nullptr);
+        bool first = false;
+        const bool has = vtp42_has(f.sch.plan(), mid, &first);
+        f.commit_plain();
+        if (has && first) { *out = i; return; }
+    }
+}
+
+TEST(vtp42_remaining_order_gives_a_mid_prompt_the_step) {
+    int arrival = 0, remaining = 0;
+    vtp42_mid_first_token_step(0, &arrival);
+    vtp42_mid_first_token_step(1, &remaining);
+    CHECK(remaining <= 6);
+    CHECK(arrival >= 12);
+}
+
+/* Waiting prompts are admitted by what is left: with a cap of one, three long prompts start
+ * smallest first, whatever their arrival. */
+TEST(vtp42_remaining_order_admits_least_left_first) {
+    Fixture f;
+    f.build(/*blocks=*/8192, /*states=*/64, /*max_tok=*/512);
+    f.cfg.prefill_governor = "kind=cap;max_seqs=1;order=remaining";
+    CHECK_OK(f.start());
+    const uint64_t big = f.submit(3000, 1);
+    const uint64_t small = f.submit(900, 1);
+    const uint64_t med = f.submit(2000, 1);
+    std::vector<uint64_t> first;
+    for (int i = 0; i < 64 && first.size() < 3; ++i) {
+        REQUIRE(f.sch.step() != nullptr);
+        for (const StepEntry& e : f.sch.plan().e)
+            if (e.is_prefill && e.ctx_len == 0) first.push_back(e.seq);
+        CHECK(f.sch.metrics().prefilling <= 1);
+        f.commit_plain();
+    }
+    REQUIRE_EQ(first.size(), (size_t)3);
+    CHECK_EQ(first[0], small);
+    CHECK_EQ(first[1], med);
+    CHECK_EQ(first[2], big);
+}
+
+/* --long-prefill-tokens: a 1000-token prompt is long at the default (one 512-token step) and
+ * waits for the cap; with a 1200-token threshold it is exempt and starts beside the long one. */
+static void vtp42_mid_admitted_beside(int64_t threshold, bool* seen_out) {
+    *seen_out = false;
+    Fixture f;
+    f.build(/*blocks=*/8192, /*states=*/64, /*max_tok=*/512);
+    f.cfg.prefill_governor = "kind=cap;max_seqs=1;long_tokens=" + std::to_string(threshold);
+    f.cfg.busy_prefill_chunk = 128;
+    CHECK_OK(f.start());
+    const uint64_t a = f.submit(4000, 8);
+    const uint64_t b = f.submit(4000, 8);
+    REQUIRE(f.sch.step() != nullptr);
+    f.commit_plain();
+    const uint64_t mid = f.submit(1000, 8);
+    bool seen = false;
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(f.sch.step() != nullptr);
+        seen = seen || vtp42_has(f.sch.plan(), mid);
+        CHECK(vtp42_has(f.sch.plan(), a));
+        CHECK(!vtp42_has(f.sch.plan(), b));
+        CHECK(f.sch.metrics().prefilling <= 1);
+        f.commit_plain();
+    }
+    *seen_out = seen;
+}
+
+TEST(vtp42_long_prefill_threshold_moves_the_cap_exemption) {
+    bool at_default = true, at_1200 = false;
+    vtp42_mid_admitted_beside(0, &at_default);
+    vtp42_mid_admitted_beside(1200, &at_1200);
+    CHECK(!at_default);
+    CHECK(at_1200);
+}
+
+/* --prefill-age-ms: a long prompt that has waited past the age goes ahead of a shorter later
+ * one when the cap opens; without an age the shorter one goes first. */
+static void vtp42_next_after_cap(int64_t age_ms, uint64_t* old_id, uint64_t* young_id, uint64_t* next) {
+    *next = 0;
+    Fixture f;
+    f.build(/*blocks=*/8192, /*states=*/64, /*max_tok=*/512);
+    f.cfg.prefill_governor = "kind=cap;max_seqs=1;order=remaining;age_ms=" + std::to_string(age_ms);
+    CHECK_OK(f.start());
+    const uint64_t a = f.submit(1500, 1);
+    REQUIRE(f.sch.step() != nullptr);
+    f.commit_plain();
+    *old_id = f.submit(3000, 1);
+    usleep(5000);
+    *young_id = f.submit(900, 1);
+    for (int i = 0; i < 64; ++i) {
+        REQUIRE(f.sch.step() != nullptr);
+        for (const StepEntry& e : f.sch.plan().e)
+            if (e.is_prefill && e.ctx_len == 0 && e.seq != a) { *next = e.seq; return; }
+        f.commit_plain();
+    }
+}
+
+TEST(vtp42_aged_prompt_goes_ahead_of_shorter_work) {
+    uint64_t old_id = 0, young_id = 0, next = 0;
+    vtp42_next_after_cap(0, &old_id, &young_id, &next);
+    CHECK_EQ(next, young_id);
+    vtp42_next_after_cap(2, &old_id, &young_id, &next);
+    CHECK_EQ(next, old_id);
+}
+
+/* age_ms pins only prompts still waiting to start: long prefills already running past the age
+ * keep their remaining-order place, so a new short prompt still reaches its first token first. */
+static void vtp42_steps_to_short(int* steps) {
+    Fixture f;
+    f.build(/*blocks=*/8192, /*states=*/64, /*max_tok=*/512);
+    f.cfg.checkpoint_interval = 512;
+    f.cfg.prefill_governor = "kind=cap;max_seqs=3;order=remaining;age_ms=2";
+    CHECK_OK(f.start());
+    f.submit(4000, 1);
+    f.submit(4000, 1);
+    REQUIRE(f.sch.step() != nullptr);
+    f.commit_plain();
+    usleep(5000);
+    const uint64_t small = f.submit(1000, 1);
+    for (*steps = 1; *steps < 64; ++*steps) {
+        REQUIRE(f.sch.step() != nullptr);
+        bool done = false;
+        for (const StepEntry& e : f.sch.plan().e)
+            if (e.seq == small && e.produces_token) done = true;
+        f.commit_plain();
+        if (done) return;
+    }
+}
+
+TEST(vtp42_running_prefill_does_not_age) {
+    int steps = 0;   /* 5 here; 13 when the running prefills age ahead of it */
+    vtp42_steps_to_short(&steps);
+    CHECK(steps <= 6);
+}
+
+/* budget: prompt left in flight stays within factor x the largest request (4096 here). A third
+ * 3000-token prompt waits while a 900-token one fits beside the first two. */
+TEST(vtp42_budget_limits_prompt_in_flight) {
+    Fixture f;
+    f.build(/*blocks=*/8192, /*states=*/64, /*max_tok=*/512);
+    f.cfg.prefill_governor = "kind=budget;factor=2";   /* 8192 tokens */
+    CHECK_OK(f.start());
+    const uint64_t a = f.submit(3000, 1), b = f.submit(3000, 1), c = f.submit(3000, 1);
+    const uint64_t small = f.submit(900, 1);
+    REQUIRE(f.sch.step() != nullptr);
+    f.commit_plain();
+    REQUIRE(f.sch.step() != nullptr);
+    CHECK(vtp42_has(f.sch.plan(), a));
+    CHECK(vtp42_has(f.sch.plan(), b));
+    CHECK(vtp42_has(f.sch.plan(), small));
+    CHECK(!vtp42_has(f.sch.plan(), c));
+    f.commit_plain();
+    CHECK(f.sch.metrics().prefill_admissions_deferred > 0);
+    int steps = 0;   /* c starts once enough of the others' prompts is computed */
+    for (; steps < 64 && !vtp42_has(f.sch.plan(), c); ++steps) {
+        REQUIRE(f.sch.step() != nullptr);
+        f.commit_plain();
+    }
+    CHECK(steps < 64);
+}
+
+/* budget reservation: a prompt waiting past age_ms that does not fit stops admissions behind
+ * it, so smaller later prompts cannot keep it out; without the age they pass it. */
+static void vtp42_small_passes_waiting_big(int64_t age_ms, bool* passed) {
+    Fixture f;
+    f.build(/*blocks=*/8192, /*states=*/64, /*max_tok=*/512);
+    f.cfg.prefill_governor = "kind=budget;factor=2;order=remaining;age_ms=" + std::to_string(age_ms);
+    CHECK_OK(f.start());
+    f.submit(3000, 1);
+    f.submit(3000, 1);
+    REQUIRE(f.sch.step() != nullptr);
+    f.commit_plain();
+    f.submit(3000, 1);   /* does not fit beside the two */
+    usleep(5000);
+    const uint64_t small = f.submit(900, 1);
+    REQUIRE(f.sch.step() != nullptr);
+    *passed = vtp42_has(f.sch.plan(), small);
+    f.commit_plain();
+}
+
+/* A short prompt (within long_tokens) is never held: it passes a full budget and a reservation. */
+TEST(vtp42_short_prompt_passes_budget_and_reservation) {
+    Fixture f;
+    f.build(/*blocks=*/8192, /*states=*/64, /*max_tok=*/512);
+    f.cfg.prefill_governor = "kind=budget;factor=2;long_tokens=1000;order=remaining;age_ms=2";
+    CHECK_OK(f.start());
+    f.submit(3000, 1);
+    f.submit(3000, 1);
+    REQUIRE(f.sch.step() != nullptr);
+    f.commit_plain();
+    const uint64_t big = f.submit(3000, 1);   /* does not fit beside the two; ages and reserves */
+    usleep(5000);
+    const uint64_t mid = f.submit(1500, 1), small = f.submit(900, 1);
+    REQUIRE(f.sch.step() != nullptr);
+    CHECK(vtp42_has(f.sch.plan(), small));
+    CHECK(!vtp42_has(f.sch.plan(), mid));
+    CHECK(!vtp42_has(f.sch.plan(), big));
+    f.commit_plain();
+}
+
+TEST(vtp42_budget_reservation_after_age) {
+    bool passed_young = false, passed_aged = true;
+    vtp42_small_passes_waiting_big(0, &passed_young);
+    vtp42_small_passes_waiting_big(2, &passed_aged);
+    CHECK(passed_young);
+    CHECK(!passed_aged);
+}
+
+TEST(vtp42_governor_spec_parses_and_refuses) {
+    PrefillGovernor g;
+    std::string err;
+    CHECK(PrefillGovernor::parse("", &g, &err) && g.kind == PrefillGovernor::kArrival && !g.remaining);
+    CHECK(PrefillGovernor::parse("kind=budget;factor=1.5;order=remaining;age_ms=120000", &g, &err));
+    CHECK(g.kind == PrefillGovernor::kBudget && g.remaining && g.age_ms == 120000 && g.factor == 1.5);
+    CHECK(PrefillGovernor::parse("kind=cap;max_seqs=2;long_tokens=16384", &g, &err));
+    CHECK(g.max_seqs == 2 && g.long_tokens == 16384);
+    for (const char* bad : { "kind=fifo", "order=shortest", "max_seqs=-1", "factor=0.5", "speed=2", "age_ms=x" })
+        CHECK(!PrefillGovernor::parse(bad, &g, &err) && !err.empty());
+}
+
 TEST(the_mixed_step_target_controller_corrects_misses_and_grows_cautiously) {
     MixedStepTarget d;
     d.seed(300, 64, 2048);
