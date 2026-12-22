@@ -67,6 +67,7 @@ static const RadConstraint cMoeGatherBf16[] = {
     C_IN("dtype", "bf16"), C_GE("M", 1), C_GE("n", 1), C_GE("top_k", 1), C_LE("top_k", 64),
 };
 static const RadConstraint cQsaScoreBf16[] = {
+    C_LE("heads", 0),
     C_DIV("n", 32), C_GE("n", 32), C_LE("n", 256), C_GE("heads", 1), C_LE("heads", 8),
     C_GE("blocks", 1), C_IN("dtype", "bf16"),
 };
