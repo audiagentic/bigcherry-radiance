@@ -1267,7 +1267,7 @@ transfer is per rank. One host slot holds the whole engine's entry: a group ever
 per rank, which can differ in width (uneven heads, `rad_kv_group_zero`). `TierExec::slot_layout`
 is the one place the arithmetic lives, and bringup refuses a group replicated on one rank but zero,
 unflagged or another width on another. The leader plans and reports; a follower moves only its own
-window and, under `RADIANCE_DEBUG_TIER_VERIFY`, also gathers the replicated groups so the leader
+window and, under `--kv-tier-verify`, also gathers the replicated groups so the leader
 can compare its window with every follower's hash once the batch has landed everywhere, which is
 how the plugin's claim is checked. On GLM-5.3-Flash at eight ranks, whose two cached groups are
 both replicated, a slot is 49.59 KiB rather than 396.75 KiB.

@@ -1355,6 +1355,8 @@ struct Config {
     /* Seconds an unused conversation is kept in any tier (VRAM, host memory, its snapshots). 0
      * keeps everything until the memory is needed. */
     int64_t prefix_cache_ttl = 3600;
+    /* BC_RSC26_TIER_VERIFY_CONFIG: --kv-tier-verify. 0 off, 1 every host-tier entry, n one host slot in n. */
+    int32_t kv_tier_verify = 0;
     /* Older expired conversations are discarded as usual; when the last cached conversation would
      * be discarded by the prefix-cache TTL, the idle model is unloaded gracefully instead (draining
      * it and saving with --prefix-cache-save), so the next request loads the cache back. Off by

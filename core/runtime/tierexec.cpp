@@ -101,8 +101,7 @@ int TierExec::configure(Registry* reg, KVManager* kv, IdleTiers* tiers,
     }
     entry_bytes_ = off;
 
-    verify_ = std::getenv("RADIANCE_DEBUG_TIER_VERIFY") != nullptr;
-    verify_rep_ = verify_ && !leader_ && rep_bytes_ > 0;
+    verify_ = verify_rep_ = false;   /* BC_RSC26_TIER_VERIFY_INIT: set_verify() */
 
     /* Pre-allocate staging and index buffers at bring-up so VRAM is claimed before the card fills,
      * while leaving stream/event creation lazy in device_init() so no extra hardware queue slows
@@ -230,7 +229,9 @@ void TierExec::close() {
     entry_bytes_ = 0;
     rep_bytes_ = own_bytes_ = 0;
     verify_ = verify_rep_ = false;
-    out_sum_.clear();
+    slot_sum_.clear();   /* BC_RSC26_TIER_VERIFY_CLOSE */
+    verify_every_ = 0;
+    verify_seen_ = 0;
     rep_sum_.clear();
     enabled_ = false;
     leader_ = false;
@@ -373,26 +374,77 @@ static uint64_t tier_fnv(const void* p, int64_t n) {
     return fnv1a64(p, (size_t)n);
 }
 
-/* One sum over the entry as the slot holds it: the replicated window, then this rank's own. */
+/* BC_RSC26_TIER_VERIFY_SUM: eight bytes a step (the byte-wise FNV above runs at about a byte a cycle,
+ * too slow for a long conversation on the restore path), the tail byte-wise. */
+static uint64_t tier_sum_from(uint64_t h, const char* p, int64_t n) {
+    int64_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        uint64_t w;
+        std::memcpy(&w, p + i, 8);
+        h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+        h ^= h >> 29;
+    }
+    return tier_fnv_from(h, p + i, n - i);
+}
+
+/* The part of the slot this rank wrote: the leader's is the replicated window and its own, a
+ * follower's its own. */
 uint64_t TierExec::entry_sum(const char* slot) const {
-    const uint64_t h = tier_fnv(slot, rep_bytes_);
-    return tier_fnv_from(h, slot + slot_off_, own_bytes_);
+    const uint64_t h = leader_ ? tier_sum_from(1469598103934665603ull, slot, rep_bytes_)
+                               : 1469598103934665603ull;
+    return tier_sum_from(h, slot + slot_off_, own_bytes_);
 }
 
-void TierExec::verify_note(const BlockHash& key, const char* slot) {
-    if (!verify_ || !leader_ || !slot) return;
-    out_sum_[key] = entry_sum(slot);
+void TierExec::set_verify(int every) {
+    verify_every_ = every > 0 ? every : 0;
+    verify_ = verify_every_ > 0;
+    verify_rep_ = verify_ && !leader_ && rep_bytes_ > 0;
+    /* configure() has already allocated the buffers: a follower's scratch for the replicated
+     * groups is made here, or those groups are never compared. */
+    if (verify_rep_ && stage_ && !vrep_) {
+        (void)rad_dev_set(device_);
+        vrep_ = (char*)rad_dev_alloc(copy_idx_ * rep_bytes_, RAD_MEM_HOST_PINNED);
+        if (!vrep_) {
+            RAD_WARN("kv tiers: --kv-tier-verify: no pinned host memory (%s) for this rank's copy of "
+                     "the replicated groups, so they are not compared",
+                     humanb(copy_idx_ * rep_bytes_).c_str());
+            verify_rep_ = false;
+        }
+    }
+    slot_sum_.assign(verify_ && tiers_ ? (size_t)tiers_->arena().capacity() : 0, SlotSum{});
 }
 
-void TierExec::verify_check(const BlockHash& key, const char* slot) {
-    if (!verify_ || !leader_ || !slot) return;
-    auto it = out_sum_.find(key);
-    if (it == out_sum_.end()) return;               /* never went out through this process */
+bool TierExec::verify_wants(int32_t host_slot) const {
+    return verify_ && host_slot >= 0 && (size_t)host_slot < slot_sum_.size() &&
+           host_slot % verify_every_ == 0;
+}
+
+void TierExec::verify_note(const BlockHash& key, int32_t host_slot) {
+    if (!verify_wants(host_slot)) return;
+    const char* slot = (const char*)tiers_->arena().at(host_slot);
+    SlotSum& s = slot_sum_[(size_t)host_slot];
+    s.set = slot != nullptr;
+    if (!slot) return;
+    s.key = key;
+    s.sum = entry_sum(slot);
+}
+
+/* False only when the slot holds a sum for this entry and the bytes no longer match it. */
+bool TierExec::verify_check(const BlockHash& key, int32_t host_slot) {
+    if (!verify_wants(host_slot)) return true;
+    const SlotSum& s = slot_sum_[(size_t)host_slot];
+    if (!s.set || !(s.key == key)) return true;     /* not copied out through this process */
+    const char* slot = (const char*)tiers_->arena().at(host_slot);
+    if (!slot) return true;
+    ++st_.verify_checked;
     const uint64_t back = entry_sum(slot);
-    if (back == it->second) return;
-    RAD_ERR("kv tiers: the attention blocks for %s came back different (%016llx out, %016llx in); "
-            "the tier moved the wrong bytes",
-            key.str().c_str(), (unsigned long long)it->second, (unsigned long long)back);
+    if (back == s.sum) return true;
+    ++st_.verify_failed;
+    RAD_ERR("kv tiers: the part of host slot %d (%s) written from device %d changed after its copy "
+            "out landed (%016llx, now %016llx). The entry is dropped and the request recomputes it.",
+            (int)host_slot, key.str().c_str(), device_, (unsigned long long)s.sum,
+            (unsigned long long)back);
+    return false;
 }
 
 bool TierExec::take_replicated_sum(const BlockHash& key, uint64_t* sum) {
@@ -658,9 +710,8 @@ int TierExec::copy_state() {
     if (q > 0 && verify_) {
         for (const VerifyNote& v : verify_pending_) {
             if (v.host_slot < 0) continue;
-            if (leader_)
-                verify_note(v.key, (const char*)tiers_->arena().at(v.host_slot));
-            else if (verify_rep_ && vrep_ && v.ord >= 0)
+            verify_note(v.key, v.host_slot);   /* BC_RSC26_TIER_VERIFY_NOTE: every rank, its own part */
+            if (!leader_ && verify_rep_ && vrep_ && v.ord >= 0)
                 rep_sum_[v.key] = tier_fnv(vrep_ + v.ord * rep_bytes_, rep_bytes_);
         }
     }
@@ -784,9 +835,11 @@ int TierExec::issue_restore(std::vector<TierJob>& jobs, RadStream compute,
 
     order_.clear();
     for (size_t i = 0; i < m; ++i) order_.push_back(&jobs[i]);
+    /* BC_RSC26_TIER_VERIFY_CHECK: before anything reads the slots. A failed entry still moves with
+     * its chain (the blocks are reserved and the followers go by them) and is failed below. */
+    std::vector<char> bad(m, 0);
     if (!from && !p2p_in && arena)
-        for (size_t i = 0; i < m; ++i)
-            verify_check(jobs[i].key, (const char*)arena->at(jobs[i].host_slot));
+        for (size_t i = 0; i < m; ++i) bad[i] = !verify_check(jobs[i].key, jobs[i].host_slot);
 
     /* Order restores on `stream_` after prior work on `compute` (e.g. a non-final prefill chunk
      * whose window/cancelled blocks were just recycled) so scatter writes cannot race in-flight
@@ -869,8 +922,15 @@ int TierExec::issue_restore(std::vector<TierJob>& jobs, RadStream compute,
         if (st == RAD_OK) done = s + (size_t)c;
     }
     if (st != RAD_OK) warn_once("the restore into the pool", st);
-    for (size_t i = 0; i < done; ++i) (*ok)[i] = 1;
+    for (size_t i = 0; i < done; ++i) (*ok)[i] = bad[i] ? 0 : 1;   /* BC_RSC26_TIER_VERIFY_FAIL */
     st_.bytes_in += (int64_t)done * entry_bytes_;
+    /* BC_RSC26_TIER_VERIFY_COUNT: every rank's checks, into the shared policy's counters (/sessions). */
+    if (verify_) {
+        int64_t failed = 0;
+        for (size_t i = 0; i < m; ++i) failed += bad[i];
+        tiers_->note_verify(st_.verify_checked - verify_seen_, failed);
+        verify_seen_ = st_.verify_checked;
+    }
 
     /* The reading step waits on the device; if the event cannot be enqueued, fall back to a host
      * wait. */

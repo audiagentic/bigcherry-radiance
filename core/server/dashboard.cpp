@@ -388,7 +388,9 @@ HttpResponse Server::handle_sessions(const HttpRequest& req) {
                    { "restore_cuts", sm.prefix_restore_cuts },
                    { "restored_tokens", sm.prefix_host_restored_tokens },   /* BC_RSC26_HOST_TOKENS_MOVED */
                    { "failures", c.failures },
-                   { "rebind_lost", c.rebind_lost } };   /* BC_RSC26_REBIND_LOST_SESSIONS */
+                   { "rebind_lost", c.rebind_lost },   /* BC_RSC26_REBIND_LOST_SESSIONS */
+                   { "verify_checked", c.verify_checked },   /* BC_RSC26_TIER_VERIFY_SESSIONS */
+                   { "verify_failed", c.verify_failed } };
     /* Snapshot store on a hybrid model: bytes per snapshot and slot count. `bytes_each` is 0
      * on a model with no recurrent state. */
     o["snapshot_store"] = { { "bytes_each", c.ck_bytes }, { "slots", c.ck_slots } };

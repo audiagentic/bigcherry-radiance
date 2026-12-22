@@ -300,6 +300,10 @@ public:
         /* BC_RSC26_REBIND_LOST_FIELD: restored entries the prefix cache could not take back (their copy
          * landed and counted as promoted, the request recomputes them). */
         int64_t rebind_lost = 0;
+        /* BC_RSC26_TIER_VERIFY_TIERS: --kv-tier-verify. Each rank's check of its part of an entry before a
+         * restore counts once in `verify_checked`; a part that changed counts in `verify_failed`, and its
+         * entry is dropped. */
+        int64_t verify_checked = 0, verify_failed = 0;
         int64_t host_bytes = 0;
         int64_t host_hits = 0;
         /* Step-thread host time under the scheduler's lock: restores issued at admission, and
@@ -309,6 +313,11 @@ public:
     /* The step thread's own time on the tiers (see Stats). */
     void note_restore(int64_t ns) { std::lock_guard lk(mu_); ++stats_.restores; stats_.restore_ns += ns; }
     void note_rebind_lost() { std::lock_guard lk(mu_); ++stats_.rebind_lost; }   /* BC_RSC26_REBIND_LOST_NOTE */
+    void note_verify(int64_t checked, int64_t failed) {   /* BC_RSC26_TIER_VERIFY_NOTE_TIERS */
+        std::lock_guard lk(mu_);
+        stats_.verify_checked += checked;
+        stats_.verify_failed += failed;
+    }
     void note_flush(int64_t ns)   { std::lock_guard lk(mu_); ++stats_.flushes;  stats_.flush_ns += ns; }
     /* A copy taken under the lock; HTTP threads read it while the engine moves records. */
     Stats        stats() const;
