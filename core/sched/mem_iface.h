@@ -257,6 +257,24 @@ struct IPrefixCache {
     virtual int insert(const Request& r, const std::vector<std::vector<int32_t>>& blocks,
                        int64_t n_tokens) = 0;
 
+    /* --prefix-cache-early-publish: index the whole prompt entries over tokens [from, upto) a
+     * request still prefilling has computed, from the entry `parent` (generation `parent_gen`) it
+     * indexed before, or from the start. `tables[i]` points at cached_groups()[i]'s block table. Fills the
+     * tokens now indexed in a row, the entries this call made, and the last entry's key and
+     * generation (PrefixCache::append_prompt). */
+    struct Appended {
+        int64_t indexed = 0, added = 0;
+        BlockHash tail;
+        uint64_t tail_gen = 0;
+    };
+    virtual int append_prompt(const Request&, const std::vector<const std::vector<int32_t>*>&, int64_t, int64_t,
+                              const BlockHash&, uint64_t, Appended*) {
+        return RAD_E_UNSUPPORTED;
+    }
+    /* The request's run ended by preemption: what it indexed early is ordinary from here on
+     * (PrefixCache::end_append). release() does the same for a request that ends. */
+    virtual void end_append(const Request&) {}
+
     /* Release the least recently used entries and their KV references. The scheduler tries this
      * before preempting a running request. */
     virtual int64_t evict(int64_t n_entries) = 0;
@@ -295,6 +313,10 @@ struct IPrefixCache {
      * it), the cache evicts prefixes about to be reused; this count rises before the hit rate
      * falls. */
     virtual int64_t evictions() const = 0;
+    /* --prefix-cache-early-publish: entries indexed early; admissions that adopted at least one
+     * entry a still-running request published, and those entries' tokens. */
+    struct EarlyCounts { int64_t published = 0, admissions = 0, adopted_tokens = 0; };
+    virtual EarlyCounts early_counts() const { return {}; }
     virtual int64_t ckpt_evictions() const = 0;
     /* ckpt_evictions by reason, and reservations that found nothing to give up
      * (PrefixCache::Stats). */
@@ -715,6 +737,7 @@ struct PCBinding final : IPrefixCache {
         m->hold(r.id, r.prompt, mm_);
     }
     void release(const Request& r) override { m->release(r.id); }
+    void end_append(const Request& r) override { m->end_append(r.id); }
     const std::vector<int32_t>& cached_groups() const override { return m->cached_groups(); }
     void set_drafter_floor(int64_t tokens) override { m->set_drafter_floor(tokens); }
 
@@ -728,6 +751,15 @@ struct PCBinding final : IPrefixCache {
          * The slot rides along so the session row knows which adapter answered last. */
         media_keys(r, &mm_, salt_id);
         return m->insert(r.id, toks, mm_, blocks, n_tokens, r.session_label, r.lora_slot, r.cache_counted);
+    }
+    int append_prompt(const Request& r, const std::vector<const std::vector<int32_t>*>& tables, int64_t from,
+                      int64_t upto, const BlockHash& parent, uint64_t parent_gen, Appended* out) override {
+        media_keys(r, &mm_, salt_id);
+        typename PC::Appended got;
+        const int rc = m->append_prompt(r.id, r.prompt.data(), (int64_t)r.prompt.size(), mm_, tables, from, upto,
+                                        parent, parent_gen, &got);
+        *out = { got.indexed, got.added, got.tail, got.tail_gen };
+        return rc;
     }
     /* Installed by the engine when the idle tiers are on: lands every pending host copy now and
      * returns whether any landed. Runs on the step thread under the scheduler's lock. */
@@ -789,6 +821,10 @@ struct PCBinding final : IPrefixCache {
     int64_t drop_vram() override { return m->drop_vram(); }
     int64_t entry_count() const override { return m->size(); }
     int64_t evictions() const override { return m->stats().evictions; }
+    EarlyCounts early_counts() const override {
+        const auto& s = m->stats();
+        return { s.early_published, s.early_admissions, s.early_adopted_tokens };
+    }
     int64_t ckpt_evictions() const override { return m->stats().ckpt_evictions; }
     CkptCounts ckpt_counts() const override {
         const auto& st = m->stats();

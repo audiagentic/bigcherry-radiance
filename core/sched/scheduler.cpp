@@ -1148,6 +1148,48 @@ NextStep Scheduler::next_step_held() const {
     return NextStep::Decode;
 }
 
+void Scheduler::publish_committed_prefill() {
+    if (!cfg_.prefix_cache_early_publish || !cfg_.prefix_cache || !pc_) return;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (early_marks_.empty()) return;
+    const std::vector<int32_t>& cg = pc_->cached_groups();
+    for (const EarlyMark& mk : early_marks_) {
+        if (mk.slot < 0 || (size_t)mk.slot >= reqs_.size() || !reqs_[(size_t)mk.slot]) continue;
+        SchedReq& s = *reqs_[(size_t)mk.slot];
+        Request& r = *s.req;
+        /* Only the request that committed it, still running, still holding its prefix from position 0. */
+        if (r.id != mk.id || r.state != ReqState::Running || s.early_off || cg.empty() ||
+            !kv_->has_sequence(r.id) || kv_->has_runtime_window(r.id) || mk.pos > r.n_computed)
+            continue;
+        /* A preemption recomputes from the start: the chain is walked again from there. */
+        if (s.early_indexed > r.n_computed) {
+            s.early_indexed = 0;
+            s.early_tail = BlockHash{};
+            s.early_gen = 0;
+        }
+        if (mk.pos <= s.early_indexed) continue;
+        /* The tables are read in place: no copy of a long prompt's blocks at every checkpoint. */
+        early_tables_.assign(cg.size(), nullptr);
+        bool ok = true;
+        for (size_t i = 0; i < cg.size() && ok; ++i) {
+            ok = kv_->first_block_pos(r.id, cg[i]) == 0;
+            if (ok) early_tables_[i] = &kv_->block_table(r.id, cg[i]);
+        }
+        if (!ok) continue;
+        IPrefixCache::Appended got;
+        const int rc = pc_->append_prompt(r, early_tables_, s.early_indexed, mk.pos, s.early_tail, s.early_gen, &got);
+        if (rc == RAD_E_STATE) { s.early_off = true; continue; }
+        if (rc < 0) continue;
+        s.early_indexed = got.indexed;
+        s.early_tail = got.tail;
+        s.early_gen = got.tail_gen;
+        /* What it indexed is its own: an adoption of it after a preemption is no reuse. */
+        r.cache_counted = (int32_t)std::max<int64_t>(r.cache_counted, got.indexed);
+        if (got.indexed < mk.pos) s.early_off = true;
+    }
+    early_marks_.clear();
+}
+
 void Scheduler::close_request(SchedReq& s, ReqState st, const char* reason, bool defer_free,
                               bool publish, int status, const char* why) {
     ++step_finished_;
@@ -2259,6 +2301,7 @@ Scheduler::PreemptResult Scheduler::preempt_back() {
      * is published first: the recompute adopts it from the cache, and under pressure the cache gives
      * the blocks back (the newest entries last). */
     const bool published = publish_prefix(s);
+    if (cfg_.prefix_cache && pc_) pc_->end_append(r);   /* also when nothing was published */
     /* Lost only when not published: published KV is the cache's now, counted if it gives it up. */
     if (!published) m_.preempted_tokens += r.n_computed;
     /* Its blocks go: a copy out of them stops here, and starts over once the recompute (which
@@ -4288,6 +4331,7 @@ int Scheduler::commit(StepResult& res) {
     /* StepResult's counts describe this step only. */
     step_finished_ = 0;
     last_prefill_ids_.clear();
+    early_marks_.clear();
     if (res.n_seq != (int)plan_.e.size()) {
         RAD_ERR("commit of %d sequences against a step of %d", res.n_seq, (int)plan_.e.size());
         return RAD_E_INVAL;
@@ -4354,6 +4398,11 @@ int Scheduler::commit(StepResult& res) {
                 pc_->abort_checkpoint(r, cpos);
             } else {
                 pc_->commit_checkpoint(r, cpos);
+                /* A prompt checkpoint of a request still prefilling: its entries up to it can be
+                 * indexed once the step is done (publish_committed_prefill). */
+                if (cfg_.prefix_cache_early_publish && cfg_.prefix_cache && e.is_prefill &&
+                    cpos <= (int64_t)r.prompt.size())
+                    early_marks_.push_back({ e.slot, r.id, cpos });
             }
         }
 
@@ -5749,6 +5798,10 @@ SchedMetrics Scheduler::metrics_locked() const {
     m.kv_stream_bytes_in = kv_->stream_bytes_in();
 
     if (pc_) { m.prefix_evictions = pc_->evictions();
+               const IPrefixCache::EarlyCounts ec = pc_->early_counts();
+               m.prefix_early_published = ec.published;
+               m.prefix_early_admissions = ec.admissions;
+               m.prefix_early_adopted_tokens = ec.adopted_tokens;
                m.prefix_ckpt_evictions = pc_->ckpt_evictions();
                const IPrefixCache::CkptCounts cc = pc_->ckpt_counts();
                m.prefix_ckpt_retired = cc.retired;
