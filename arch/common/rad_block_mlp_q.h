@@ -248,9 +248,9 @@ inline void MlpQ::body(RadCtx* c, int64_t T, int64_t r0, int64_t rows) const {
     if (op_gated && rows <= gated_rows) {
         /* The fp8a8 fold's E4M3 pairs, or the IQR fold's int8 ones (cq / cs: the fed pair). */
         RAD_ISSUE_N(c, op_gated, rows, brow_slice(w.h.cq(), r0, rows, g.n_embd),
-                    brow_slice(w.h.cs(), r0, rows, g.n_embd / RAD_SCALE_GROUP), RAD_W(gate_up.w),
+                    brow_slice(w.h.cs(), r0, rows, g.n_embd / w.h.cg()), RAD_W(gate_up.w), /* BC_RUM06_MLP_H_SCALE */
                     RAD_W(gate_up.ws), brow_slice(w.ffn.cq(), r0, rows, g.n_ff),
-                    brow_slice(w.ffn.cs(), r0, rows, g.n_ff / RAD_SCALE_GROUP),
+                    brow_slice(w.ffn.cs(), r0, rows, g.n_ff / w.ffn.cg()), /* BC_RUM06_MLP_FFN_SCALE */
                     gq_ffn.want_x ? brow_slice(w.ffn.x, r0, rows, g.n_ff) : RAD_NONE);
     } else {
         gate_up.step(c, w.h, w.gate_up, T, r0, rows);
