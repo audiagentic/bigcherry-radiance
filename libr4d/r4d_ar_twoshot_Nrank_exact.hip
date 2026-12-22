@@ -57,6 +57,23 @@ struct R4DArShardOff {
   int sh_max;
 };
 
+// BC_VTP36_TS3P_KHELPER (rad0032): a first hop and an assemble as one loop. Each pass loads one word from
+// host or peer memory (the assemble) and stores one there (the first hop), so the link carries both
+// directions at once; as two loops, or as two kernels, a card's stores keep its read requests off the
+// link (R9700 at Gen4 x4: 7.0 GB/s out or 6.7 in alone, 7.6 together as two launches, 11.9 in this loop).
+// The two word ranges are different pieces, so they do not overlap even reduced in place.
+__device__ __forceinline__ void r4d_ts_push_assemble(
+    const int4* __restrict__ s_in, int4* __restrict__ d_peer, const int4* __restrict__ s_b,
+    int4* __restrict__ d_out, int ka, int la, int kb, int lb, int nt) {
+  for (; ka < la && kb < lb; ka += nt, kb += nt) {
+    const int4 vin = s_b[kb];
+    d_peer[ka] = s_in[ka];
+    d_out[kb] = vin;
+  }
+  for (; ka < la; ka += nt) d_peer[ka] = s_in[ka];
+  for (; kb < lb; kb += nt) d_out[kb] = s_b[kb];
+}
+
 // PIECED false fixes pieces at 1, so the unpipelined launch keeps the straight-line kernel.
 // CHAIN: the chained form's wait (before the sequence take, so a block of the next launch on the
 // instance never starts ahead of this one's) and add (r4d_chain.h); no block returns early.
@@ -66,7 +83,8 @@ __device__ __forceinline__ void r4d_ar_twoshot_wide_exact_body(
     const int4* __restrict__ my_base, unsigned int* __restrict__ my_flags,
     int4* __restrict__ out4, unsigned int* __restrict__ seq_ctrs, R4DArShardOff<WS> sh,
     int slot_stride16, int rank, int drain, int acq, int pub,
-    long long* gate, unsigned int* gate_ctr, int pieces_arg, long long* tl_all) {
+    long long* gate, unsigned int* gate_ctr, int pieces_arg, long long* tl_all,
+    int ts_fuse /* BC_VTP36_TS3P_KPARAM (rad0032): in pieces, a step's first hop and assemble as one loop */) {
   if (CHAIN) r4d_chain_wait();
   constexpr int NPEERS = WS - 1;
   const int pieces = PIECED ? pieces_arg : 1;
@@ -154,6 +172,22 @@ __device__ __forceinline__ void r4d_ar_twoshot_wide_exact_body(
       for (int k = p0 + tid; k < lim; k += nt) dst[k] = srcB[k];
     }
   };
+  // BC_VTP36_TS3P_KFUSED (rad0032): push1(jp) and assemble(ja) of the same block, peer by peer, in one loop
+  // (r4d_ts_push_assemble). The same words go to the same places as in the two loops.
+  auto ts_region_b = [&](int p, int owner) -> const int4* {
+    return my_base + ((size_t)parity * WS + owner) * (size_t)slot_stride16 + sh_max;
+  };
+  auto push_assemble = [&](int jp, int ja) {
+    const int a0 = w0 + jp * pw, a1 = a0 + pw < w1 ? a0 + pw : w1;
+    const int b0 = w0 + ja * pw, b1 = b0 + pw < w1 ? b0 + pw : w1;
+    for (int p = 0; p < NPEERS; ++p) {
+      const int owner = peers.rank[p];
+      const int len = R4D_TS_LEN(owner);
+      r4d_ts_push_assemble(in4 + (size_t)R4D_TS_OFF(owner), pa[p], ts_region_b(p, owner),
+                           out4 + (size_t)R4D_TS_OFF(owner), a0 + tid, a1 < len ? a1 : len, b0 + tid,
+                           b1 < len ? b1 : len, nt);
+    }
+  };
 
   /* Pieces run as a pipeline so both directions of a link carry bytes at once: step j pushes
    * piece j+1's phase 1 and piece j's phase 2. One flag word per (block, source) is a monotone
@@ -166,9 +200,16 @@ __device__ __forceinline__ void r4d_ar_twoshot_wide_exact_body(
     push1(0);
     r4d_ar_handshake<WS>(peers, my_flags, b, rank, v0, drain, acq, pub, tl ? tl + 1 : nullptr);
     for (int j = 0; j < pieces; ++j) {
-      if (j + 1 < pieces) push1(j + 1);
-      reduce2(j);
-      if (j > 0) assemble(j - 1);
+      /* BC_VTP36_TS3P_KSTEP (rad0032): a step that both sends piece j + 1 and assembles piece j - 1 can do
+       * the two as one loop. The handshakes and what each vouches for are unchanged. */
+      if (ts_fuse && j > 0 && j + 1 < pieces) {
+        push_assemble(j + 1, j - 1);
+        reduce2(j);
+      } else {
+        if (j + 1 < pieces) push1(j + 1);
+        reduce2(j);
+        if (j > 0) assemble(j - 1);
+      }
       r4d_ar_handshake<WS>(peers, my_flags, b, rank, v0 + 1u + (unsigned int)j, drain, acq, pub,
                            tl ? tl + 3 + 2 * j : nullptr);
     }
@@ -387,9 +428,10 @@ __device__ __forceinline__ void r4d_ar_twoshot_coded_body(
     const int4* __restrict__ my_base, unsigned int* __restrict__ my_flags,                      \
     int4* __restrict__ out4, unsigned int* __restrict__ seq_ctrs, R4DArShardOff<WS> sh,         \
     int slot_stride16, int rank, int drain, int acq, int pub, long long* gate,                  \
-    unsigned int* gate_ctr, int pieces_arg, long long* tl_all
+    unsigned int* gate_ctr, int pieces_arg, long long* tl_all, int ts_fuse
+/* BC_VTP36_TS3P_KMACRO (rad0032): the fused step follows upstream's per-launch timeline */
 #define R4D_ARTS_ARGS in4, peers, my_base, my_flags, out4, seq_ctrs, sh, slot_stride16, rank,    \
-    drain, acq, pub, gate, gate_ctr, pieces_arg, tl_all
+    drain, acq, pub, gate, gate_ctr, pieces_arg, tl_all, ts_fuse
 template <typename T, int LANES, int WS, bool PIECED, int FORM>
 __global__ void r4d_ar_twoshot_wide_exact_kernel(R4D_ARTS_PARAMS) {
   r4d_ar_twoshot_wide_exact_body<T, LANES, WS, PIECED, FORM, false>(R4D_ARTS_ARGS);
@@ -426,7 +468,8 @@ static void ar_twoshot_launch(const long* peer_scratch, const long* peer_flags, 
                               long out, long n_elem, long dtype, long rank, long stream_i,
                               long nblocks, long nthreads, long drain, long acq, long pub,
                               long gate, long gate_ctr, const int* shard_weights,
-                              long pieces, long timeline, long form, bool chain = false) {
+                              long pieces, long timeline, long form, bool chain = false,
+                              long ts_fuse = 0 /* BC_VTP36_TS3P_LAUNCH_SIG (rad0032) */) {
   constexpr int NPEERS = WS - 1;
   if (rank < 0 || rank >= WS)
     throw std::runtime_error("all_reduce: rank " + std::to_string(rank) +
@@ -515,13 +558,13 @@ static void ar_twoshot_launch(const long* peer_scratch, const long* peer_flags, 
             (const int4*)inp, peers, (const int4*)my_scratch, (unsigned int*)my_flags,\
             (int4*)out, (unsigned int*)seq_ctrs, sh, (int)slot_stride16,              \
             (int)rank, (int)drain, (int)acq, (int)pub, (long long*)gate,              \
-            (unsigned int*)gate_ctr, np, (long long*)timeline)                        \
+            (unsigned int*)gate_ctr, np, (long long*)timeline, (int)ts_fuse /* BC_VTP36_TS3P_LAUNCH_ARG_GATED */)                        \
       : R4D_EMIT(st, (r4d_ar_twoshot_wide_exact_kernel<T, LN, WS, P, F>),             \
             dim3((unsigned)nb), dim3((unsigned)nt), 0,                                \
             (const int4*)inp, peers, (const int4*)my_scratch, (unsigned int*)my_flags,\
             (int4*)out, (unsigned int*)seq_ctrs, sh, (int)slot_stride16,              \
             (int)rank, (int)drain, (int)acq, (int)pub, (long long*)gate,              \
-            (unsigned int*)gate_ctr, np, (long long*)timeline))
+            (unsigned int*)gate_ctr, np, (long long*)timeline, (int)ts_fuse /* BC_VTP36_TS3P_LAUNCH_ARG_PLAIN */))
 #define R4D_AR_TS_LAUNCH_P(T, LN, P)                                                  \
   do {                                                                                \
     if constexpr (WS == 8) {                                                          \
@@ -561,6 +604,20 @@ void r4d_ar_twoshot_3rank_exact(long peer_scratch0, long peer_scratch1, long pee
   ar_twoshot_launch<3>(ps, pf, my_scratch, my_flags, seq_ctrs, slot_stride16, inp, out, n_elem,
                        dtype, rank, stream, nblocks, nthreads, drain, acq, pub, 0L, 0L, nullptr,
                        1L, 0L, 0L);
+}
+
+/* BC_VTP36_TS3P_WRAPPER (rad0032): the three-rank two-shot with a shard table, a piece count and the fused
+ * step (`fuse` 1). */
+void r4d_ar_twoshot_3rank_exact_wp(const int* shard_weights, long pieces, long fuse, long peer_scratch0,
+                                   long peer_scratch1, long peer_flags0, long peer_flags1, long my_scratch,
+                                   long my_flags, long seq_ctrs, long slot_stride16, long inp, long out,
+                                   long n_elem, long dtype, long rank, long stream, long nblocks,
+                                   long nthreads, long drain, long acq, long pub) {
+  const long ps[2] = {peer_scratch0, peer_scratch1};
+  const long pf[2] = {peer_flags0, peer_flags1};
+  ar_twoshot_launch<3>(ps, pf, my_scratch, my_flags, seq_ctrs, slot_stride16, inp, out, n_elem,
+                       dtype, rank, stream, nblocks, nthreads, drain, acq, pub, 0L, 0L, shard_weights,
+                       pieces, 0L, 0L, false, fuse);
 }
 
 /* BC_VTP14_TS3W_WRAPPER (rad0021): the three-rank two-shot with a shard table (null: the even split). */

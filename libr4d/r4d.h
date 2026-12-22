@@ -483,6 +483,13 @@ void r4d_ar_twoshot_6rank_exact(long peer_scratch0, long peer_scratch1, long pee
                                 long slot_stride16, long inp, long out, long n_elem, long dtype,
                                 long rank, long stream, long nblocks, long nthreads, long drain,
                                 long acq, long pub);
+/* BC_VTP36_TS3P_DECL (rad0032): the same with a shard table, a piece count (1 to R4D_AR_TS_MAX_PIECES) and,
+ * with `fuse` 1, each middle step's first hop and assemble as one loop. */
+void r4d_ar_twoshot_3rank_exact_wp(const int* shard_weights, long pieces, long fuse, long peer_scratch0,
+                                   long peer_scratch1, long peer_flags0, long peer_flags1, long my_scratch,
+                                   long my_flags, long seq_ctrs, long slot_stride16, long inp, long out,
+                                   long n_elem, long dtype, long rank, long stream, long nblocks,
+                                   long nthreads, long drain, long acq, long pub);
 /* BC_VTP14_TS3W_DECL (rad0021): the same with a shard table (r4d_ar_shards.h); null is the even split. */
 void r4d_ar_twoshot_3rank_exact_w(const int* shard_weights, long peer_scratch0, long peer_scratch1,
                                   long peer_flags0, long peer_flags1, long my_scratch, long my_flags,

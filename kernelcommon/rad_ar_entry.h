@@ -225,6 +225,10 @@ struct ArInst {
      * scratch was sized for them and a recorded launch keeps its table. */
     int  shard_weighted = 0;
     int  shard_w[RAD_AR_SYM(MAX_RANKS)] = { 0 };
+    /* BC_VTP36_TS3P_INST (rad0032): the duplex table for the same links (r4d_ar_weights_duplex), settled
+     * beside shard_w at three ranks; a launch takes it under the `ts_duplex` axis. */
+    int  shard_wd_ok = 0;
+    int  shard_wd[RAD_AR_SYM(MAX_RANKS)] = { 0 };
     /* Its piece count, 0 for the size rule (r4d_ar8_auto_pieces); a launch's `pieces` parameter
      * overrides it. */
     int  pieces = 0;
@@ -411,6 +415,21 @@ int ar8_settle(ArInst* in, int rank, int world) {
         bool same = true;
         for (int r = 1; r < world; ++r) same = same && w[r] == w[0];
         if (same) return RAD_OK;   /* equal links: the even split, on the unweighted path */
+        /* BC_VTP36_TS3P_SETTLE (rad0032): every rank derives the same duplex table from the same rates. */
+#if RAD_AR_EXTENDED
+        if (world == 3) {
+            int wd[RAD_AR_SYM(MAX_RANKS)] = { 0 };
+            if (RAD_AR_FN(ar_weights_duplex)(gbs, world, wd)) {
+                in->shard_wd_ok = 1;
+                std::memcpy(in->shard_wd, wd, sizeof(in->shard_wd));
+                static std::once_flag said_duplex;
+                std::call_once(said_duplex, [&wd] {
+                    std::fprintf(stderr, "[r4d] 3-rank two-shot duplex shard weights (axis ts_duplex): "
+                                 "%d,%d,%d\n", wd[0], wd[1], wd[2]);
+                });
+            }
+        }
+#endif
     } else {
         return RAD_OK;
     }
@@ -1848,12 +1867,24 @@ static int ts3_exact(const RadArgs* a, RadStream s, bool any_size) {
     const long words16 = c.numel * c.in->esize / 16;
     if (!weights && words16 < c.in->world) return RAD_E_SHAPE;
     long off[RAD_AR_SYM(MAX_RANKS) + 1];
+    /* BC_VTP36_TS3P_DUPLEX (rad0032): under `ts_duplex`, the duplex table where the settled one applies and
+     * its shard pair fits the slot. A function of the message size and the instance, the same on every rank. */
+    if (weights && c.in->shard_wd_ok && RAD_AR_FN(cfg_ar_ts_duplex)(a) != 0 &&
+        2 * RAD_AR_FN(ar_shard_table)(words16, c.in->world, c.in->shard_wd, off) * 16 <= c.in->slot_bytes)
+        weights = c.in->shard_wd;
     const long sh_max = RAD_AR_FN(ar_shard_table)(words16, c.in->world, weights, off);
     if (2 * sh_max * 16 > c.in->slot_bytes) return RAD_E_SCRATCH;
     const ArInst* in = c.in;
     traffic_twoshot(c.in, c.numel, weights, kTrTwoShot);
+    /* BC_VTP36_TS3P_PIECES (rad0032): `ts_pieces` from `ts_pieces_min` elements, by default the instance's
+     * piece floor, as the eight-rank row. */
+    const long ts_floor = RAD_AR_FN(cfg_ar_ts_pieces_min)(a) > 0 ? RAD_AR_FN(cfg_ar_ts_pieces_min)(a) : (long)in->pieces_min;
+    const long ts_pieces = c.numel >= ts_floor ? (long)RAD_AR_FN(cfg_ar_ts_pieces)(a) : 1L;
+    if (ts_pieces < 1 || ts_pieces > R4D_AR_TS_MAX_PIECES) return RAD_E_INVAL;
+    /* `ts_fuse` needs a step that both sends and assembles: three pieces or more. */
+    const long ts_fuse = (ts_pieces > 2 && RAD_AR_FN(cfg_ar_ts_fuse)(a) != 0) ? 1L : 0L;
     RAD_AR_TRY("ar_twoshot_3rank_exact",
-        RAD_AR_FN(ar_twoshot_3rank_exact_w)(weights, in->peer_scratch[0], in->peer_scratch[1],
+        RAD_AR_FN(ar_twoshot_3rank_exact_wp)(weights, ts_pieces, ts_fuse, in->peer_scratch[0], in->peer_scratch[1],
                                    in->peer_flags[0], in->peer_flags[1],
                                    in->my_scratch, in->my_flags, in->my_seq, in->slot16,
                                    c.inp, c.out, c.numel, in->dtype, in->rank,
