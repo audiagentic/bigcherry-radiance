@@ -3792,8 +3792,8 @@ static inline bool r4d_moe_gu_fk256(long long T, bool a_sorted) {
 /* At TP4 (N=2560, 40 64-col tiles, K=256 -> nK=2): G=2 from T=24 halves off[] scans & Aq reads
  * while keeping >= 600 blocks across 64 CUs and doubling P (2->4) so issue(nxt) overlaps 3/4 tiles;
  * G=4 from T=120 serves c=2..16 cleanly. Bit-identical at every G. */
-constexpr long long kMoeDownDecG2Rows = 24;
-constexpr long long kMoeDownDecG4Rows = 120;
+constexpr long long kMoeDownDecG2Rows = 200;
+constexpr long long kMoeDownDecG4Rows = 480;
 /* G's bound: the kernel keeps its column tiles in one 32-bit mask. */
 constexpr long long kMoeDownDecMaxG = 16;
 /* The sorted operand's decode kernel, pinnable for tests: 0 the rule above, -1 the (tile, run)
