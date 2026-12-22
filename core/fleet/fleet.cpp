@@ -12,6 +12,7 @@
 #include "server/history.h"
 #include "server/metrics.h"
 #include "util/stallwatch.h"
+#include "bc_serving_managed.h"
 
 #include "rad_device.h"
 #include "device/device.h"
@@ -3297,6 +3298,10 @@ void Fleet::load_op(Model& m) {
         trim_spares(chosen);
         reopen_queues(chosen);
     }
+    if (const std::string w = bc_serving_managed_chosen(chosen); !w.empty()) {   /* BigCherry rad0070 */
+        fail(m, w, "unsupported");
+        return;
+    }
     cfg.devices = chosen;
     cfg.report_once = m.loads > 0;
     RAD_INFO("model %s: loading on card(s) %s", name.c_str(), cards_str(chosen).c_str());
@@ -3782,6 +3787,10 @@ void Fleet::reap() {
                 m.out.clear();
                 m.in_place = false;
             }
+            if (bc_serving_managed()) {   /* BigCherry rad0070: no demand-driven reload of a managed engine */
+                bc_serving_managed_note_engine_exit();
+                g_stop.store(true);
+            }
             front_.detach(m.entry.name, 0);
             fail(m, "it stopped while serving (see the log)", "load_failed");
         }
@@ -3950,6 +3959,7 @@ std::string Fleet::check(const std::string& text, const std::string& origin, Fle
 }
 
 std::string Fleet::reload() {
+    if (bc_serving_managed()) return "a managed start is not reloaded; restart it";   /* BigCherry rad0070: SIGHUP and /admin/reload */
     std::string text;
     if (!read_file_bytes(fc_.path, &text))
         return fc_.path + ": cannot read the configuration: " + std::strerror(errno);
@@ -4556,6 +4566,7 @@ void Fleet::add_routes() {
                  [this, guard, ok, bad, run_cmd](const server::HttpRequest& q) {
         if (auto g = guard(q)) return *g;
         const std::string name = q.param("name"), action = q.param("action");
+        if (bc_serving_managed()) return bad(q, 403, "model admin is disabled in a managed start");   /* BigCherry rad0070 */
         bool known = false;
         for (const std::string& n : front_.names()) known |= n == name;
         if (!known) return bad(q, 404, "no model '" + name + "' is configured");
@@ -4726,6 +4737,7 @@ void Fleet::add_routes() {
     });
     front_.route("POST", "/admin/reload", [this, guard, ok, bad, run_cmd](const server::HttpRequest& q) {
         if (auto g = guard(q)) return *g;
+        if (bc_serving_managed()) return bad(q, 403, "reload is disabled in a managed start");   /* BigCherry rad0070 */
         const auto r = run_cmd([this] { return reload(); }, 3600000);
         if (!r.second.empty()) return bad(q, 400, "reload refused: " + r.second);
         return ok({ { "reloaded", view().path } });
@@ -4877,6 +4889,7 @@ int Fleet::run() {
             card_vram_[c] = p.vram_bytes;
         }
     }
+    usable = bc_serving_managed_usable(usable);   /* BigCherry rad0070: the admitted ranks, not one architecture */
     cards_ = usable;
     if (!fc_.cards.empty()) {
         cards_.clear();
@@ -5066,7 +5079,7 @@ int Fleet::run() {
     if (history.joinable()) history.join();
     stop_all();
     if (listener.joinable()) listener.join();
-    return listen_rc.load() < 0 ? 1 : 0;
+    return listen_rc.load() < 0 || bc_serving_managed_engine_exited() ? 1 : 0;   /* BigCherry rad0070 */
 }
 
 }  // namespace

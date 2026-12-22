@@ -41,6 +41,35 @@ if(NOT DEFINED BC_SCHEDULING_CMAKE)
 endif()
 include("${BC_SCHEDULING_CMAKE}")
 target_link_libraries(rad_core PUBLIC rad_abi ${CMAKE_DL_LIBS} Threads::Threads)
+# BigCherry rad0070 (RSC02): the managed native entry is BigCherry's own component source, linked into rad_core. The shared
+# serving library (BigCherry's components/serving/bc_serving_v2.cmake, one source list for the owner and the engine) holds
+# the strict readers, the engine admission document and the flag step; the engine-side files below read the engine's Config.
+if(NOT DEFINED BC_SERVING_V2_CMAKE)
+  message(FATAL_ERROR "rad0070: -DBC_SERVING_V2_CMAKE=<bigcherry>/engines/radiance/components/serving/bc_serving_v2.cmake "
+                      "is required (the shared serving library); the BigCherry lane passes it")
+endif()
+include("${BC_SERVING_V2_CMAKE}")
+target_link_libraries(rad_core PUBLIC bc_serving_v2)
+get_filename_component(_bc_serving "${BC_SERVING_V2_CMAKE}" DIRECTORY)
+target_sources(rad_core PRIVATE "${_bc_serving}/bc_serving_engine.cpp" "${_bc_serving}/bc_serving_managed_bind.cpp")
+target_sources(rad_core PRIVATE "${_bc_serving}/bc_plan_check.cpp")
+target_include_directories(rad_core PUBLIC "${_bc_serving}")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/fleet/config.h")
+  target_compile_definitions(rad_core PRIVATE BC_RAD_NATIVE_FLEET_CONFIG=1)
+  target_sources(rad_core PRIVATE "${_bc_serving}/native_fleet_config.cpp")
+  if(RAD_BUILD_TESTS)
+    add_executable(bc_native_fleet_config_test "${_bc_serving}/native_fleet_config_test.cpp")
+    target_sources(bc_native_fleet_config_test PRIVATE
+        "${_bc_serving}/native_variant_contract_test.cpp" "${_bc_serving}/xbigcherry.cpp")
+    target_link_libraries(bc_native_fleet_config_test PRIVATE rad_core bc_jcs)
+    target_compile_definitions(bc_native_fleet_config_test PRIVATE
+        BC_CONFIGS_DIR="${_bc_serving}/../../configs"
+        BC_CONTRACT_DIR="${_bc_serving}/../../../../docs/design/serving-manifest-v2")
+    add_executable(bc_native_managed_test "${_bc_serving}/native_managed_test.cpp")
+    target_link_libraries(bc_native_managed_test PRIVATE rad_core bc_jcs)
+  endif()
+endif()
+
 # Hash request identities without retaining authorization headers or cookies.
 find_package(OpenSSL QUIET COMPONENTS Crypto)
 if(TARGET OpenSSL::Crypto)
