@@ -247,6 +247,11 @@ struct Dflash2 {
         rad_buf dpair = 0;  /* [srows, sel_topk, 2]         f32 */
         rad_buf dgath = 0;  /* [srows, world * sel_topk, 2] f32 */
         rad_buf tokens = 0; /* [max_seqs, steps] i32  the draft; the engine reads it by name */
+        /* BC_VTP31_RCD_WIRE (rad0028): [world * tok_rows, steps] i32, every rank's `tokens` (of
+         * tok_rows rows) gathered; rank 0's first. Declared by the plugin when there are ranks to
+         * agree; the engine then proposes from it. */
+        rad_buf tokg = 0;
+        int64_t tok_rows = 0;
         /* --draft-coupling: [max_seqs, DRAW_WORDS] draws the engine stages, and [steps, max_seqs,
          * STATE_WORDS] states it reads back (abi/rad_spechub.h). Both or neither. */
         rad_buf couple_draws = 0, couple_state = 0;
@@ -386,6 +391,7 @@ struct Dflash2 {
     static constexpr int64_t kRerankR = 32;
     int64_t    top_w = 0;                   /* the coarse top-K's width: kRerankR or sel_topk */
     rad_op op_hp = 0, op_sel = 0;
+    rad_op op_tgather = 0;                  /* BC_VTP31_RCD_OP (rad0028): every rank's draft */
     /* --draft-coupling: the sampled walk after the greedy one (dflash_couple_propose), for the
      * drafter's block and its short one. 0 when the coupling is off. */
     rad_op op_couple = 0, op_couple_lo = 0;
@@ -1290,6 +1296,19 @@ inline int Dflash2::declare(RadBuilder* b, Names& nm, const Geom& geom, const Co
         }
     }
 
+    /* BC_VTP31_RCD_DECL (rad0028): the selected tokens, all-gathered after every op that writes
+     * them, so every rank can verify rank 0's draft. */
+    if (w.tokg && !cfg.tree) {
+        if (g.world <= 1 || w.tok_rows <= 0 || (w.tok_rows * cfg.steps()) % 4) return RAD_E_INVAL;
+        op_tgather = rw(b, RAD_OP(b, "all_gather",
+                           RAD_PARAMS(RAD_INT("world_size", g.world),
+                                      RAD_INT("numel", w.tok_rows * cfg.steps()),
+                                      RAD_STR("dtype", "f32")),
+                           RAD_NOWEIGHTS),
+                       {w.tokens}, {w.tokg});
+        if (!op_tgather) return RAD_E_INVAL;
+    }
+
     /* The reads beside the all-reduces, after every weight they read is declared. */
     if (op_ar && cfg.prefetch > 0)
         for (int64_t l = 0; l < g.n_layer; ++l) {
@@ -1606,6 +1625,7 @@ inline void Dflash2::step(RadCtx* c, const RadBatch* batch) const {
                     RAD_W(w_succ), praw(batch->seq_ids, RAD_I32, batch->n_seq),
                     brows(w.couple_draws, batch->n_seq), brows(w.tokens, batch->n_seq),
                     RAD_B(w.couple_state));
+    if (op_tgather) RAD_ISSUE(c, op_tgather, RAD_B(w.tokens), RAD_B(w.tokg)); /* BC_VTP31_RCD_ISSUE (rad0028) */
 }
 
 /* Shared declaration driver for the standard DFlash2 drafter wiring: reads `draft.*` metadata,
@@ -1635,6 +1655,7 @@ struct Dflash2MetaOpts {
     bool        allow_logits = false;    /* accept non-default output_multiplier / final_logit_softcapping */
     bool        allow_couple = false;    /* wire --draft-coupling buffers when ctx->draft_coupling */
     bool*       tree         = nullptr;  /* in/out: requested tree mode, updated to df->cfg.tree */
+    bool        rank_consistent_drafts = false; /* BC_VTP31_RCD_ENABLE (rad0028): every rank verifies rank 0's block draft */
     int (*on_wire)(RadBuilder*, const Geom&, int64_t qr, int64_t sr,
                    Dflash2&, Dflash2::Wire&, void*) = nullptr;
     void*       on_wire_ctx  = nullptr;
@@ -1900,7 +1921,20 @@ inline int declare_dflash2_from_meta(RadBuilder* b, Names& nm, const RadModelMet
         dw.dgath = decl_b(b, nm.f("df_dgath"), RAD_F32, {sr, (int64_t)dg.world * tw, 2});
     }
     const int64_t nodes = dc.tree_nodes > 0 ? dc.tree_nodes : dc.steps();
-    dw.tokens = decl_b(b, nm.f("dflash_tokens"), RAD_I32, {dg.max_seqs, nodes});
+    /* BC_VTP31_RCD_BUF (rad0028): with ranks to agree, the tokens buffer holds whole 16-byte
+     * words for the gather, and every rank's copy lands in `dflash_tokens_ranks`.
+     * Preserve native proposal width; a resolved tree does not issue or read the gather.
+     * A tree request that falls back to an equal-width chain still needs the gather. */
+    const bool rcd = o.rank_consistent_drafts && dg.world > 1 && nodes == dc.steps();
+    int64_t tok_rows = dg.max_seqs;
+    while (rcd && (tok_rows * dc.steps()) % 4) ++tok_rows;
+    dw.tokens = decl_b(b, nm.f("dflash_tokens"), RAD_I32, {tok_rows, nodes});
+    if (rcd) {
+        dw.tok_rows = tok_rows;
+        dw.tokg = decl_b(b, nm.f("dflash_tokens_ranks"), RAD_I32,
+                         {(int64_t)dg.world * tok_rows, nodes});
+        if (!dw.tokg) return RAD_E_INVAL;
+    }
     if (o.tree && *o.tree) {
         dc.tree      = true;
         dc.tree_temp = 1.25;
@@ -1945,7 +1979,9 @@ inline int declare_dflash2_from_meta(RadBuilder* b, Names& nm, const RadModelMet
         }
     }
 
-    RAD_ARCH_TRY(dflash_decl_drafter(b, "dflash2", ctx->max_spec, dc.block, dw.tokens, nodes,
+    RAD_ARCH_TRY(dflash_decl_drafter(b, "dflash2", ctx->max_spec, dc.block,
+                                     /* BC_VTP31_RCD_PROP (rad0028): rank 0's draft, all-gathered */
+                                     (!(o.tree && *o.tree) && dw.tokg) ? dw.tokg : dw.tokens, nodes,
                                      dc.full_mask ? 0 : dc.window,
                                      (int32_t)dflash2_meta_geti(meta, "mask_token_id", -1,
                                                                 o.speculators),
