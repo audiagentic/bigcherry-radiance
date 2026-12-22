@@ -1233,6 +1233,12 @@ void Front::fill_member_defaults(HttpRequest* q, const std::string& model, const
     fill_defaults(q, path_canonical(q->path), defaults);
 }
 
+bool Front::sessions_reusable(uint64_t read_ns, uint64_t now_ns, const HttpRequest& q) { /* BC_RSC26_SESSIONS_FRESH_DEF */
+    const auto f = q.query.find("fresh");
+    if (f != q.query.end() && f->second != "0") return false;
+    return now_ns >= read_ns && now_ns - read_ns < kSessionsKeepNs;
+}
+
 bool Front::dashboard_read(const HttpRequest& q) {
     if (q.method != "GET") return false;
     const std::string p = path_canonical(q.path);
@@ -1500,12 +1506,15 @@ HttpResponse Front::forward(HttpRequest q) {
             if (sessions) {
                 std::lock_guard<std::mutex> lk(sessions_mu_);
                 const auto it = sessions_read_.find(name);
-                if (it != sessions_read_.end() && now - it->second.first < kSessionsKeepNs) {
+                if (it != sessions_read_.end() && sessions_reusable(it->second.first, now, q)) { /* BC_RSC26_SESSIONS_FRESH_USE */
                     HttpResponse kept;
                     kept.status = 200;
                     kept.content_type = "application/json";
                     kept.body = it->second.second;
                     kept.set_header("Cache-Control", "no-store");
+                    /* BC_RSC26_SESSIONS_FRESH_AGE: the answer is this many seconds old (RFC 9111 Age) and ms. */
+                    kept.set_header("Age", std::to_string((now - it->second.first) / 1000000000ull));
+                    kept.set_header("X-Radiance-Age-Ms", std::to_string((now - it->second.first) / 1000000ull));
                     return kept;
                 }
             }
