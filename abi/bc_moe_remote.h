@@ -100,6 +100,10 @@ typedef struct BcMoeRemotePlugin {
     uint64_t owner;
     /* Immutable per-layer graph admission: NULL means retain every layer. */
     int (*layer_needed)(void* self, int layer);
+    /* Optional, after layer_needed (a table that ends there has none). For a layer the plugin does not retain
+     * (layer_needed is 0) the name of a read-only op the plugin provides, which the block declares with params owner,
+     * layer, M, top_k, expert_base and n_expert, reading the layer's routed expert ids once per pass; NULL: none. */
+    const char* (*route_observer)(void* self, int layer);
 } BcMoeRemotePlugin;
 typedef int (*BcMoeRemoteOpenFn)(const BcMoeRemoteOpenArgs* args, BcMoeRemotePlugin* out);
 #define BC_MOE_REMOTE_OPEN_SYMBOL "bc_moe_remote_plugin_open"
@@ -128,6 +132,8 @@ int bc_moe_remote_wanted(const BcMoeRemoteGeneration* g, int64_t step_rows);
 int bc_moe_remote_wanted_upto(const BcMoeRemoteGeneration* g, int64_t max_step_rows);
 /* Graph-build only; unknown state conservatively preserves all mailbox ops. */
 int bc_moe_remote_layer_needed(const BcMoeRemoteGeneration* g, int layer);
+/* Graph-build only: the observer op the plugin names for a layer it does not retain, or NULL. */
+const char* bc_moe_remote_route_observer(const BcMoeRemoteGeneration* g, int layer);
 /* Diagnostics: always 0 unless the engine is built with BC_MOE_REMOTE_DIAG (patch rad0004). A production build
  * that finds R3_MOE_WORKER_SHADOW or R3_MOE_WORKER_MASK_ONLY set opens no generation and says so. */
 int bc_moe_remote_shadow(const BcMoeRemoteGeneration* g);

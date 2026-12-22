@@ -58,6 +58,8 @@ struct BcMoeRemote {
     /* publish_fused: the same op for a step whose helper rows join the fused gather (param fused = 1: no combine) */
     rad_op publish = 0, publish_fused = 0, add = 0, inject = 0;
     rad_op quantize = 0;
+    /* The plugin's read-only route observer of a layer it does not retain (abi/bc_moe_remote.h), or 0. */
+    rad_op observe = 0;
     rad_buf aq = 0, as = 0;
 
     /* The step `T` is handed off (shadow keeps the local path and only publishes). */
@@ -98,7 +100,20 @@ struct BcMoeRemote {
         const auto& g = m.g;
         const auto& w = m.w;
         gen = g.bc_remote;
-        if (!bc_moe_remote_wanted_upto(gen, g.max_tok) || !bc_moe_remote_layer_needed(gen, layer)) return RAD_OK;
+        if (bc_moe_remote_wanted_upto(gen, g.max_tok) && !bc_moe_remote_layer_needed(gen, layer)) {
+            if (const char* name = bc_moe_remote_route_observer(gen, layer)) {
+                observe = RAD_OP(b, name,
+                                 RAD_PARAMS(RAD_INT("owner", bc_moe_remote_owner(gen)), RAD_INT("layer", layer),
+                                            RAD_RANGE("M", 1, c.rows), RAD_INT("top_k", c.top_k),
+                                            RAD_INT("expert_base", c.expert_base), RAD_INT("n_expert", c.n_expert)),
+                                 RAD_NOWEIGHTS);
+                if (!observe) return RAD_E_INVAL;
+                const rad_buf rd[1] = { w.ids };
+                rad_op_reads(b, observe, rd, 1);
+            }
+            return RAD_OK;
+        }
+        if (!bc_moe_remote_wanted_upto(gen, g.max_tok)) return RAD_OK;
         const bool native_i8 = (c.expert_i8 || c.expert_iqr) && c.expert_rot;
         aq = native_i8 ? m.gin_q : (c.expert_rot ? w.hr.q : w.h.q);
         as = native_i8 ? m.gin_s : (c.expert_rot ? w.hr.s : w.h.s);
@@ -207,6 +222,8 @@ struct BcMoeRemote {
     template <class Moe>
     void after_route(RadCtx* c_, const Moe& m, int64_t T, int64_t r0, int64_t rows, const RadOperand& ecnt,
                      const RadOperand& inv = RAD_NONE) const {
+        if (observe)
+            RAD_ISSUE_N(c_, observe, rows, brow_slice(m.w.ids, r0, rows, m.c.top_k));
         if (!policy(T) || bc_moe_remote_mask_only(gen)) return;
         const auto& c = m.c;
         const auto& g = m.g;
