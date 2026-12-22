@@ -16,6 +16,7 @@
 #include "fleet/config.h"
 #include "util/kernel_list.h"
 #include "place/planner.h"
+#include "plugin/bc_rank_devices.h" /* BC_VTP14_N1_CONFIG_INCLUDE */
 #include "kvstream/plan.h"
 #include "util/json.h"
 
@@ -705,6 +706,26 @@ const std::vector<ConfigOpt>& config_opts() {
                 "on (default) | off -- read a GEMM's weight into the cache\n"
                 "beside the collective before it; off for an engine that\n"
                 "shares its cards with another server", &Config::weight_prefetch, "on", "off"),
+        opt_custom("--rank-devices", "BDFS",
+                "BigCherry VTP14: rank i on the i-th card, by PCI address\n"
+                "(0000:03:00.0,...), exactly --tp of them; the only way to serve\n"
+                "on cards of different architectures",
+                [](const char*, const char* v, Config* c, ParseCtx*) {
+                    std::string why;
+                    if (!bc_parse_bdf_list(v, &c->rank_devices, &why)) {
+                        RAD_ERR("--rank-devices: %s", why.c_str());
+                        return false;
+                    }
+                    return true;
+                },
+                [](const Config& c) { /* BC_VTP14_N1_HELP */
+                    return joined_vec(c.rank_devices, "radiance's own choice, one architecture"); }),
+        opt_flag("--tp-wire-unvalidated",
+                 "BigCherry VTP14, lab only: allow the lossy --tp-wire across\n"
+                 "--rank-devices ranks it is not validated on (fault diagnosis)",
+                 &Config::tp_wire_unvalidated, true,
+                 [](const Config& c) { /* BC_VTP14_N1_PARSE */
+                     return std::string(c.tp_wire_unvalidated ? "on (lab diagnosis)" : "off"); }),
         opt_custom("--p2p", "MODE",
                 "how the collectives reach the other cards: auto (default)\n"
                 "asks the driver, on requires peer access and stops without\n"

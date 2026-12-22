@@ -46,7 +46,7 @@ std::string band_span(std::string_view key, int64_t lo_excl, int64_t hi, bool fi
 
 std::vector<Band> Registry::build_bands(std::string_view op, std::string_view ranged_key,
                                         int64_t lo, int64_t hi, const Geometry& base,
-                                        const RowFilter* accept) {
+                                        const RowFilter* accept, int rank) { /* BC_VTP14_N1_BANDS_IMPL */
     std::vector<Band> out;
 
     /* No ranged parameter: one band covering everything. hi is INT64_MAX, not the declared value,
@@ -126,7 +126,7 @@ std::vector<Band> Registry::build_bands(std::string_view op, std::string_view ra
 
             SelectionTrace t;
             for (int dom = 0; dom < RAD_N_DOMAINS; ++dom) {
-                b.dom[dom] = resolve(op, g, dom, &t, accept);
+                b.dom[dom] = resolve(op, g, dom, &t, accept, rank); /* BC_VTP14_N1_BANDS_FORWARD */
                 if (!b.dom[dom]) b.miss[dom] = t.reason;
                 else {
                     b.dom[dom].ranged_div = ranged_div(b.dom[dom].row, ranged_key);

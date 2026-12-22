@@ -659,10 +659,15 @@ int Registry::commit_(Staged& s, int order) {
         rebuild_device_filter_(false);
         std::string why;
         int failed_dev = -1;
-        for (int dev : code_devices_) {
-            if (!probe_plugin_device_(set_->plugins[new_idx], dev, &why)) {
-                failed_dev = dev;
-                break;
+        if (rank_code_filter_) { /* BC_VTP14_N1_COMMIT_PROBE */
+            if (!rank_plugin_mask(set_->plugins[new_idx], &why))
+                failed_dev = code_device_;
+        } else {
+            for (int dev : code_devices_) {
+                if (!probe_plugin_device_(set_->plugins[new_idx], dev, &why)) {
+                    failed_dev = dev;
+                    break;
+                }
             }
         }
         if (failed_dev >= 0) {
@@ -707,18 +712,30 @@ void Registry::rebuild_device_filter_(bool log_absent) {
     plugin_runs_.clear();
     by_op_filtered_.clear();
     device_filter_active_ = false;
+    plugin_rank_mask_.clear();
     if (code_devices_.empty()) return;
 
     plugin_runs_.assign(set_->plugins.size(), 1);
+    plugin_rank_mask_.assign(set_->plugins.size(), ~0u); /* BC_VTP14_N1_FILTER_RESET */
     for (size_t i = 0; i < set_->plugins.size(); ++i) {
         const Plugin& p = set_->plugins[i];
         int failed_dev = -1;
         std::string why;
-        for (int dev : code_devices_) {
-            why.clear();
-            if (!probe_plugin_device_(p, dev, &why)) {
-                failed_dev = dev;
-                break;
+        if (rank_code_filter_) { /* BC_VTP14_N1_FILTER_PROBE */
+            plugin_rank_mask_[i] = rank_plugin_mask(p, &why);
+            if (!plugin_rank_mask_[i]) {
+                failed_dev = code_device_;
+            } else if (log_absent && !why.empty()) {
+                RAD_INFO("kernel plugin '%s': its device kernels are offered only to the ranks whose "
+                         "cards run them; not to %s", p.name.c_str(), why.c_str());
+            }
+        } else {
+            for (int dev : code_devices_) {
+                why.clear();
+                if (!probe_plugin_device_(p, dev, &why)) {
+                    failed_dev = dev;
+                    break;
+                }
             }
         }
         if (failed_dev >= 0) {
@@ -769,6 +786,7 @@ void Registry::rebuild_device_filter_(bool log_absent) {
 }
 
 void Registry::set_code_devices(const std::vector<int>& devices) {
+    rank_code_filter_ = false; /* BC_VTP14_N1_SET_DEVICE: preserve upstream's intersection */
     std::vector<int> clean;
     clean.reserve(devices.size());
     for (int d : devices)
@@ -826,6 +844,7 @@ std::unique_ptr<Registry> Registry::share() const {
     auto r = std::unique_ptr<Registry>(new Registry(set_));
     r->code_device_ = code_device_;
     r->code_devices_ = code_devices_;
+    r->rank_code_filter_ = rank_code_filter_; /* BC_VTP14_N1_SHARE */
     if (has_own_tune_) {
         r->own_tune_ = own_tune_;
         r->has_own_tune_ = true;
@@ -1088,6 +1107,8 @@ void Registry::close() {
     device_facts_ = Geometry{};
     code_device_ = -1;
     code_devices_.clear();
+    rank_code_filter_ = false; /* BC_VTP14_N1_CLOSE */
+    plugin_rank_mask_.clear();
     plugin_runs_.clear();
     device_filter_active_ = false;
     by_op_filtered_.clear();

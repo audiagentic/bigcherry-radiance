@@ -98,7 +98,7 @@ static int64_t decl_numel(uint32_t rank, const int64_t* shape) {
 
 /* ================================================================== construction */
 Builder::Builder(Registry& reg, const RadModelMeta& meta, const RadBuildCtx& ctx)
-    : reg_(reg) {
+    : reg_(reg), rank_(ctx.rank) { /* BC_VTP14_N1_BUILDER_CTOR */
     prog_.meta = meta;
     prog_.ctx  = ctx;
     scope_ = ctx.scope ? ctx.scope : "";
@@ -643,7 +643,8 @@ void Builder::resolve_bands(OpInfo& oi) {
         return std::string();
     };
     oi.bands = reg_.build_bands(oi.op, oi.ranged_key, oi.range_lo, oi.range_hi, oi.base,
-                                oi.weights.empty() ? nullptr : &accept);
+                                oi.weights.empty() ? nullptr : &accept,
+                                rank_); /* BC_VTP14_N1_BUILDER_BANDS */
 
     if (oi.bands.empty()) {
         /* No rows for this op at all; add one band so the miss report names it. */

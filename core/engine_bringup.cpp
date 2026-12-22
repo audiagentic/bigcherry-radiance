@@ -19,6 +19,8 @@
 #include "gen/filter_driver.h"
 
 #include "build/startup.h"
+#include "plugin/bc_rank_devices.h" /* BC_VTP14_N1_ENGINE_INCLUDE */
+#include "plugin/bc_rank_engine.h"
 #include "format/tunecache.h"
 #include "build/rad_build.h"
 #include "device/device.h"
@@ -3280,6 +3282,14 @@ int Engine::start() {
     if (!devnote.empty()) RAD_WARN("device: %s", devnote.c_str());
     devnote_ = devnote;
     if (s < 0) { RAD_ERR("no usable device"); return s; }
+    /* BC_VTP14_N1_ENGINE_DEVICES: an explicit ordered list replaces the one-architecture choice,
+     * before anything is read or loaded. The admission is bc_rank_devices_admit. */
+    if (!cfg_.rank_devices.empty()) {
+        BcRankDevicesAdmission admitted;
+        RAD_TRY(bc_admit_rank_devices(cfg_, &admitted));
+        devs = admitted.ordinals;
+        decide("--rank-devices", admitted.ranks, admitted.decision);
+    }
 
     if (!cfg_.devices.empty()) {
         /* The fleet's choice, rank i on devices[i]; each must be a usable card. */
@@ -3345,7 +3355,12 @@ int Engine::start() {
     if (plugins_st < 0) return plugins_st;
     if (!device_is_host()) {
         const size_t n_ranks = std::min<size_t>((size_t)std::max(cfg_.tp, 1), devs.size());
-        reg_->set_code_devices(std::vector<int>(devs.begin(), devs.begin() + (ptrdiff_t)n_ranks));
+        if (cfg_.rank_devices.empty()) { /* BC_VTP14_N1_NATIVE_CODE_DEVICE */
+            reg_->set_code_devices(std::vector<int>(devs.begin(), devs.begin() + (ptrdiff_t)n_ranks));
+        } else {
+            const std::vector<int> rank_devs(devs.begin(), devs.begin() + cfg_.tp);
+            RAD_TRY(reg_->set_rank_code_devices(rank_devs));
+        }
         const std::string key = rad_machine_key_for(devs[0]);
         const std::string rel = TuneCache::rel_path(key);
         const std::string tune = rad_home_file(cfg_.radiance_home, rel);
@@ -3449,7 +3464,24 @@ int Engine::start() {
     if (cfg_.debug_graph) return RAD_OK;
 
     /* Before anything is placed or loaded, so serving at reference speed is refused up front. */
-    RAD_TRY(rad_gate_reference_kernels(ranks_[0]->program, cfg_.accept_reference_kernels, "serve"));
+    if (cfg_.rank_devices.empty()) {
+        RAD_TRY(rad_gate_reference_kernels(ranks_[0]->program, cfg_.accept_reference_kernels, "serve"));
+    } else { /* BC_VTP14_N1_ENGINE_GATE */
+        /* Ranks of different cards select different rows, so every rank's program is checked:
+         * reference kernels, the collectives every rank issues, and a receipt of what each runs. */
+        std::vector<std::vector<BcCollStep>> colls(ranks_.size());
+        for (const auto& rp : ranks_) {
+            const Rank& r = *rp;
+            LogRank lr(r.index);
+            RAD_TRY(rad_gate_reference_kernels(r.program, cfg_.accept_reference_kernels, "serve"));
+            colls[(size_t)r.index] = bc_report_rank_program(r.program, r.index, r.device);
+        }
+        std::string why;
+        if (bc_rank_collectives_agree(colls, &why) != RAD_OK) {
+            RAD_ERR("--rank-devices: the ranks' collectives differ: %s", why.c_str());
+            return RAD_E_STATE;
+        }
+    }
     {
         /* Selection summary for the report: op bands served per library, and the attention rows by
          * name (the family whose choice varies with card, head width and context). */
