@@ -274,15 +274,19 @@ struct AttnGatedQ {
         const int64_t T = batch->n_tok;
         const RadKVGroupBatch* kvb = kv_batch(batch, kv);
         /* BC_VTP31_MSP_ATTN_TAKES (rad0025): or several whole prefill sequences cut between them. */
+        /* BC_VTP31_MX1_ATTN_ONE (rad0027): or a mixed step's one prefill sequence. */
         const bool one = pieces && pieces->seq_cut == 0 && pieces->cu && T <= 2 * pieces->rows &&
-                         batch->n_seq == 1;
+                         (batch->n_seq == 1 ||
+                          (batch->phase == RAD_PHASE_MIXED && batch->n_seq_decode > 0 &&
+                           batch->n_seq - batch->n_seq_decode == 1));
         /* BC_VTP31_MXP_ATTN_TAKES (rad0026): a mixed step's decode sequences ride in the first piece. */
         int64_t dS = 0, dT = 0;
         batch_split(batch, &dS, &dT);
         const bool seqs = pieces && pieces->seq_cut > dS && pieces->seq_cut < batch->n_seq;
         return pieces && pieces->in_ready && pieces->cuts(T) && (one || seqs) &&
                !op_add && !op_fill && op_gq && !op_sig && !qsa_sel &&
-               (batch->phase == RAD_PHASE_PREFILL || (seqs && batch->phase == RAD_PHASE_MIXED)) &&
+               (batch->phase == RAD_PHASE_PREFILL ||
+                ((seqs || one) && batch->phase == RAD_PHASE_MIXED)) && /* BC_VTP31_MX1_ATTN_PHASE */
                !(T <= fused_rows) && batch->positions && !rope_mixed(batch) &&
                kvb && !kvb->stream && kvb->slot_mapping && kvb->block_table && kvb->seqused;
     }
@@ -1013,9 +1017,21 @@ inline void AttnGatedQ::step(RadCtx* c, const RadBatch* batch, bool own_ar,
                             RAD_NONE, RAD_NONE, praw(batch->cu_seqlens + s0, RAD_I32, ns + 1),
                             brows(w.attn.x, T));
             } else {
-            RAD_ISSUE_N(c, op_attn, n,
-                        brows(w.q, T), kv_cache(kv, layer), praw2(table, RAD_I32, 1, tpitch),
-                        praw(p == 0 ? batch->positions + R : used, RAD_I32, 1),
+            /* BC_VTP31_MX1_ATTN_LAUNCH (rad0027): a mixed step's decode sequences [0, D) first, as the
+             * serial path launches them; the prefill sequence is sequence D and its first piece
+             * starts at row DT. */
+            int64_t oD = 0, oDT = 0;
+            batch_split(batch, &oD, &oDT);
+            if (p == 0 && oD > 0)
+                RAD_ISSUE_N(c, op_attn, batch->max_q_len_decode,
+                            brows(w.q, oDT), kv_cache(kv, layer),
+                            praw2(table, RAD_I32, oD, tpitch), praw(used, RAD_I32, oD),
+                            RAD_NONE, RAD_NONE, praw(batch->cu_seqlens, RAD_I32, oD + 1),
+                            brows(w.attn.x, oDT));
+            RAD_ISSUE_N(c, op_attn, p == 0 ? n - oDT : n,
+                        brows(w.q, T), kv_cache(kv, layer),
+                        praw2(table + oD * tpitch, RAD_I32, 1, tpitch),
+                        praw(p == 0 ? batch->positions + R : used + oD, RAD_I32, 1),
                         RAD_NONE, RAD_NONE, praw(pieces->cu + p, RAD_I32, 2),
                         brows(w.attn.x, T));
             }

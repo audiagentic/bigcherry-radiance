@@ -176,15 +176,20 @@ struct GdnQ {
      * (its piece path), asked by a caller that must know before it commits to a schedule. */
     bool takes_pieces(const RadBatch* batch, const ArPieces* pieces) const {
         /* BC_VTP31_MSP_GDN_TAKES (rad0025): or several whole prefill sequences cut between them. */
+        /* BC_VTP31_MX1_GDN_ONE (rad0027): or a mixed step's one prefill sequence. */
         const bool one = pieces && pieces->seq_cut == 0 && pieces->cu &&
-                         batch->n_tok <= 2 * pieces->rows && batch->n_seq == 1;
+                         batch->n_tok <= 2 * pieces->rows &&
+                         (batch->n_seq == 1 ||
+                          (batch->phase == RAD_PHASE_MIXED && batch->n_seq_decode > 0 &&
+                           batch->n_seq - batch->n_seq_decode == 1));
         /* BC_VTP31_MXP_GDN_TAKES (rad0026): a mixed step's decode sequences ride in the first piece. */
         int64_t dS = 0, dT = 0;
         batch_split(batch, &dS, &dT);
         const bool seqs = pieces && pieces->seq_cut > dS && pieces->seq_cut < batch->n_seq;
         return pieces && pieces->cuts(batch->n_tok) && (one || seqs) &&
                (ext_in || pieces->in_ready) && !op_add &&
-               (batch->phase == RAD_PHASE_PREFILL || (seqs && batch->phase == RAD_PHASE_MIXED));
+               (batch->phase == RAD_PHASE_PREFILL ||
+                ((seqs || one) && batch->phase == RAD_PHASE_MIXED)); /* BC_VTP31_MX1_GDN_PHASE */
     }
     /* Whether a step of T rows issues the all-reduce itself, asked by a caller before taking it
      * over; and that all-reduce over rows [r0, r0 + rows) of the output. */
@@ -736,22 +741,26 @@ inline void GdnQ::step(RadCtx* c, const RadBatch* batch, bool own_ar,
                           brows(w.o.x, T), kv_cache(kv_state, layer),
                           praw2(st_idx ? st_idx + s0 * st_w : nullptr, RAD_I32, ns, st_w));
             } else {
-            RAD_ISSUE_N(c, op_conv_prep, n,
+            /* BC_VTP31_MX1_GDN_PREP (rad0027): the prefill sequence is sequence D (rad0026's decode
+             * half ran above), its first piece from row DT. */
+            const int64_t o0 = p == 0 ? mDT : 0;
+            RAD_ISSUE_N(c, op_conv_prep, n - o0,
                         bcol(w.in.x, 0, conv_dim, T), RAD_W(w_conv), RAD_NONE, RAD_W(w_a_log),
                         RAD_W(w_dt_bias), kv_cache(kv_conv, layer), praw(cu, RAD_I32, 2),
                         bcol(w.ab, 0, H, T), bcol(w.ab, H, H, T),
-                        praw(cv_idx, RAD_I32, 1), praw(batch->positions + r0, RAD_I32, 1),
+                        praw(cv_idx ? cv_idx + mD : nullptr, RAD_I32, 1),
+                        praw(batch->positions + r0 + o0, RAD_I32, 1),
                         brows(w.q, T), brows(w.k, T), brows(w.v, T),
                         brows(w.gdec, T), brows(w.beta, T));
-            RAD_ISSUE_N(c, op_kkt, n,
+            RAD_ISSUE_N(c, op_kkt, n - o0, /* BC_VTP31_MX1_GDN_KKT */
                         brows(w.k, T), brows(w.beta, T), brows(w.gdec, T),
                         praw(cu, RAD_I32, 2), brows(w.kkt, T));
-            RAD_ISSUE_N(c, op_scan, n,
+            RAD_ISSUE_N(c, op_scan, n - o0,
                         brows(w.q, T), brows(w.k, T), brows(w.v, T), brows(w.kkt, T),
                         brows(w.gdec, T), brows(w.beta, T),
                         kv_cache(kv_state, layer), praw(cu, RAD_I32, 2),
                         brows(w.o.x, T), kv_cache(kv_state, layer),
-                        praw2(st_idx, RAD_I32, 1, st_w));
+                        praw2(st_idx ? st_idx + mD * st_w : nullptr, RAD_I32, 1, st_w));
             } /* BC_VTP31_MSP_GDN_CLOSE (rad0025) */
             /* BC_VTP31_MXP_GDN_GNORM (rad0026): the recurrent update gated and quantised a mixed
              * step's decode rows, so the first piece norms and quantises its prefill rows only. */

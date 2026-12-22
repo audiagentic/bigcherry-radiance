@@ -270,6 +270,9 @@ struct Model {
     rad_buf   b_pipe_cu = 0;
     int32_t*  pipe_tbl = nullptr;
     bool      pipe_tbl_tried = false;
+    /* BC_VTP31_MX1_FIELD (rad0027): {DT, DT + pipe_rows(T - DT), T} for every T, one pinned table
+     * per decode height DT of a mixed step with one prefill sequence, made on first use. */
+    int32_t*  pipe_tbl_d[64] = {};
     bool      pipe_noted = false;
     bool      pipe_serial_noted = false;
 };
@@ -449,6 +452,8 @@ static int declare_trunk(RadBuilder* b, const RadModelMeta* meta, const RadBuild
 
     Model& m = g_model[rad_build_slot(ctx)];
     if (m.pipe_tbl) rad_dev_free(m.pipe_tbl, RAD_MEM_HOST_PINNED);
+    for (int32_t* t : m.pipe_tbl_d) /* BC_VTP31_MX1_FREE (rad0027) */
+        if (t) rad_dev_free(t, RAD_MEM_HOST_PINNED);
     m = Model{};
     m.nm = Names(ctx->scope);
     RAD_ARCH_TRY(check_format(meta));
@@ -1879,8 +1884,16 @@ static const int32_t* pipe_ready(RadCtx* c, const RadBatch* batch, Model& m, boo
      * sequence stays serial (no note: the next pure prefill step's says more). */
     int64_t dS = 0, dT = 0;
     batch_split(batch, &dS, &dT);
-    if (batch->phase == RAD_PHASE_MIXED && (dS < 1 || batch->n_seq - dS < 2)) return nullptr;
-    if (batch->n_seq > 1) {
+    /* BC_VTP31_MX1_READY (rad0027): a mixed step with one prefill sequence is cut inside it, the
+     * first piece the decode rows and the sequence's first pipe_rows(T - DT) rows. */
+    if (batch->phase == RAD_PHASE_MIXED && dS < 1) return nullptr;
+    const bool mix1 = batch->phase == RAD_PHASE_MIXED && batch->n_seq - dS == 1;
+    if (mix1) {
+        if (dT >= 64 || T - dT < 128) return nullptr;
+        R = dT + pipe_rows(T - dT);
+        if (T - R < 64) return nullptr;
+    }
+    if (batch->n_seq > 1 && !mix1) {
         const int32_t* hc = batch->cu_seqlens_h;
         if (!hc) return serial("more than one sequence and no host bounds");
         int64_t best = -1;
@@ -1931,8 +1944,26 @@ static const int32_t* pipe_ready(RadCtx* c, const RadBatch* batch, Model& m, boo
      * follows is this rank's own, and falling back to the serial step here would leave the other
      * rank pipelining, the two issuing different collectives on the shared all-reduce instance
      * (a hang or a wrong sum). So it fails the step. */
-    if (!m.pipe_tbl ||
-        rad_memcpy_async(d, m.pipe_tbl + 3 * T, 3 * (int64_t)sizeof(int32_t), rad_stream(c)) !=
+    /* BC_VTP31_MX1_TBL (rad0027): a mixed one-sequence step's bounds come from its decode height's
+     * table, made here on first use (so a pass recorded after it replays the same copy). */
+    const int32_t* src = m.pipe_tbl ? m.pipe_tbl + 3 * T : nullptr;
+    if (mix1) {
+        int32_t*& tb = m.pipe_tbl_d[dT];
+        if (!tb) {
+            const int64_t n = m.g.max_tok + 1;
+            tb = (int32_t*)rad_dev_alloc(3 * n * (int64_t)sizeof(int32_t), RAD_MEM_HOST_PINNED);
+            if (tb) {
+                for (int64_t t = 0; t < n; ++t) {
+                    tb[3 * t]     = (int32_t)dT;
+                    tb[3 * t + 1] = (int32_t)(t > dT ? dT + pipe_rows(t - dT) : dT);
+                    tb[3 * t + 2] = (int32_t)t;
+                }
+            }
+        }
+        src = tb ? tb + 3 * T : nullptr;
+    }
+    if (!src ||
+        rad_memcpy_async(d, src, 3 * (int64_t)sizeof(int32_t), rad_stream(c)) !=
             RAD_OK) {
         rad_step_fail(c, "qwen35: the pipelined prefill's piece bounds could not be put on the card "
                          "(no pinned host memory, or the copy failed)");
