@@ -178,10 +178,13 @@ struct GdnQ {
         /* BC_VTP31_MSP_GDN_TAKES (rad0025): or several whole prefill sequences cut between them. */
         const bool one = pieces && pieces->seq_cut == 0 && pieces->cu &&
                          batch->n_tok <= 2 * pieces->rows && batch->n_seq == 1;
-        const bool seqs = pieces && pieces->seq_cut > 0 && pieces->seq_cut < batch->n_seq &&
-                          batch->n_seq_decode == 0;
+        /* BC_VTP31_MXP_GDN_TAKES (rad0026): a mixed step's decode sequences ride in the first piece. */
+        int64_t dS = 0, dT = 0;
+        batch_split(batch, &dS, &dT);
+        const bool seqs = pieces && pieces->seq_cut > dS && pieces->seq_cut < batch->n_seq;
         return pieces && pieces->cuts(batch->n_tok) && (one || seqs) &&
-               (ext_in || pieces->in_ready) && !op_add && batch->phase == RAD_PHASE_PREFILL;
+               (ext_in || pieces->in_ready) && !op_add &&
+               (batch->phase == RAD_PHASE_PREFILL || (seqs && batch->phase == RAD_PHASE_MIXED));
     }
     /* Whether a step of T rows issues the all-reduce itself, asked by a caller before taking it
      * over; and that all-reduce over rows [r0, r0 + rows) of the output. */
@@ -664,12 +667,56 @@ inline void GdnQ::step(RadCtx* c, const RadBatch* batch, bool own_ar,
             in.step(c, w.h, w.in.x, T, r0, n);
             RAD_ISSUE_N(c, op_ab, n, brow_slice(w.h.x, r0, n, g.n_embd), RAD_W(w_ab),
                         brow_slice(w.ab, r0, n, 2 * H));
+            /* BC_VTP31_MXP_GDN_DEC (rad0026): a mixed step's decode half first, in the first piece, as
+             * the serial path issues it over sequences [0, D) and rows [0, DT). */
+            int64_t mD = 0, mDT = 0;
+            batch_split(batch, &mD, &mDT);
+            if (p == 0 && mD > 0) {
+                const int32_t qd = batch->max_q_len_decode;
+                if (op_cr && qd <= cr_rows) {
+                    RAD_ISSUE_N(c, op_cr, qd,
+                                bcol(w.in.x, 0, conv_dim, mDT), RAD_W(w_conv), RAD_NONE,
+                                kv_cache(kv_conv, layer), praw(cv_idx, RAD_I32, mD),
+                                bcol(w.ab, 0, H, mDT), bcol(w.ab, H, H, mDT),
+                                RAD_W(w_a_log), RAD_W(w_dt_bias), kv_cache(kv_state, layer),
+                                praw2(st_idx, RAD_I32, mD, st_w),
+                                praw(batch->num_accepted, RAD_I32, mD),
+                                praw(batch->cu_seqlens, RAD_I32, mD + 1),
+                                bcol(w.in.x, conv_dim, v_dim, mDT), RAD_W(w_out_norm),
+                                brows(w.o.x, mDT),
+                                w.o.cq() ? brows(w.o.cq(), mDT) : RAD_NONE,
+                                w.o.cq() ? brows(w.o.cs(), mDT) : RAD_NONE);
+                } else {
+                    RAD_ISSUE_N(c, op_conv_update, qd,
+                                bcol(w.in.x, 0, conv_dim, mDT), RAD_W(w_conv), RAD_NONE,
+                                kv_cache(kv_conv, layer), praw(cv_idx, RAD_I32, mD),
+                                praw(batch->num_accepted, RAD_I32, mD),
+                                praw(batch->cu_seqlens, RAD_I32, mD + 1),
+                                brows(w.q, mDT), brows(w.k, mDT), brows(w.v, mDT));
+                    RAD_ISSUE_N(c, op_recur, qd,
+                                brows(w.q, mDT), brows(w.k, mDT), brows(w.v, mDT),
+                                bcol(w.ab, 0, H, mDT), bcol(w.ab, H, H, mDT),
+                                RAD_W(w_a_log), RAD_W(w_dt_bias), kv_cache(kv_state, layer),
+                                praw2(st_idx, RAD_I32, mD, st_w),
+                                praw(batch->num_accepted, RAD_I32, mD),
+                                praw(batch->cu_seqlens, RAD_I32, mD + 1),
+                                bcol(w.in.x, conv_dim, v_dim, mDT), RAD_W(w_out_norm),
+                                brows(w.o.x, mDT),
+                                w.o.cq() && !w.o.q8_rot ? brows(w.o.cq(), mDT) : RAD_NONE,
+                                w.o.cq() && !w.o.q8_rot ? brows(w.o.cs(), mDT) : RAD_NONE);
+                    if (w.o.q8_rot) q_o.step(c, T, 0, mDT);
+                }
+            }
             if (pieces->seq_cut > 0) {
                 /* BC_VTP31_MSP_GDN_SEQS (rad0025): whole sequences [s0, s0 + ns), as the serial path's
                  * prefill half: their slice of the per-sequence arrays, token operands at their base
                  * (every kernel here reads its rows from the absolute bounds). */
-                const int64_t s0 = p == 0 ? 0 : pieces->seq_cut;
-                const int64_t ns = p == 0 ? pieces->seq_cut : batch->n_seq - pieces->seq_cut;
+                int64_t s0 = p == 0 ? 0 : pieces->seq_cut;
+                int64_t ns = p == 0 ? pieces->seq_cut : batch->n_seq - pieces->seq_cut;
+                if (p == 0 && mD > 0) { /* BC_VTP31_MXP_GDN_SEQS (rad0026): after the decode half */
+                    s0 = mD;
+                    ns = pieces->seq_cut - mD;
+                }
                 const int32_t* scu = batch->cu_seqlens + s0;
                 RAD_ISSUE(c, op_conv_prep,
                           bcol(w.in.x, 0, conv_dim, T), RAD_W(w_conv), RAD_NONE, RAD_W(w_a_log),
@@ -706,11 +753,17 @@ inline void GdnQ::step(RadCtx* c, const RadBatch* batch, bool own_ar,
                         brows(w.o.x, T), kv_cache(kv_state, layer),
                         praw2(st_idx, RAD_I32, 1, st_w));
             } /* BC_VTP31_MSP_GDN_CLOSE (rad0025) */
-            RAD_ISSUE_N(c, op_gnorm, n,
-                        brow_slice(w.o.x, r0, n, v_dim),
-                        bcol_at(w.in.x, r0, in_w, conv_dim, v_dim, n),
-                        RAD_W(w_out_norm), brow_slice(w.o.x, r0, n, v_dim));
-            q_o.step(c, T, r0, n);
+            /* BC_VTP31_MXP_GDN_GNORM (rad0026): the recurrent update gated and quantised a mixed
+             * step's decode rows, so the first piece norms and quantises its prefill rows only. */
+            int64_t gD = 0, gDT = 0;
+            batch_split(batch, &gD, &gDT);
+            const int64_t g0 = p == 0 ? r0 + gDT : r0;
+            const int64_t gn = p == 0 ? n - gDT : n;
+            RAD_ISSUE_N(c, op_gnorm, gn,
+                        brow_slice(w.o.x, g0, gn, v_dim),
+                        bcol_at(w.in.x, g0, in_w, conv_dim, v_dim, gn),
+                        RAD_W(w_out_norm), brow_slice(w.o.x, g0, gn, v_dim));
+            q_o.step(c, T, g0, gn);
             out.step(c, w.o, w.h.x, T, r0, n);
             if (p == 0) pieces->hand(r0, n);
         }

@@ -1083,7 +1083,8 @@ uint64_t Ctx::pass_key(const RadBatch* b) const {
     /* BC_VTP31_MSP_KEY_BOUNDS (rad0025): a plugin may cut a prefill pass of several sequences between
      * them by the host bounds, so passes with the same shape but different bounds differ. */
     uint64_t cu_key = 0;
-    if (b->phase == RAD_PHASE_PREFILL && b->n_seq > 1 && b->cu_seqlens_h)
+    if ((b->phase == RAD_PHASE_PREFILL || b->phase == RAD_PHASE_MIXED) && /* BC_VTP31_MXP_KEY (rad0026) */
+        b->n_seq > 1 && b->cu_seqlens_h)
         for (int i = 0; i <= b->n_seq; ++i)
             cu_key = cu_key * 0x100000001b3ull + (uint64_t)(uint32_t)b->cu_seqlens_h[i];
     /* A step with a checkpoint inside it copies from addresses the engine armed for it

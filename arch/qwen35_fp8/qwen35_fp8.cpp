@@ -1859,7 +1859,7 @@ static const int32_t* pipe_ready(RadCtx* c, const RadBatch* batch, Model& m, boo
                                  int64_t* rows_out, int64_t* seq_cut_out) { /* BC_VTP31_MSP_READY_SIG */
     const int64_t T = batch->n_tok;
     if (!m.pipe_on || !m.b_pipe_cu || T < m.pipe_min_rows || T > m.g.max_tok || /* BC_VTP14_PIPE_READY */
-        batch->phase != RAD_PHASE_PREFILL)
+        (batch->phase != RAD_PHASE_PREFILL && batch->phase != RAD_PHASE_MIXED)) /* BC_VTP31_MXP_READY_PHASE */
         return nullptr;
     /* A prefill step wide enough that runs serially says why, once, so a deployment that never
      * pipelines does not look like one that gains nothing from it. */
@@ -1874,12 +1874,17 @@ static const int32_t* pipe_ready(RadCtx* c, const RadBatch* batch, Model& m, boo
      * at the boundary nearest half the rows, both pieces at least 64 rows; one sequence is cut
      * inside it as before. Every rank reads the same bounds, so all cut alike. */
     int64_t seq_cut = 0, R = pipe_rows(T);
-    if (batch->n_seq_decode != 0) return serial("decode rows in the step");
+    /* BC_VTP31_MXP_READY_DEC (rad0026): a mixed step's decode sequences [0, D) go in the first
+     * piece and the cut is between two of its prefill sequences; a mixed step with one prefill
+     * sequence stays serial (no note: the next pure prefill step's says more). */
+    int64_t dS = 0, dT = 0;
+    batch_split(batch, &dS, &dT);
+    if (batch->phase == RAD_PHASE_MIXED && (dS < 1 || batch->n_seq - dS < 2)) return nullptr;
     if (batch->n_seq > 1) {
         const int32_t* hc = batch->cu_seqlens_h;
         if (!hc) return serial("more than one sequence and no host bounds");
         int64_t best = -1;
-        for (int64_t s = 1; s < batch->n_seq; ++s) {
+        for (int64_t s = dS + 1; s < batch->n_seq; ++s) { /* BC_VTP31_MXP_READY_LOOP */
             const int64_t d = 2 * (int64_t)hc[s] - T;
             const int64_t ad = d < 0 ? -d : d;
             if (best < 0 || ad < best) { best = ad; seq_cut = s; }

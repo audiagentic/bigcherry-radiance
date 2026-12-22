@@ -276,11 +276,13 @@ struct AttnGatedQ {
         /* BC_VTP31_MSP_ATTN_TAKES (rad0025): or several whole prefill sequences cut between them. */
         const bool one = pieces && pieces->seq_cut == 0 && pieces->cu && T <= 2 * pieces->rows &&
                          batch->n_seq == 1;
-        const bool seqs = pieces && pieces->seq_cut > 0 && pieces->seq_cut < batch->n_seq &&
-                          batch->n_seq_decode == 0;
+        /* BC_VTP31_MXP_ATTN_TAKES (rad0026): a mixed step's decode sequences ride in the first piece. */
+        int64_t dS = 0, dT = 0;
+        batch_split(batch, &dS, &dT);
+        const bool seqs = pieces && pieces->seq_cut > dS && pieces->seq_cut < batch->n_seq;
         return pieces && pieces->in_ready && pieces->cuts(T) && (one || seqs) &&
                !op_add && !op_fill && op_gq && !op_sig && !qsa_sel &&
-               batch->phase == RAD_PHASE_PREFILL &&
+               (batch->phase == RAD_PHASE_PREFILL || (seqs && batch->phase == RAD_PHASE_MIXED)) &&
                !(T <= fused_rows) && batch->positions && !rope_mixed(batch) &&
                kvb && !kvb->stream && kvb->slot_mapping && kvb->block_table && kvb->seqused;
     }
@@ -984,9 +986,27 @@ inline void AttnGatedQ::step(RadCtx* c, const RadBatch* batch, bool own_ar,
             if (pieces->seq_cut > 0) {
                 /* BC_VTP31_MSP_ATTN_SEQS (rad0025): whole sequences [s0, s0 + ns), their slice of the
                  * per-sequence arrays over the step's absolute bounds, at the serial launch's band. */
-                const int64_t s0 = p == 0 ? 0 : pieces->seq_cut;
-                const int64_t ns = p == 0 ? pieces->seq_cut : batch->n_seq - pieces->seq_cut;
-                RAD_ISSUE_N(c, op_attn, batch->max_q_len,
+                int64_t s0 = p == 0 ? 0 : pieces->seq_cut;
+                int64_t ns = p == 0 ? pieces->seq_cut : batch->n_seq - pieces->seq_cut;
+                /* BC_VTP31_MXP_ATTN_SEQS (rad0026): a mixed step as the serial path launches it, the
+                 * decode sequences [0, D) at their own band in the first piece, the prefill sequences
+                 * at the top band where the serial path splits the two. */
+                int64_t mD = 0, mDT = 0;
+                batch_split(batch, &mD, &mDT);
+                const int32_t mqp = batch->max_q_len_prefill > 0 ? batch->max_q_len_prefill
+                                                                 : batch->max_q_len;
+                const bool msplit = batch->phase == RAD_PHASE_MIXED && mD > 0 && mD < batch->n_seq &&
+                                    batch->max_q_len_decode > 0 && mqp > batch->max_q_len_decode;
+                if (msplit && p == 0) {
+                    RAD_ISSUE_N(c, op_attn, batch->max_q_len_decode,
+                                brows(w.q, mDT), kv_cache(kv, layer),
+                                praw2(table, RAD_I32, mD, tpitch), praw(used, RAD_I32, mD),
+                                RAD_NONE, RAD_NONE, praw(batch->cu_seqlens, RAD_I32, mD + 1),
+                                brows(w.attn.x, mDT));
+                    s0 = mD;
+                    ns = pieces->seq_cut - mD;
+                }
+                RAD_ISSUE_N(c, op_attn, msplit ? (int64_t)g.max_tok : (int64_t)batch->max_q_len,
                             brows(w.q, T), kv_cache(kv, layer),
                             praw2(table + s0 * tpitch, RAD_I32, ns, tpitch),
                             praw(used + s0, RAD_I32, ns),
