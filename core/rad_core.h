@@ -1146,6 +1146,12 @@ struct Config {
     int64_t     sched_max_wait_ms = 120000;
     int64_t max_seqs = 256;
     int64_t max_ctx = 0;               /* 0 = the model's training context */
+    /* RSC42: --kv-cache-tokens states the KV pool in tokens over all sequences (0: the largest that fits). The other
+     * three are the engine's own: the length an omitted --max-model-len asks for, why, and that it was derived. */
+    int64_t     kv_cache_tokens = 0;
+    int64_t     ctx_wanted = 0;
+    const char* ctx_why = "model";
+    bool        ctx_derived = false;
     /* --rope-scaling: "yarn:FACTOR[:ORIG]" writes YaRN over the checkpoint's own rotary keys (the
      * model card's extension past its trained context, no reconvert); "none" takes a checkpoint's
      * YaRN off; empty serves what the checkpoint says. Engine::apply_rope_scaling. */
