@@ -3037,6 +3037,93 @@ int Engine::plan() {
                      (long long)(rank_cfg_[i].vram_weights_mib + add), (long long)cap);
             rank_cfg_[i].vram_weights_mib += add;
         }
+        /* NCK06_RESIDENT */ if (meta_.arch_id && std::string(meta_.arch_id) == "mistrallarge5" &&
+            !cfg_.tp_ownership.empty() && cfg_.placement == "expert_tiered" &&
+            ranks_.size() == 3 && facts.size() == 3 && wfs.size() == 3 &&
+            !broker_ && cfg_.vram_claim <= 0 && cfg_.gpu_memory_mib <= 0 &&
+            !cfg_.copyless_residents && !cfg_.weights_disk_tier && !cfg_.kv_streams &&
+            kept.empty() && T > 0 && cheaper.size() == 2) {
+            const auto nano_resident = [&]() {
+                // Recompute from the original common pools. Named headroom and
+                // arena savings above must not count twice.
+                // A short context can leave both common pools at their ceilings.
+                // Recover only whole MiB left after rounding the pools. Stage,
+                // queues and reserved headroom are outside these three terms.
+                const int64_t common = cfg_.vram_weights_mib + cfg_.vram_kv_mib;
+                const int64_t available = (vb.weights + vb.kv + vb.unusable) / kMiB;
+                int64_t weights[3], pools[3], target = (int64_t)cfg_.max_seqs * ctx;
+                for (int i = 0; i < 3; ++i) {
+                    const auto& f = facts[i];
+                    if (!probes[i] || f.unified || !f.experts) return;
+                    weights[i] = (f.statics + expert_vram_floor(wfs[i], 0) + kMiB - 1) / kMiB;
+                    const int64_t room = std::max(common, available) +
+                        vram_budget_rank_spare_mib(cfg_, facts, i, false) +
+                        std::max<int64_t>(vb.arena - f.arena, 0) / kMiB;
+                    pools[i] = room - weights[i];
+                    if (pools[i] < 1) return;
+                    const int64_t count = probes[i]->paged_tokens(pools[i] * kMiB);
+                    if (count != KVManager::kUnboundedTokens) target = std::min(target, count);
+                }
+                // Preserve the common pool's rounded-up token count even
+                // when it already holds all full-length sessions.
+                target = std::max(target, T);
+                for (int i = 0; i < 3; ++i) {
+                    pools[i] = probes[i]->pool_mib_for_tokens(target, pools[i]);
+                    if (pools[i] < 1) return;
+                }
+                for (int i = 0; i < 3; ++i) {
+                    rank_cfg_[i].vram_weights_mib = weights[i];
+                    rank_cfg_[i].vram_kv_mib = pools[i];
+                    RAD_INFO("Nano resident rank %d: weights %lld MiB, KV %lld MiB, target %lld tokens",
+                             i, (long long)weights[i], (long long)pools[i], (long long)target);
+                }
+                kv_planned_tokens_ = target;
+            };
+            nano_resident();
+        }
+        // Symmetric mistrallarge5 worlds can hit both pool ceilings. The payload
+        // ceiling excludes the mover spares. Spend only whole MiB of
+        // otherwise unused room, without changing KV or admitting a partial fit.
+        if (meta_.arch_id && std::string(meta_.arch_id) == "mistrallarge5" &&
+            ranks_.size() <= 2 && cfg_.placement == "expert_tiered" &&
+            !broker_ && cfg_.vram_claim <= 0 && cfg_.gpu_memory_mib <= 0 &&
+            !cfg_.copyless_residents && !cfg_.weights_disk_tier && !cfg_.kv_streams &&
+            vb.unusable >= 0) {
+            const auto nano_spares = [&]() {
+                if (facts.size() != ranks_.size() || wfs.size() != ranks_.size() ||
+                    rank_cfg_.size() != ranks_.size()) return;
+                const int64_t available = (vb.weights + vb.kv + vb.unusable) / kMiB;
+                std::vector<int64_t> want;
+                for (size_t i = 0; i < ranks_.size(); ++i) {
+                    const auto& f = facts[i];
+                    const auto& rc = rank_cfg_[i];
+                    if (f.unified || !f.experts || f.experts != wfs[i].experts) return;
+                    // The helper planner reserves payload units. Limit that reservation to
+                    // what the rounded weights pool can hold beside mover spares, even
+                    // when the tentative map has already consumed the unused room.
+                    if (ranks_.size() == 1) {
+                        const int64_t spare = expert_vram_floor(wfs[i], 0) - f.experts;
+                        bc_plan_memory_helper_cap((available - rc.vram_kv_mib) * kMiB - f.statics - spare);
+                    }
+                    if (!vb.unusable) return;
+                    const int64_t need = (f.statics + expert_vram_floor(wfs[i], 0) + kMiB - 1) / kMiB;
+                    if (rc.vram_weights_mib >= need) {
+                        want.push_back(rc.vram_weights_mib);
+                        continue;
+                    }
+                    if (need > available - rc.vram_kv_mib) return;
+                    want.push_back(need);
+                }
+                for (size_t i = 0; i < want.size(); ++i) {
+                    auto& rc = rank_cfg_[i];
+                    if (want[i] == rc.vram_weights_mib) continue;
+                    RAD_INFO("expert spares: rank %zu weights %lld -> %lld MiB, KV unchanged", i,
+                             (long long)rc.vram_weights_mib, (long long)want[i]);
+                    rc.vram_weights_mib = want[i];
+                }
+            };
+            nano_spares();
+        }
         /* ---- uneven worlds: each rank's own prefill staging ring ------------------------------
          *
          * Not reached by a world whose lending cache pays for the common ring (vram_budget.cpp).

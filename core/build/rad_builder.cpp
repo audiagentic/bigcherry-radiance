@@ -1207,7 +1207,10 @@ int Builder::kv_group_zero(rad_kvgroup h) {
             "replicated group is held whole on every rank", prog_.kv_groups[h].name.c_str());
         return RAD_E_INVAL;
     }
-    prog_.kv_groups[h].zero = true;
+    /* NCK06_PAGE */ prog_.kv_groups[h].zero = true;
+    auto& group = prog_.kv_groups[h];
+    if (group.name == "kv_sdsa_core" || group.name == "kv_sdsa_index")
+        group.block_size = 16; // Sdsa::kKvBlock
     return RAD_OK;
 }
 
