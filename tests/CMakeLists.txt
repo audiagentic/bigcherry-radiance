@@ -1683,6 +1683,13 @@ endif()
 # kbench, so the inner loop's membership is decided here alone. Every `gpu` test takes the card lock: two tests
 # that each commit device memory, or each time kernels, must not share a card. COST starts the
 # longest tests first in a parallel run, so they are not left on the critical path.
+
+if(TARGET bc_native_fleet_config_test)
+  add_test(NAME bc_native_fleet_config_test COMMAND bc_native_fleet_config_test)
+endif()
+if(TARGET bc_native_managed_test)
+  add_test(NAME bc_native_managed_test COMMAND bc_native_managed_test)
+endif()
 get_property(RAD_ALL_TESTS DIRECTORY PROPERTY TESTS)
 foreach(t ${RAD_ALL_TESTS})
   get_test_property(${t} LABELS labels)
