@@ -35,6 +35,8 @@
 #include "format/table_share.h"
 #include "rad_plugin.h"
 #include "mem/vram_budget.h"
+#include "bc_plan_memory.h"
+#include "bc_plan_check.h"
 #include "mem/packed_kv.h"
 #include "kvstream/bringup.h"
 #include "kvstream/plan.h"
@@ -315,6 +317,13 @@ static int64_t amdgpu_pin_cap(bool* lifted) {
 static void report_pool_refusal(int rank, int device, const Pools& pools, const Config& cfg) {
     bool card = false, host = false;
     for (const Shortfall& f : pools.shortfalls()) (f.pool == "host_pool" ? host : card) = true;
+    for (const Shortfall& f : pools.shortfalls()) {
+        if (f.pool != "host_pool" || !f.refused.empty()) continue;
+        if (int rc = bc_plan::report_exact_pool_shortfall(f.available, f.wanted)) {
+            std::fflush(nullptr);
+            std::_Exit(rc);
+        }
+    }
     if (card) {
         RadDeviceProps p{};
         if (rad_dev_props(device, &p) == RAD_OK)
@@ -633,6 +642,8 @@ int Engine::resolve_table_placement(const std::vector<VramFacts>& facts,
             /* In a fleet the claim left it out already (Engine::plan): on the card it would come
              * out of the cache's floor. */
             if (emb_asked || broker_) {
+                if (int rc = bc_plan::report_host_room_if_short("host_ram", 0,
+                    {{"pending_pools_and_host_kv", pools_still}, {"embedding", emb_pin}})) { std::fflush(nullptr); std::_Exit(rc); }
                 RAD_ERR("--embedding-placement ram: the token embedding (%s a rank, pinned on "
                         "every rank) cannot be held in host memory: %s. Use vram.",
                         humanb(emb_max).c_str(), emb_room_why.c_str());
@@ -800,6 +811,8 @@ int Engine::resolve_table_placement(const std::vector<VramFacts>& facts,
             !card && lockable_room(need, still, host_margin_bytes(), !ngram_device, &ram_why);
         if (ng == TablePlacement::Ram) {
             if (!room) {
+                if (int rc = bc_plan::report_host_room_if_short("host_ram", 0,
+                    {{"pending_pools_and_host_kv", still}, {"ngram", need}})) { std::fflush(nullptr); std::_Exit(rc); }
                 RAD_ERR("--ngram-placement ram: the n-gram table (%s) cannot be held in memory as "
                         "%s: %s", humanb(ngram_bytes).c_str(), copy, ram_why.c_str());
                 return RAD_E_NOMEM;
@@ -2433,6 +2446,7 @@ int Engine::plan() {
          * after the tables are placed, outside every pool. */
         int64_t ck_slot = 0, host_arenas = 0;
         bool ngram_device = false, ngram_host = false;
+        std::vector<std::unique_ptr<KVManager>> bc_kv_probes;   /* rad0011: plan()'s probe of each rank */
         const int64_t ctx = cfg_.max_ctx ? cfg_.max_ctx : meta_.n_ctx_train;
         for (auto& r : ranks_) {
             RAD_TRY(rad_dev_set(r->device));
@@ -2503,7 +2517,8 @@ int Engine::plan() {
             if (!r->arena_levels.empty() && !cfg_.deterministic) f.expert_layer_max = wf.expert_layer_max;
             /* A throwaway manager: plan_groups is configure()'s pure-arithmetic half and touches no
              * memory, and the real pool does not exist yet. */
-            KVManager probe;
+            bc_kv_probes.push_back(std::make_unique<KVManager>());
+            KVManager& probe = *bc_kv_probes.back();
             host_arenas += arena_host_bytes(r->program);
             probe.set_drafter_window_snapshot(drafter_window_snap(r->program));
             if (declare_ring_windows(probe, r->program) == RAD_OK &&
@@ -2803,6 +2818,7 @@ int Engine::plan() {
                 facts[i].statics -= tower_pin_bytes(wfs[i], cfg_.embedding_resolved);
         VramBudget vb;
         RAD_TRY(vram_budget_resolve(cfg_, facts, &vb));
+        bc_plan_memory_note(cfg_, facts, vb, emb_bytes, wfs, ngram_bytes, ck_slot, host_arenas, kv_floor, ctx, ranks_[0]->program, bc_kv_probes);
         xflex_claimed_ = vb.experts;
         if (!vb.report.empty()) RAD_INFO("%s", vb.report.c_str());
         decide("vram split",
@@ -3117,6 +3133,12 @@ int Engine::plan() {
         auto& r = ranks_[ri];
         /* This rank's own split: cfg_ field for field unless the block above re-split it. */
         const Config& rc = rank_cfg_[ri];
+        if (ri == 0) {
+            std::vector<int> actual_rank_devices;
+            actual_rank_devices.reserve(ranks_.size());
+            for (const auto& rank : ranks_) actual_rank_devices.push_back(rank->device);
+            bc_plan_memory_note_ranks(rank_cfg_, actual_rank_devices);
+        }
         LogRank lr(r->index);
         /* This thread runs every rank's setup in turn, and rad_dev_alloc uses the current device,
          * so bind the rank's device before allocating anything for it. */
@@ -3640,6 +3662,7 @@ int Engine::start() {
     }
 
     RAD_TRY(plan());
+    RAD_TRY(bc_plan_memory_done());
     bringup.unlock();
     /* Pause active GPU steps around load_weights(), configure_kv(), seed_host_copies(), and
      * step_state_init() so fresh model bring-up's host-pinned KFD maps/unmaps and GPU upload
