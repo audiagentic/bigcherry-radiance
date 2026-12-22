@@ -405,8 +405,8 @@ int ar8_settle(ArInst* in, int rank, int world) {
                               RAD_AR_FN(ar_link_gbs)(all[r]), w[r]);
                 l += one;
             }
-            std::fprintf(stderr, "[" RAD_AR_TAG "] eight-rank two-shot shard weights from the slowest PCIe "
-                         "hop of each card:%s\n", l.c_str());
+            std::fprintf(stderr, "[" RAD_AR_TAG "] %d-rank two-shot shard weights from the slowest PCIe " /* BC_VTP14_TS3W_LOG */
+                         "hop of each card:%s\n", world, l.c_str());
         });
         bool same = true;
         for (int r = 1; r < world; ++r) same = same && w[r] == w[0];
@@ -569,7 +569,9 @@ int build(ArInst* in, int rank, int world, long long max_numel, int dtype_code, 
     }
 #endif
     in->slot16 = in->slot_bytes / 16;
-    if (world == 8) {
+    /* BC_VTP14_TS3W_SETTLE (rad0021): the link weights at three ranks as at eight; the three-rank two-shot
+     * takes the table too. Equal links settle to the even split. */
+    if (world == 8 || world == 3) {
         const int rc8 = ar8_settle(in, rank, world);
         if (rc8 != RAD_OK) return rc8;
 #if RAD_AR_EXTENDED
@@ -1819,6 +1821,26 @@ extern "C" int RAD_AR_FN(rad_ar_twoshot_3rank_exact)(const RadArgs* a, RadStream
     if (rc != RAD_OK) return rc;
     if (c.in->world != 3) return RAD_E_SHAPE;
     if (c.numel > RAD_AR_SYM(AR_TWOSHOT_WIDE_MAX_ELEMS)) return RAD_E_SHAPE;
+#if RAD_AR_EXTENDED
+    /* BC_VTP14_TS3W_LAUNCH (rad0021): the settled link weights, or the even split. The libraries without
+     * the weighted wrapper keep upstream's body below. */
+    const int* weights = ar8_weights_for(c.in, c.numel);
+    const long words16 = c.numel * c.in->esize / 16;
+    if (!weights && words16 < c.in->world) return RAD_E_SHAPE;
+    long off[RAD_AR_SYM(MAX_RANKS) + 1];
+    const long sh_max = RAD_AR_FN(ar_shard_table)(words16, c.in->world, weights, off);
+    if (2 * sh_max * 16 > c.in->slot_bytes) return RAD_E_SCRATCH;
+    const ArInst* in = c.in;
+    traffic_twoshot(c.in, c.numel, weights, kTrTwoShot);
+    RAD_AR_TRY("ar_twoshot_3rank_exact",
+        RAD_AR_FN(ar_twoshot_3rank_exact_w)(weights, in->peer_scratch[0], in->peer_scratch[1],
+                                   in->peer_flags[0], in->peer_flags[1],
+                                   in->my_scratch, in->my_flags, in->my_seq, in->slot16,
+                                   c.inp, c.out, c.numel, in->dtype, in->rank,
+                                   (long)(uintptr_t)s, c.nblocks, c.nthreads, c.drain, c.acq,
+                                   c.pub));
+    return RAD_OK;
+#else
     const long words16 = c.numel * c.in->esize / 16;
     if (words16 < c.in->world) return RAD_E_SHAPE;
     const long sh_max = (words16 + c.in->world - 1) / c.in->world;
@@ -1835,6 +1857,7 @@ extern "C" int RAD_AR_FN(rad_ar_twoshot_3rank_exact)(const RadArgs* a, RadStream
                                    (long)(uintptr_t)s, c.nblocks, c.nthreads, c.drain, c.acq,
                                    c.pub));
     return RAD_OK;
+#endif /* BC_VTP14_TS3W_END (rad0021) */
 }
 
 extern "C" int RAD_AR_FN(rad_ar_twoshot_4rank_exact)(const RadArgs* a, RadStream s) {
