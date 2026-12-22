@@ -1638,6 +1638,7 @@ const RadBatch* BatchBuilder::build(const StepPlan& plan, const IKVManager& kv, 
         B.positions = on_rank(base, b0, s.d_pos);
         B.positions_h = s.h_pos;
         B.cu_seqlens = on_rank(base, b0, s.d_cu);
+        B.cu_seqlens_h = s.h_cu; /* BC_VTP31_MSP_CORE (rad0025) */
         B.seq_ids = on_rank(base, b0, s.d_sid);
         B.n_out = n_out;
         B.out_ids = n_out ? on_rank(base, b0, s.d_out) : nullptr;

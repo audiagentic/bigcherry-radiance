@@ -273,9 +273,14 @@ struct AttnGatedQ {
     bool takes_pieces(const RadBatch* batch, const ArPieces* pieces) const {
         const int64_t T = batch->n_tok;
         const RadKVGroupBatch* kvb = kv_batch(batch, kv);
-        return pieces && pieces->in_ready && pieces->cu && pieces->cuts(T) &&
-               T <= 2 * pieces->rows && !op_add && !op_fill && op_gq && !op_sig && !qsa_sel &&
-               batch->n_seq == 1 && batch->phase == RAD_PHASE_PREFILL &&
+        /* BC_VTP31_MSP_ATTN_TAKES (rad0025): or several whole prefill sequences cut between them. */
+        const bool one = pieces && pieces->seq_cut == 0 && pieces->cu && T <= 2 * pieces->rows &&
+                         batch->n_seq == 1;
+        const bool seqs = pieces && pieces->seq_cut > 0 && pieces->seq_cut < batch->n_seq &&
+                          batch->n_seq_decode == 0;
+        return pieces && pieces->in_ready && pieces->cuts(T) && (one || seqs) &&
+               !op_add && !op_fill && op_gq && !op_sig && !qsa_sel &&
+               batch->phase == RAD_PHASE_PREFILL &&
                !(T <= fused_rows) && batch->positions && !rope_mixed(batch) &&
                kvb && !kvb->stream && kvb->slot_mapping && kvb->block_table && kvb->seqused;
     }
@@ -976,11 +981,24 @@ inline void AttnGatedQ::step(RadCtx* c, const RadBatch* batch, bool own_ar,
             RAD_ISSUE_N(c, op_kv_store, n,
                         brow_slice(w.k, r0, n, kvw), brow_slice(w.v, r0, n, kvw),
                         praw(slot + r0, RAD_I32, n), kv_cache(kv, layer));
+            if (pieces->seq_cut > 0) {
+                /* BC_VTP31_MSP_ATTN_SEQS (rad0025): whole sequences [s0, s0 + ns), their slice of the
+                 * per-sequence arrays over the step's absolute bounds, at the serial launch's band. */
+                const int64_t s0 = p == 0 ? 0 : pieces->seq_cut;
+                const int64_t ns = p == 0 ? pieces->seq_cut : batch->n_seq - pieces->seq_cut;
+                RAD_ISSUE_N(c, op_attn, batch->max_q_len,
+                            brows(w.q, T), kv_cache(kv, layer),
+                            praw2(table + s0 * tpitch, RAD_I32, ns, tpitch),
+                            praw(used + s0, RAD_I32, ns),
+                            RAD_NONE, RAD_NONE, praw(batch->cu_seqlens + s0, RAD_I32, ns + 1),
+                            brows(w.attn.x, T));
+            } else {
             RAD_ISSUE_N(c, op_attn, n,
                         brows(w.q, T), kv_cache(kv, layer), praw2(table, RAD_I32, 1, tpitch),
                         praw(p == 0 ? batch->positions + R : used, RAD_I32, 1),
                         RAD_NONE, RAD_NONE, praw(pieces->cu + p, RAD_I32, 2),
                         brows(w.attn.x, T));
+            }
             RAD_ISSUE_N(c, op_gq, n * g.n_head,
                         bcol_at(w.qg, r0, qgw, hd, hd, n), brow_slice(w.attn.x, r0, n, qw),
                         brow_slice(w.attn.cq(), r0, n, qw),
