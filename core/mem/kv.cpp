@@ -1,5 +1,6 @@
 /* kv.cpp -- see kv.h. */
 #include "mem/kv.h"
+#include "mem/packed_kv.h"
 #include "mem/parcel.h"
 
 #include "kvstream/carve.h"
@@ -148,6 +149,10 @@ int KVManager::plan_groups(const std::vector<KVGroupInfo>& groups, const Config&
                     "(rad_bind_layer_kv)", p.name.c_str());
             return RAD_E_INVAL;
         }
+        if (g.decl.kv_layout != RAD_KVQ_NONE && !packed_kv_group_supported(g.decl)) {
+            RAD_ERR("KV group '%s': packed B16 needs a RAD_U8 cache, full H256 or bf16_i8 H128", p.name.c_str());
+            return RAD_E_UNSUPPORTED;
+        }
         const int64_t elt = rad_dtype_bytes(g.decl.dtype, 1);
         if (elt <= 0) {
             RAD_ERR("KV group '%s': dtype %u has no core-known size", p.name.c_str(), g.decl.dtype);
@@ -166,10 +171,19 @@ int KVManager::plan_groups(const std::vector<KVGroupInfo>& groups, const Config&
                 return RAD_E_NOKERNEL;
             }
             /* One page covers every layer bound to the group. */
-            p.bytes_per_block = g.bytes_per_block > 0
-                ? g.bytes_per_block
-                : p.block_size * g.decl.n_head_kv * rad_kv_group_row_elems(&g.decl) *
-                  elt * p.n_layers;
+            if (g.decl.kv_layout != RAD_KVQ_NONE) {
+                p.bytes_per_block = packed_kv_block_bytes(g.decl, p.block_size, p.n_layers);
+                if (g.bytes_per_block > 0 && g.bytes_per_block != p.bytes_per_block) {
+                    RAD_ERR("KV group '%s': packed B16 page bytes disagree with its declaration",
+                            p.name.c_str());
+                    return RAD_E_INVAL;
+                }
+            } else {
+                p.bytes_per_block = g.bytes_per_block > 0
+                    ? g.bytes_per_block
+                    : p.block_size * g.decl.n_head_kv * rad_kv_group_row_elems(&g.decl) *
+                      elt * p.n_layers;
+            }
             if (p.bytes_per_block <= 0) {
                 RAD_ERR("KV group '%s': page size computes to 0 (n_head_kv=%lld head_dim=%lld)",
                         p.name.c_str(), (long long)g.decl.n_head_kv, (long long)g.decl.head_dim);

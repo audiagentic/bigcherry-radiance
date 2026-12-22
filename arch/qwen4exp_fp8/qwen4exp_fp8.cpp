@@ -486,6 +486,12 @@ static bool calib_ctx_layer(const RadBuildCtx* ctx, int64_t l) {
     return !ctx->calib_layer_hi || (l >= ctx->calib_layer_lo && l < ctx->calib_layer_hi);
 }
 
+static bool b16_geometry(int64_t head_dim, int64_t n_head, int64_t n_head_kv) {
+    if (head_dim != 256 || n_head_kv <= 0 || n_head % n_head_kv != 0) return false;
+    const int64_t gqa = n_head / n_head_kv;
+    return gqa == 6 || gqa == 8 || gqa == 12;
+}
+
 static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* ctx) {
     if (!b || !meta || !ctx) return RAD_E_INVAL;
     if (ctx->rank < 0 || ctx->rank >= MAX_RANKS || rad_build_slot(ctx) >= MAX_SLOTS)
@@ -512,7 +518,12 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     RAD_ARCH_TRY(geom_from(m.g, meta, ctx, "bf16", RAD_BF16, /*arch_splits_ff=*/true,
                            /*attn_world_ok=*/true));
     Geom& g = m.g;
-
+    if (ctx->kv_layout != RAD_KVQ_NONE &&
+        (ctx->kv_dtype != RAD_U8 || !b16_geometry(g.head_dim, g.n_head, g.n_head_kv) ||
+         ctx->kv_layout != RAD_KVQ_B16I8)) {
+        fprintf(stderr, "radiance: qwen4exp: the packed B16 cache requires H256, GQA6, GQA8 or GQA12, and page4\n");
+        return RAD_E_UNSUPPORTED;
+    }
     /* Qwen4-Exp's norms are all `x_hat * (1 + w)` (`Qwen3NextRMSNorm.forward` is
      * `_norm(x.float()) * (1.0 + weight.float())`, weight initialised to zeros); the delta net's
      * gated output norm is plain `weight * x` (initialised to ones). Taken from the reference.
@@ -988,6 +999,7 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
          * 256, 4-token page rows at six and twelve queries a KV head read them, and so do libref
          * and libavx. */
         fd.dtype     = rad_kv_cache_dtype_i4r(ctx, RAD_BF16);
+        fd.kv_layout = ctx->kv_layout;
         if ((fd.dtype == RAD_I4R || fd.dtype == RAD_I6R) && g.head_dim != 256) {
             fprintf(stderr, "radiance: --kv-cache-dtype %s: the rotated cache's attention rows "
                             "are at head_dim 256, this model's is %lld; i8 is the 8-bit cache\n",
@@ -998,7 +1010,8 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         fd.head_dim  = g.head_dim;
         /* The MTP head's layer shares this group. */
         m.kv_full = rad_decl_kv_group(b, nm.f("kv_attn"), &fd);
-        g.kv_dtype = rad_dtype_name(fd.dtype);
+        const RadKVLayoutDesc* packed = rad_kvq_desc(fd.kv_layout);
+        g.kv_dtype = packed ? packed->name : rad_dtype_name(fd.dtype);
         /* Which of the model's KV heads this rank holds, so a parcel can be sliced between
          * layouts (engine_kv.cpp, resolve_head_span): with fewer KV heads than attention ranks a
          * head is replicated over attn_world / n_head_kv_all ranks (Geom::kv_off), else the
@@ -2620,6 +2633,12 @@ uint64_t pass_key(RadCtx* c, const RadBatch* batch, const int32_t* used_max_h) {
 
 static int probe(const RadModelMeta* meta, RadArchProbe* out) {
     if (!meta || !out) return RAD_E_INVAL;
+    const int64_t hd = meta->head_dim ? meta->head_dim :
+                       (meta->n_head > 0 ? meta->n_embd / meta->n_head : 0);
+    const int64_t kv_heads = meta->n_head_kv ? meta->n_head_kv : meta->n_head;
+    /* Probe sees the model geometry; declare checks the resulting rank geometry. */
+    out->kv_layout_ok = b16_geometry(hd, meta->n_head, kv_heads)
+        ? (1u << RAD_KVQ_B16I8) : 0;
     /* The gated attention block declares the streamed store and the resolve
      * (rad_block_attn_gated_q.h). */
     out->kv_stream_ok = 1;

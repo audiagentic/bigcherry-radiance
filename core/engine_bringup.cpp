@@ -34,6 +34,7 @@
 #include "format/table_share.h"
 #include "rad_plugin.h"
 #include "mem/vram_budget.h"
+#include "mem/packed_kv.h"
 #include "kvstream/bringup.h"
 #include "kvstream/plan.h"
 #include "mm/media.h"
@@ -1237,10 +1238,7 @@ RadBuildCtx Engine::build_ctx(int rank, int64_t max_tok) const {
     bc.pipelined_prefill_min_rows = cfg_.pipelined_prefill_min_rows;
     /* The engine always states the KV dtype. RAD_DT_INVALID (zero) remains valid in the ABI for
      * other callers and means the plugin's default. */
-    bc.kv_dtype = cfg_.kv_cache_dtype == "i8" ? RAD_I8
-                : cfg_.kv_cache_dtype == "i4r" ? RAD_I4R
-                : cfg_.kv_cache_dtype == "i6r" ? RAD_I6R
-                : cfg_.kv_cache_dtype == "fp8" ? RAD_F8E4M3 : RAD_BF16;
+    set_build_kv_format(cfg_.kv_cache_dtype.c_str(), &bc);
     bc.tp_attn_rows = cfg_.tp_attn_rows;
     bc.weight_prefetch_off = cfg_.weight_prefetch ? 0 : 1;
     bc.calib_dir      = cfg_.calib_dir.empty() ? nullptr : cfg_.calib_dir.c_str();
@@ -1437,7 +1435,22 @@ ShardDecision eval_shard_decision(const char* flag, int32_t ok, int sh_world, in
 int Engine::declare() {
     /* An architecture that declares no streamed ops cannot stream, so with --kv-resident set on one
      * the flag is turned off here, with the decision named, before anything is planned for it. */
-    (void)rad_tools_probe(plugins_, meta_, &arch_probe_, cfg_.image_gen_max_pixels, cfg_.image_gen_max_refs);
+    const int probe = rad_tools_probe(plugins_, meta_, &arch_probe_, cfg_.image_gen_max_pixels,
+                                      cfg_.image_gen_max_refs);
+    const RadKVLayout layout = configured_b16_kv_layout(cfg_.kv_cache_dtype.c_str());
+    if (layout != RAD_KVQ_NONE) {
+        if (probe < 0 || !packed_kv_model_supported(layout, arch_probe_)) {
+            RAD_ERR("--kv-cache-dtype %s: the '%s' plugin does not serve this packed cache "
+                    "for this model", cfg_.kv_cache_dtype.c_str(), plugins_.arch_plugin.c_str());
+            return RAD_E_UNSUPPORTED;
+        }
+        if (cfg_.kv_resident > 0) {
+            RAD_WARN("--kv-resident ignored with --kv-cache-dtype %s: packed KV stays resident",
+                     cfg_.kv_cache_dtype.c_str());
+            cfg_.kv_resident = 0;
+            decide("--kv-resident", "0", "the packed KV layout has no streamed writer");
+        }
+    }
     if (cfg_.kv_resident > 0 && arch_probe_.kv_stream_ok == 0) {
         cfg_.kv_resident = 0;
         decide("--kv-resident", "0",

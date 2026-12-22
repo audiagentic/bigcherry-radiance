@@ -4,6 +4,7 @@
  * (spec §6).
  */
 #include "rad_core.h"
+#include "mem/packed_kv.h"
 #include "bc_prefill_governor.h" /* BC_VTP42_GOV_INCLUDE */
 #include "sched/draft_depth.h"   /* the --draft-depth-load lists */
 #include "kld.h"
@@ -429,8 +430,9 @@ bool parse_kv_cache_dtype(const char*, const char* v, Config* c, ParseCtx*) {
         return false;
     }
     if (std::strcmp(v, "bf16") && std::strcmp(v, "i8") && std::strcmp(v, "i6r") &&
-        std::strcmp(v, "i4r") && std::strcmp(v, "fp8")) {
-        RAD_ERR("--kv-cache-dtype takes bf16, i8, i6r, i4r or fp8, not '%s'", v);
+        std::strcmp(v, "i4r") && std::strcmp(v, "fp8") &&
+        configured_b16_kv_layout(v) == RAD_KVQ_NONE) {
+        RAD_ERR("--kv-cache-dtype takes bf16, i8, i6r, i4r, fp8 or bf16_i8, not '%s'", v);
         return false;
     }
     c->kv_cache_dtype = v;
@@ -868,7 +870,9 @@ const std::vector<ConfigOpt>& config_opts() {
                 "token and head. i6r/i4r: the rotated caches at 6/4-bit codes,\n"
                 "3/4 and half of i8's bytes, where a plugin serves them. fp8\n"
                 "(E4M3): GLM-5.3's latent cache; DeepSeek-V4.1's compressed\n"
-                "latent and index keys, exact (the bf16 cache's bits)",
+                "latent and index keys, exact (the bf16 cache's bits).\n"
+                "bf16_i8: bf16 K, packed; packed caches require model support\n"
+                "and stay resident",
                 parse_kv_cache_dtype, [](const Config& c) { return c.kv_cache_dtype; }),
         opt_str_enum("--state-cache-dtype", "T",
                 "f32 (default) | f16 -- the recurrent state cache (delta net):\n"

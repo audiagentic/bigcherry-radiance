@@ -926,6 +926,21 @@ extern "C" int RAD_SHAPES_FN(shape_rope)(const RadParam* p, int n_p, int operand
     RAD_SHAPE_PICK(l);
 }
 
+/* Keep the logical head width and physical packed operand extent distinct. */
+static RadOpdDesc r4d_kv_storage_operand(const RadParam* p, int n_p, uint32_t native_dtype,
+                                         int64_t blocks, int64_t heads, int64_t page, int64_t hd,
+                                         int64_t native_row) {
+#if !RAD_SHAPES_IS_R4D
+    (void)p; (void)n_p;
+    return opd(native_dtype, blocks, heads, page, native_row);
+#else
+    const RadKVLayout layout = rad_kvq_from_name(r4d_pgets(p, n_p, "kv_dtype"));
+    if (layout == RAD_KVQ_NONE)
+        return opd(native_dtype, blocks, heads, page, native_row);
+    return opd(RAD_U8, blocks, heads, page, bc_kv_group_row_elems(layout, RAD_U8, hd));
+#endif
+}
+
 /* kv_store, both rows: they differ only in the cache dtype, the `kv_dtype` parameter.
  *
  * The paged layout (libref/ref_ops.h, checked by the shim) is
@@ -954,7 +969,7 @@ extern "C" int RAD_SHAPES_FN(shape_kv_store)(const RadParam* p, int n_p, int ope
         /* A scatter destination, so no slot may repeat (two tokens on one slot race). It indexes
          * positions, n_blocks * block_size, which is no operand's leading extent. */
         opd_idx(M, 0, nb * bs, -1, RAD_OPD_F_IDX_UNIQUE),
-        opd(KV, nb, kvh, bs, row),
+        r4d_kv_storage_operand(p, n_p, KV, nb, kvh, bs, hd, row),
     };
     RAD_SHAPE_PICK(l);
 }
@@ -1308,7 +1323,7 @@ extern "C" int RAD_SHAPES_FN(shape_attn_paged)(const RadParam* p, int n_p, int o
      * scales written by RAD_FILL_KV_SCALES. The rotated int4 / int6 caches are not described: their
      * packed code planes are nothing a drawer writes. */
     if (KV == (uint32_t)RAD_I4R || KV == (uint32_t)RAD_I6R) return RAD_E_UNSUPPORTED;
-    RadOpdDesc kvd = opd(KV, nblk, kvh, bs, kv_cache_row(KV, hd));
+    RadOpdDesc kvd = r4d_kv_storage_operand(p, n_p, KV, nblk, kvh, bs, hd, kv_cache_row(KV, hd));
     if (KV == (uint32_t)RAD_I8) kvd.fill = (uint32_t)RAD_FILL_KV_SCALES;
     const RadOpdDesc l[] = {
         opd(Q, q_len, nh, hd),
@@ -1477,7 +1492,7 @@ extern "C" int RAD_SHAPES_FN(shape_qk_norm_rope_gate_kv_store)(const RadParam* p
         opd_none(), opd_none(),
         opd((uint32_t)RAD_BF16, M, kvh, hd),
         opd_idx(M, 0, nb * bs, -1, RAD_OPD_F_IDX_UNIQUE),
-        opd(KV, nb, kvh, bs, kv_cache_row(KV, hd)),
+        r4d_kv_storage_operand(p, n_p, KV, nb, kvh, bs, hd, kv_cache_row(KV, hd)),
     };
     RAD_SHAPE_PICK(l);
 }
@@ -1519,7 +1534,7 @@ extern "C" int RAD_SHAPES_FN(shape_qkv_norm_rope_kv_store)(const RadParam* p, in
     const RadOpdDesc l[] = {
         opd_none(), opd_none(), opd_none(), opd_none(), opd_none(), opd_none(),
         opd_idx(M, 0, nb * bs, -1, RAD_OPD_F_IDX_UNIQUE),
-        opd(KV, nb, kvh, bs, kv_cache_row(KV, hd)),
+        r4d_kv_storage_operand(p, n_p, KV, nb, kvh, bs, hd, kv_cache_row(KV, hd)),
     };
     RAD_SHAPE_PICK(l);
 }

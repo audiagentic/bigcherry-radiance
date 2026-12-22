@@ -10,6 +10,7 @@
  */
 #include "rad_build.h"
 #include "kvstream/bringup.h"
+#include "mem/packed_kv.h"
 #include "lora/lora.h"
 #include "../device/device.h"
 
@@ -452,6 +453,17 @@ rad_kvgroup Builder::decl_kv_group(const char* name, const RadKVGroupDecl* d) {
     KVGroupInfo g;
     g.name = n;
     g.decl = *d;
+    /* Only the trunk attention group inherits the deployment selection. Auxiliary groups,
+     * including the sparse index and recurrent state, keep their own layouts. The declaring
+     * plugin still owns the physical dtype and the matching store and reader. */
+    if (n == "kv_attn" && prog_.ctx.kv_layout != RAD_KVQ_NONE) {
+        if (d->kv_layout != RAD_KVQ_NONE && d->kv_layout != prog_.ctx.kv_layout)
+            return err(RAD_E_INVAL, "kv group '%s': layout differs from deployment", name);
+        g.decl.kv_layout = prog_.ctx.kv_layout;
+    }
+    if (g.decl.kv_layout != RAD_KVQ_NONE && !packed_kv_group_supported(g.decl))
+        return err(RAD_E_UNSUPPORTED, "kv group '%s': packed B16 needs a RAD_U8 cache, full H256 or bf16_i8 H128",
+                   name);
     prog_.kv_groups.push_back(std::move(g));
     kv_decl_at_.push_back((int32_t)prog_.ops.size());   /* current position in the op list */
     kv_consumer_.push_back(-1);
@@ -578,6 +590,8 @@ int64_t Builder::kv_layer_bytes(rad_kvgroup g) {
     if (gi.decl.kind != RAD_KV_FULL && gi.decl.kind != RAD_KV_WINDOW) return 0;
     const int64_t bs = kv_block_size(g);
     if (bs <= 0) return 0;
+    if (gi.decl.kv_layout != RAD_KVQ_NONE)
+        return packed_kv_block_bytes(gi.decl, bs, 1);
     const int64_t nh = gi.decl.n_head_kv > 0 ? gi.decl.n_head_kv : 1;
     return rad_dtype_bytes(gi.decl.dtype,
                            bs * nh * rad_kv_group_row_elems(&gi.decl));
@@ -3042,9 +3056,17 @@ void Builder::finish_kv_groups() {
             case RAD_KV_WINDOW:
             case RAD_KV_RING:
                 /* One block holds K and V for block_size tokens, the block manager's unit. */
-                gi.bytes_per_block =
-                    rad_dtype_bytes(d.dtype, gi.block_size * elem_n_head *
-                                             rad_kv_group_row_elems(&d)) * n_bound;
+                if (d.kv_layout != RAD_KVQ_NONE) {
+                    gi.bytes_per_block = packed_kv_block_bytes(d, gi.block_size, n_bound);
+                    if (gi.bytes_per_block == 0)
+                        err(RAD_E_UNSUPPORTED,
+                            "kv group '%s': unsupported packed B16 page geometry (block %lld)",
+                            gi.name.c_str(), (long long)gi.block_size);
+                } else {
+                    gi.bytes_per_block =
+                        rad_dtype_bytes(d.dtype, gi.block_size * elem_n_head *
+                                                 rad_kv_group_row_elems(&d)) * n_bound;
+                }
                 gi.bytes_per_state = 0;
                 break;
             case RAD_KV_LINEAR:

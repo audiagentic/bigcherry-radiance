@@ -3165,7 +3165,31 @@ static const RadTunable tMlaSink[] = {
   { "kb", kMlaSinkKb, NELEM(kMlaSinkKb), 2, "key buffers in LDS: 2 double-buffers the fetched chunk, 1 stores it in place for 18.7 KiB less" },
 };
 
+/* BigCherry KV row registry: sole upstream attachment. */
+#define BC_KV_DECLS
+#include "bc_kv_rows.h"
+#undef BC_KV_DECLS
+extern "C" const RadKernelInfo* rad_kernel_at(int);
+extern "C" int bc_base_rad_kernel_chain(int);
+extern "C" int rad_kernel_chain(int i) {
+    const RadKernelInfo* k = rad_kernel_at(i);
+    if (k && k->name) {
+        static const char* const kBcChained[] = {
+#define BC_KV_CHAIN
+#include "bc_kv_rows.h"
+#undef BC_KV_CHAIN
+        };
+        for (const char* name : kBcChained)
+            if (std::strcmp(name, k->name) == 0) return 2;
+    }
+    return bc_base_rad_kernel_chain(i);
+}
+#define rad_kernel_chain bc_base_rad_kernel_chain
 static const RadKernelInfo kKernels[] = {
+#define BC_KV_ROWS
+#include "bc_kv_rows.h"
+#undef BC_KV_ROWS
+
 ROW_DEV_NOTUNE("attn_umt5_bf16", "attn_umt5", "attn",
     "UMT5 signed relative-position attention",
     "head_dim 64, up to 512 tokens per sequence",

@@ -2511,4 +2511,59 @@ TEST(museglimmer_fuses_qkv_norm_rope_kv_store_and_act_mul) {
     CHECK_EQ(count_issued(issued_ops(fb, *v_fb[0]), "sigmoid"), 8);
 }
 
+/* BC_GLM09: --kv-cache-dtype bf16_i8 on the trunk's two groups, head_dim 128 only. */
+TEST(museglimmer_declares_the_packed_cache_at_head_dim_128_only) {
+    MetaKV mk = muse_meta();
+    RadBuildCtx ctx = muse_ctx(0, 1);
+    ctx.kv_dtype = RAD_U8;
+    ctx.kv_layout = RAD_KVQ_B16I8;
+    {
+        RadBuilder b;   /* the fixture's head_dim is 8 */
+        CHECK_EQ(stderr_of_rc([&] { return museglimmer::declare(&b, mk.meta(), &ctx); }), RAD_E_UNSUPPORTED);
+    }
+    RadModelMeta wide = *mk.meta();
+    wide.head_dim = 128;
+    {
+        RadBuilder b;   /* the fixture's gqa is 2: no attention row would serve it */
+        CHECK_EQ(stderr_of_rc([&] { return museglimmer::declare(&b, &wide, &ctx); }), RAD_E_UNSUPPORTED);
+    }
+    wide.n_head = 32;
+    RadArchProbe probe{};
+    CHECK_OK(museglimmer::probe(&wide, &probe));
+    CHECK_EQ(probe.kv_layout_ok, 1u << RAD_KVQ_B16I8);
+    RadBuilder b;
+    REQUIRE_EQ(museglimmer::declare(&b, &wide, &ctx), RAD_OK);
+    REQUIRE_EQ(b.kv_groups.size(), (size_t)2);
+    for (const auto& g : b.kv_groups) {
+        CHECK_EQ(g.d.kv_layout, RAD_KVQ_B16I8);
+        CHECK_EQ(g.d.dtype, (uint32_t)RAD_U8);
+    }
+    int attn = 0;
+    for (const auto& op : b.ops)
+        if (op.op == "attn_paged") {
+            CHECK_EQ(pstr(&op, "kv_dtype"), std::string("bf16_i8"));
+            ++attn;
+        }
+    CHECK_EQ(attn, 8);
+
+    /* a drafter over the packed trunk keeps its own int8 cache */
+    MetaKV dk = muse_dflash2_meta();
+    RadModelMeta dw = *dk.meta();
+    dw.head_dim = 128;
+    dw.n_head = 32;
+    RadBuildCtx spec = spec_ctx(0, 1, 3);
+    spec.kv_dtype = RAD_U8;
+    spec.kv_layout = RAD_KVQ_B16I8;
+    RadBuilder d;
+    REQUIRE_EQ(museglimmer::declare(&d, &dw, &spec), RAD_OK);
+    int draft = 0;
+    for (const auto& g : d.kv_groups)
+        if (g.name != "kv_sliding" && g.name != "kv_full") {
+            CHECK_EQ(g.d.kv_layout, RAD_KVQ_NONE);
+            CHECK_EQ(g.d.dtype, (uint32_t)RAD_I8);
+            ++draft;
+        }
+    CHECK_EQ(draft, 1);
+}
+
 RAD_TEST_MAIN()

@@ -2322,6 +2322,107 @@ TEST(qwen4exp_yarn_reaches_attention_indexer_and_compressed_keys) {
  *
  * The indexer issues none: it produces `sel`, and a resolve between `qsa_select` and the store
  * would copy the mirror before this step's tokens reached it. */
+TEST(qwen4exp_packed_b16_keeps_mtp_and_qsa_caches_distinct) {
+    const RadModelMeta meta = qwen4exp_meta();
+    RadArchProbe probe{};
+    REQUIRE_EQ(qwen4exp_fp8::probe(&meta, &probe), RAD_OK);
+    CHECK_EQ(probe.kv_layout_ok, 1u << RAD_KVQ_B16I8);
+    CHECK_EQ(probe.kv_fp8_ok, 0);
+    RadModelMeta smaller = meta;
+    smaller.head_dim = 128;
+    REQUIRE_EQ(qwen4exp_fp8::probe(&smaller, &probe), RAD_OK);
+    CHECK_EQ(probe.kv_layout_ok, 0u);
+    for (const auto layout : {RAD_KVQ_B16I8}) {
+        const auto* row = rad_kvq_desc(layout);
+        REQUIRE(row != nullptr);
+        RadBuildCtx c = build_ctx(0, 1);
+        c.max_tok = 64; c.max_seqs = 2; c.max_spec = 3; c.max_ctx = 4096;
+        c.kv_dtype = RAD_U8;
+        c.kv_layout = layout;
+        c.kv_resident_blocks = 64;
+        c.kv_stream_ok = 1;
+        RadBuilder b;
+        b.kv_block = 4;
+        REQUIRE_EQ(qwen4exp_fp8::declare(&b, &meta, &c), RAD_OK);
+        const auto& model = qwen4exp_fp8::g_model[0];
+        REQUIRE(model.kv_full > 0);
+        REQUIRE(model.kv_qsa_bkey > 0);
+        CHECK(model.kv_qsa_bkey != model.kv_full);
+        const auto& cache = b.kv_groups[model.kv_full - 1].d;
+        CHECK_EQ(cache.kv_layout, (RadKVLayout)layout);
+        CHECK_EQ(cache.dtype, (uint32_t)RAD_U8);
+        CHECK_EQ(cache.head_dim, 256);
+        CHECK_EQ(cache.n_head_kv, 2);
+        CHECK_EQ(bc_kv_group_row_elems(cache.kv_layout, cache.dtype, cache.head_dim),
+                 784);
+        CHECK_EQ(b.kv_groups[model.kv_qsa_bkey - 1].d.kv_layout, (RadKVLayout)RAD_KVQ_NONE);
+        CHECK_EQ(b.kv_groups[model.kv_qsa_bkey - 1].d.dtype, (uint32_t)RAD_BF16);
+        CHECK(std::find(b.binds.begin(), b.binds.end(),
+                        std::make_pair((int)meta.n_layers, model.kv_full)) != b.binds.end());
+        CHECK_EQ(count_op(b, "kv_resolve"), 0);
+        CHECK_EQ(count_op(b, "kv_store_streamed"), 0);
+        CHECK_EQ(count_op(b, "qk_norm_rope_gate_kv_store_streamed"), 0);
+
+        int reads = 0, writes = 0, fused_writes = 0;
+        for (const auto& op : b.ops) {
+            const bool read = op.op == "attn_paged";
+            const bool write = op.op == "kv_store";
+            const bool fused = op.op == "qk_norm_rope_gate_kv_store";
+            if (!read && !write && !fused) continue;
+            bool dtype = false, page = false;
+            for (const auto& p : op.p) {
+                if (p.key == "kv_dtype") { CHECK_EQ(p.sval, std::string(row->name)); dtype = true; }
+                if (p.key == "block_size") { CHECK_EQ(p.ival, 4); page = true; }
+                if (read && p.key == "gqa") CHECK_EQ(p.ival, 12);
+            }
+            CHECK(dtype && page);
+            reads += read;
+            writes += write;
+            fused_writes += fused;
+        }
+        CHECK(reads >= 2);
+        CHECK_EQ(writes, reads);
+        CHECK_EQ(fused_writes, reads);
+
+        c.world_size = 6;   /* post-shard GQA4 remains unsupported */
+        RadBuilder unsupported;
+        CHECK_EQ(stderr_of_rc([&] { return qwen4exp_fp8::declare(&unsupported, &meta, &c); }),
+                 RAD_E_UNSUPPORTED);
+        CHECK(unsupported.kv_groups.empty());
+    }
+}
+
+TEST(qwen4exp_b16_tp4_selects_gqa6_page4) {
+    const RadModelMeta meta = qwen4exp_meta();
+    RadModelMeta gqa6 = meta;
+    gqa6.n_head_kv = 2 * meta.n_head_kv;
+    RadArchProbe probe{};
+    REQUIRE_EQ(qwen4exp_fp8::probe(&gqa6, &probe), RAD_OK);
+    CHECK_EQ(probe.kv_layout_ok, 1u << RAD_KVQ_B16I8);
+    for (const auto layout : {RAD_KVQ_B16I8}) {
+        RadBuildCtx ctx = build_ctx(0, 4);
+        ctx.max_tok = 64; ctx.max_seqs = 2; ctx.max_spec = 3; ctx.max_ctx = 4096;
+        ctx.kv_dtype = RAD_U8;
+        ctx.kv_layout = layout;
+        RadBuilder b;
+        b.kv_block = 4;
+        REQUIRE_EQ(qwen4exp_fp8::declare(&b, &meta, &ctx), RAD_OK);
+        const auto& model = qwen4exp_fp8::g_model[0];
+        REQUIRE(model.kv_full > 0);
+        CHECK_EQ(b.kv_groups[model.kv_full - 1].d.n_head_kv, 1);
+        CHECK_EQ(b.kv_groups[model.kv_full - 1].d.kv_layout, (RadKVLayout)layout);
+        int count = 0;
+        for (const auto& op : b.ops)
+            if (op.op == "attn_paged" && pstr(&op, "kv_dtype") == rad_kvq_desc(layout)->name) {
+                CHECK_EQ(pint(&op, "gqa"), 6);
+                CHECK_EQ(pint(&op, "block_size"), 4);
+                ++count;
+            }
+        CHECK(count >= 2);
+    }
+}
+
+
 TEST(a_streamed_qwen4exp_group_stores_then_resolves_then_attends) {
     RadModelMeta meta = qwen4exp_meta();
     RadBuilder b;
@@ -12158,6 +12259,58 @@ TEST(gemma3_dflash2_drafter_taps_and_block) {
 /* --kv-cache-dtype i8: int8 K and V with one f16 scale each per token and head. The trunk's
  * group is int8 at head_dim 256 and the DFlash2 drafter's at its 128 (the core adds a row's four
  * scale bytes), and every op that names a cache dtype bands on i8. */
+TEST(qwen35_b16_trunk_keeps_the_dflash2_cache_native_e4m3) {
+    MetaKV mk = with_dflash2(q35fp8_meta());
+    mk.set("draft.use_sliding_window", "1").set("draft.sliding_window", "2048");
+    RadArchProbe probe{};
+    REQUIRE_EQ(qwen35_fp8::probe(mk.meta(), &probe), RAD_OK);
+    CHECK_EQ(probe.kv_layout_ok, 1u << RAD_KVQ_B16I8);
+    RadModelMeta unsupported = *mk.meta();
+    unsupported.head_dim = 128;
+    REQUIRE_EQ(qwen35_fp8::probe(&unsupported, &probe), RAD_OK);
+    CHECK_EQ(probe.kv_layout_ok, 0u);
+    for (const auto layout : {RAD_KVQ_B16I8}) {
+        RadBuildCtx ctx = spec_ctx(0, 1, 7);
+        ctx.kv_dtype = RAD_U8;
+        ctx.kv_layout = layout;
+        RadBuilder b;
+        b.kv_block = 16;
+        REQUIRE_EQ(qwen35_fp8::declare(&b, mk.meta(), &ctx), RAD_OK);
+        REQUIRE(b.kv_groups.size() >= 4);
+        const auto& trunk = b.kv_groups.front();
+        const auto& draft = b.kv_groups.back();
+        CHECK_EQ(trunk.name, std::string("kv_attn"));
+        CHECK_EQ(trunk.d.kv_layout, (RadKVLayout)layout);
+        CHECK_EQ(trunk.d.dtype, (uint32_t)RAD_U8);
+        CHECK_EQ(trunk.d.head_dim, 256);
+        CHECK_EQ(draft.name, std::string("kv_draft"));
+        CHECK_EQ(draft.d.dtype, (uint32_t)RAD_F8E4M3);
+        CHECK_EQ(draft.d.kv_layout, (RadKVLayout)RAD_KVQ_NONE);
+        CHECK_EQ(draft.d.head_dim, 128);
+        CHECK_EQ(draft.d.window, 2048);
+        int trunk_readers = 0, draft_readers = 0, draft_writers = 0;
+        for (const auto& op : b.ops) {
+            if (op.op == "attn_paged" && pstr(&op, "kv_dtype") == rad_kvq_desc(layout)->name) {
+                CHECK_EQ(pint(&op, "head_dim"), 256);
+                CHECK_EQ(pint(&op, "gqa"), 6);
+                CHECK_EQ(pint(&op, "block_size"), 16);
+                ++trunk_readers;
+            }
+            if (op.op == "attn_paged" && pstr(&op, "kv_dtype") == "fp8_e4m3") {
+                CHECK_EQ(pint(&op, "head_dim"), 128);
+                CHECK_EQ(pint(&op, "gqa"), 4);
+                CHECK_EQ(pint(&op, "block_size"), 16);
+                CHECK_EQ(pint(&op, "window"), 2048);
+                ++draft_readers;
+            }
+            if (op.op == "kv_store" && pstr(&op, "kv_dtype") == "fp8_e4m3") ++draft_writers;
+        }
+        CHECK(trunk_readers > 0);
+        CHECK(draft_readers > 0);
+        CHECK(draft_writers > 0);
+    }
+}
+
 TEST(qwen35_i8_cache_is_an_int8_group_at_the_models_head_dim) {
     MetaKV mk = with_dflash2(q35fp8_meta());
     RadBuilder b;
@@ -20494,6 +20647,26 @@ TEST(qwen4exp_dflash2_replicated_layers_mark_kv_and_skip_sharding) {
  * any) is the default, at 3, and with neither speculation is off. A drafter whose metadata the
  * block cannot serve is left out with a warning: the probe falls through as though it were
  * absent, and a declare at the depth the engine then picks loads the model without it. */
+TEST(qwen4exp_gqa8_packed_trunk_keeps_int8_draft_cache) {
+    RadModelMeta meta = qwen4exp_meta();
+    meta.n_head = 8 * meta.n_head_kv;
+    MetaKV mk = with_dflash2(MetaKV(meta));
+    RadArchProbe p{};
+    REQUIRE_EQ(qwen4exp_fp8::probe(mk.meta(), &p), RAD_OK);
+    CHECK_EQ(p.kv_layout_ok, 1u << RAD_KVQ_B16I8);
+    RadBuildCtx ctx = qwen4exp_ctx(0, 1, 64, 4, p.draft_depth, 4096);
+    ctx.kv_dtype = RAD_U8;
+    ctx.kv_layout = RAD_KVQ_B16I8;
+    RadBuilder b;
+    b.kv_block = 4;
+    REQUIRE_EQ(qwen4exp_fp8::declare(&b, mk.meta(), &ctx), RAD_OK);
+    const auto& m = qwen4exp_fp8::g_model[0];
+    REQUIRE(m.have_df && m.kv_full && m.kv_draft);
+    CHECK_EQ(b.kv_groups[m.kv_full - 1].d.kv_layout, RAD_KVQ_B16I8);
+    CHECK_EQ(b.kv_groups[m.kv_draft - 1].d.kv_layout, RAD_KVQ_NONE);
+    CHECK_EQ(b.kv_groups[m.kv_draft - 1].d.dtype, (uint32_t)RAD_I8);
+}
+
 TEST(qwen4exp_finds_its_dflash2_drafter_and_leaves_a_malformed_one_out) {
     {   /* present */
         MetaKV mk = with_dflash2(MetaKV(qwen4exp_meta()));

@@ -378,6 +378,7 @@ static int declare_dflash2(RadBuilder* b, const RadModelMeta* meta, const RadBui
     o.tree         = &m.tree;
 #endif
     o.rank_consistent_drafts = true;  /* BC_VTP31_RCD_Q35 (rad0028): every rank verifies rank 0's block draft */
+    o.native_cache_over_packed = true;
     RAD_ARCH_TRY(declare_dflash2_from_meta(b, m.nm, meta, ctx, m.g, o, &m.df, &m.dfw, &m.kv_draft));
     m.have_df = true;
     return RAD_OK;
@@ -626,9 +627,16 @@ static int declare_trunk(RadBuilder* b, const RadModelMeta* meta, const RadBuild
      * are six a KV head at tp 1 and 2, and a 9B's 16 over 4 are four, so their attention layers
      * and the MTP head page at 4 tokens under it; any other geometry is refused here, by name. A
      * DFlash2 drafter's own cache keeps int8 (drafter_kv_group). */
+    if (ctx->kv_layout != RAD_KVQ_NONE &&
+        (ctx->kv_dtype != RAD_U8 || g.head_dim != 256 || g.gqa() != 6 ||
+         ctx->kv_layout != RAD_KVQ_B16I8)) {
+        fprintf(stderr, "radiance: qwen35: the packed B16 cache requires H256/GQA6/page16\n");
+        return RAD_E_UNSUPPORTED;
+    }
     RadKVGroupDecl fd{};
     fd.kind      = RAD_KV_FULL;
     fd.dtype     = rad_kv_cache_dtype_i4r(ctx, RAD_BF16);
+    fd.kv_layout = ctx->kv_layout;
     if ((fd.dtype == RAD_I4R || fd.dtype == RAD_I6R) &&
         (g.head_dim != 256 ||
          (g.gqa() != 4 && g.gqa() != 6 && g.gqa() != 8 && g.gqa() != 12))) {
@@ -642,7 +650,8 @@ static int declare_trunk(RadBuilder* b, const RadModelMeta* meta, const RadBuild
     fd.head_dim  = g.head_dim;
     m.kv_full = rad_decl_kv_group(b, nm.f("kv_attn"), &fd);
     /* The op parameter must use the spelling the rows band on, which is rad_dtype_name's. */
-    g.kv_dtype = rad_dtype_name(fd.dtype);
+    const RadKVLayoutDesc* packed = rad_kvq_desc(fd.kv_layout);
+    g.kv_dtype = packed ? packed->name : rad_dtype_name(fd.dtype);
 
     /* The SSM state cache is f32, or f16 under --state-cache-dtype f16 (RadBuildCtx::state_dtype).
      *
@@ -2221,6 +2230,12 @@ static int probe(const RadModelMeta* meta, RadArchProbe* out) {
     }
     return RAD_OK;
 #else
+    const auto hd = meta->head_dim ? meta->head_dim :
+                     (meta->n_head ? meta->n_embd / meta->n_head : 0);
+    const auto kv_heads = meta->n_head_kv ? meta->n_head_kv : meta->n_head;
+    out->kv_layout_ok = hd == 256 && kv_heads > 0 && meta->n_head % kv_heads == 0 &&
+                        meta->n_head / kv_heads == 6
+        ? (1u << RAD_KVQ_B16I8) : 0;
     /* The delta-net state cache is declared at RadBuildCtx::state_dtype. */
     out->state_f16_ok = 1;
     out->control_vector_ok = 1;
