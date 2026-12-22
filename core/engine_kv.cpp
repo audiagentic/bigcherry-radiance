@@ -305,6 +305,7 @@ int Engine::configure_kv() {
             tc.ckpt_bytes      = ck_slot_bytes;
             tc.ckpt_slots      = ck_store_.capacity();
             tc.block_tokens    = ranks_[0]->prefix.block_size();
+            tc.method          = cfg_.kv_cache_method;
 
             /* Policy on rank 0 (a session is not sharded); every rank moves its own shard. */
             IdleTiers& T = ranks_[0]->tiers;

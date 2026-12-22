@@ -31,6 +31,12 @@
 
 namespace rad {
 
+/* What a coming step carries. Decode: decode rows only -- one issued ahead, a prefill held back by
+ * --prefill-interleave, or no prefill running and no admission possible. Prefill: prompt rows (a running
+ * request's, whether prompt or output recomputed after a preemption; or a prompt admitted with nothing
+ * decoding). Unknown: only decoders run, and a request waits that admission may or may not take. */
+enum class NextStep { Idle, Prefill, Decode, Unknown };
+
 /* The scheduler's own per-request state. Request (rad_core.h) is shared across components and
  * frozen; state only the scheduler needs lives here. */
 struct SchedReq {
@@ -207,6 +213,10 @@ struct SchedReq {
     /* The whole sequence is prompt ++ output; n_computed indexes into it. */
     int64_t  seq_len() const {
         return (int64_t)req->prompt.size() + (int64_t)req->output.size();
+    }
+    /* A step gives it prompt rows: prompt left, or output left to recompute after a preemption. */
+    bool     prefill_left() const {
+        return req->n_computed < (int64_t)req->prompt.size() || req->n_computed + 1 < seq_len();
     }
 };
 
@@ -676,6 +686,13 @@ public:
      * skipped swap happens at the next call. */
     void                 publish(bool idle);
     SchedMetrics         observed_metrics() const;
+    /* What the step a tier copy planned now runs beside will carry, as step() would plan it (NextStep). The
+     * caller holds hold(), so that the answer and the plan made from it see the same queues. */
+    NextStep             next_step_held() const;
+    NextStep             next_step() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return next_step_held();
+    }
     int                  observed_requests(ReqStat* out, int max) const;
 
     /* plan_chunk's tail-checkpoint rule for each --prefix-resume mode (see the definition).
@@ -1034,6 +1051,8 @@ private:
     StepPlan plan_;
     StepPlan plan_next_;
     bool     next_open_ = false;
+    /* A running request past its prefill: what a decode-only step needs (--prefill-interleave's hold). */
+    bool     any_decoding_locked() const;
     /* Is a step the card may still be running holding this request? */
     bool in_step(const SchedReq& s) const {
         return (step_open_ && s.entry >= 0) || (next_open_ && s.entry_next >= 0);

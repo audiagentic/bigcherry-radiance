@@ -41,6 +41,7 @@
  * reusable prefix is already gone.
  */
 #pragma once
+#include "cache_method.h"
 #include "mem/kv.h"
 #include "rad_core.h"
 
@@ -57,6 +58,7 @@
 namespace rad {
 
 class IdleTiers;
+struct TierJob;
 
 /* ------------------------------------------------------------------ block identity */
 /* 128 bits, chained: identical spans under different prefixes are different blocks. The width
@@ -300,7 +302,12 @@ public:
                const std::vector<std::vector<int32_t>>& blocks,
                int64_t n_tokens,
                const std::string& label = std::string(),
-               int32_t lora_slot = -1);
+               int32_t lora_slot = -1,
+               int64_t counted_tokens = 0);   /* Request::cache_counted */
+
+    /* A request adopted the entries covering tokens [from, upto): each counts one reuse. */
+    void note_adopted(const std::vector<int32_t>& tokens, const std::vector<MMContentKey>& mm, int64_t from,
+                      int64_t upto);
 
     /* Release up to `n_entries` least recently used entries' KV references; returns how many went.
      * Entries a live sequence also holds are skipped, since releasing them frees nothing. With the
@@ -359,7 +366,7 @@ public:
     /* ---------------- idle session tiers (core/mem/kvtier.h) ---------------- */
     /* Installed after configure() when the tiers are on. Null means a plain VRAM-only cache;
      * every use is guarded. */
-    void set_tiers(IdleTiers* t) { tiers_ = t; }
+    void set_tiers(IdleTiers* t);
 
     /* The off-device entries this prompt's chain would hit if restored, in order, from where
      * lookup stopped. The caller promotes them and looks up again; empty means the prefix ended
@@ -389,6 +396,44 @@ public:
      * owns none, and its recorded ids now belong to other sequences. Installed as
      * IdleTiers::set_drop_sink. */
     void drop_offdevice(const BlockHash& key);
+    /* Entries the tiers dropped (drop_offdevice) go from the index here, with their subtrees. The drop sink runs
+     * under the tiers' lock and so only records them; the engine calls this under the scheduler's lock, after a
+     * capacity pass's reports and after a restore's rebinds, so a descendant a restore brought back is rebound first
+     * and then released once, by the cache. Returns the entries removed. */
+    int64_t settle();
+    /* A restore's entry could not be rebound: it leaves the index with its subtree at the next settle(), as a failed
+     * promotion does. The caller has released the job's reservation. */
+    void abandon(const BlockHash& key);
+    /* GPU blocks kept for a write-back still reading them (remove_subtree), not yet given back. */
+    size_t quarantined() const { return quarantine_.size(); }
+    /* Drops recorded and not yet settled. */
+    size_t unsettled() const { return orphans_.size(); }
+    /* The scheduler's reserve for a cached group, in free blocks (IPrefixCache::note_reserve); reserve_entries() is
+     * the most over the groups, in entries. */
+    void note_reserve(int32_t group, int64_t blocks);
+    int64_t reserve_entries() const;
+    /* ---------------- copies to the host ----------------
+     *
+     * What the engine asks each tier tick, and in the bounded flush. With a method that is not exclusive these are the
+     * tiers' publication queue (IdleTiers::plan_writeback). With an exclusive one the candidates are this cache's: the
+     * entries from the front of the eviction list that have no host copy yet; a surplus copy's slot counts as free. */
+    bool writeback_waiting();
+    /* A graceful stop, exclusive methods only. The host keeps the entries the method saves first
+     * (CacheMethod::saved_before), as many as it has places: the others give up their host copies, and the next batch
+     * of kept entries that live only in VRAM is copied. Empty when there is nothing left to do. */
+    void plan_save_copies(int64_t max_entries, std::vector<TierJob>* out);
+    /* `beside_decode_only`: the step the planned copies will run beside carries only decode rows
+     * (Scheduler::beside_decode_only). Its copies slow decode, so only copies the front needs go then: to the demand,
+     * or with an exclusive method to the overlap; with a method that copies on publication, none. */
+    void plan_writeback(int64_t max_entries, std::vector<TierJob>* out, bool beside_decode_only = false);
+    /* Entries a caller making room needs clean at the front of the eviction list: while set, an exclusive method
+     * copies no further than that. 0 ends it. For a restore no host-only entry is removed to make room. */
+    void set_demand(int64_t entries, bool restore) { demand_ = entries; demand_restore_ = restore && entries > 0; }
+    /* Consecutive entries with a landed host copy from the front of the eviction list (exclusive methods). */
+    int64_t clean_front();
+
+    /* The key is in the cache index (in VRAM or only off the card). */
+    bool indexed(const BlockHash& key) const { return map_.count(key) > 0; }
 
     /* A restore finished and the entry's blocks now live at these ids, one per entry_groups()
      * slot. The restore's raw reservations (KVManager::reserve_block) become cache-held
@@ -623,6 +668,9 @@ public:
          * (radiance:kv_dropped_tokens_total): kDropVram and kDropHost lose the KV, kDropToHost
          * only moves it off the card. In entries; an entry is block_size() tokens. */
         int64_t drop[kDropFroms][kDropWhys] = {};
+        /* Entries removed with an ancestor (prefix closure), and evictions refused because a descendant is held
+         * or read by a live sequence. */
+        int64_t subtree = 0, evict_blocked = 0;
     };
     const Stats& stats() const { return stats_; }
 
@@ -634,14 +682,31 @@ private:
         /* On the LRU exactly while the cache holds the blocks; `lru` is valid only then. An
          * off-device entry owns no block, so eviction must not reach it. */
         bool in_lru = false;
+        bool in_front = false;          /* before cursor_: counted in clean_front_ */
+        bool in_surplus = false;        /* on surplus_; `surplus` is valid only then */
+        /* Requests that published this entry again, or one that had removed it (ghost_): halved for each epoch
+         * since reuse_epoch, when read (reuse_of). */
+        uint8_t reuse = 0;
+        uint32_t reuse_epoch = 0;
         bool drop_wait = false;         /* in drop_wait_: clean, but a sequence still reads it */
         /* Blocks ever published right after this one, saturating: the ways prompts went on from
          * this head (CacheHit::branch_at). An evicted child still counts. */
         uint8_t n_children = 0;
+        /* The cache index as a tree, from the chained hashes at publication: the entry before this one in its
+         * chain (invalid for a chain's first block) and this entry's children as an intrusive list. Every entry's
+         * parent is indexed too (prefix closure): removing an entry for good removes its subtree (remove_subtree). */
+        BlockHash parent, first_child, next_sibling, prev_sibling;
+        int64_t depth = 0;              /* block index in its chain */
+        uint64_t gen = 0;               /* which publication of this key; a removed and republished key differs */
+        bool dropped = false;           /* in orphans_ */
+        uint64_t host_left = 0;         /* its key in host_leaves_ or host_inner_; 0: in neither */
+        uint64_t prot_epoch = 0;        /* protected during the reclaim of this epoch (descendant_protected's memo) */
         /* Last hit or publish, monotonic clock. Every path that moves an entry to the LRU's back
          * stamps it, so the list is in this order and expiry stops at the first entry it keeps. */
         uint64_t used_ns = 0;
+        uint64_t lru_seq = 0;           /* when it last went to the LRU's back: larger is later in the list */
         std::list<BlockHash>::iterator lru;
+        std::list<BlockHash>::iterator surplus;
     };
     struct Ckpt {
         uint64_t  session = 0;
@@ -659,6 +724,9 @@ private:
         /* Marked for retirement by clear() / drop_vram() while pinned in handed_ or reserved_:
          * invisible to lookups and retired as soon as the pin clears (commit/abort or begin_step). */
         bool      doomed = false;
+        /* Its prefix entry left the index while a pass read or wrote the slot: never valid again (a later
+         * publication of the same key does not revive it), retired at the next begin_step. */
+        bool      dead = false;
     };
 
     std::vector<BlockHash> chain_all(const std::vector<int32_t>& tokens,
@@ -671,7 +739,121 @@ private:
      * tier refused (no_copy_coming) are evicted in a second pass if droppable entries fall short. */
     int64_t trim_sparing(int64_t n_entries,
                          const std::unordered_set<BlockHash, BlockHashHash>* spare,
-                         bool lossless = false);
+                         bc::kv_cache::ReclaimReason reason);
+    /* Leaving VRAM. The cache walks its candidates (the cursors in prefix.cpp), the cache method
+     * says which are demoted and which are evicted, and apply_reclaim() checks and does it. */
+    struct ResidentWalk;
+    struct CleanWalk;
+    struct StragglerWalk;
+    friend struct CacheMethodTestAccess;
+    bc::kv_cache::CacheMethod& method();
+    int64_t reclaim(bc::kv_cache::ReclaimRequest& request, const std::vector<BlockHash>& yielded,
+                    const std::vector<char>& clean);
+    std::unique_ptr<bc::kv_cache::CacheMethod> own_method_;   /* with no tiers attached */
+    bc::kv_cache::ReclaimPlan reclaim_;
+    bc::kv_cache::WritebackPlan plan_;
+    /* ---- the eviction list ----
+     * lru_ changes only through these, which keep the clean front: the entries before cursor_ all have a landed host
+     * copy and number clean_front_. The cursor moves forward over copies as they land (clean_front), so each change
+     * costs a constant. */
+    void lru_push(const BlockHash& k, Entry& e) const;
+    void lru_leave_front(Entry& e) const;
+    void lru_remove(Entry& e) const;
+    /* To the back of the list. With an exclusive method an entry in use again keeps its host copy as surplus. */
+    void lru_to_back(Entry& e) const;
+    mutable std::list<BlockHash>::iterator cursor_;
+    mutable int64_t clean_front_ = 0;
+    mutable uint64_t lru_seq_ = 0;
+    /* ---- an exclusive method's surplus copies ----
+     * A resident entry behind the clean front whose host copy is kept (or still on its way) because the entry was
+     * used again or restored. It is neither overlap nor history: it holds a slot only until a copy needs one, and is
+     * the first thing freed for it, latest-used first (free_surplus). In LRU order, since an entry joins at the
+     * moment it goes to the LRU's back; it leaves when the cursor passes it, when it leaves VRAM, or when it is
+     * found with no copy. */
+    mutable std::list<BlockHash> surplus_;
+    void surplus_join(const BlockHash& k, Entry& e) const;
+    void surplus_leave(Entry& e) const;
+    /* Surplus copies a copy may take a slot from: no more than the front lacks, to the demand or the overlap, beyond
+     * `free` slots. */
+    int64_t surplus_usable(int64_t clean, int64_t free);
+    /* Slots for take[from..] in order, each a surplus copy of an entry later in the LRU than the one it is for,
+     * latest first; the number freed. */
+    int64_t free_surplus(const std::vector<BlockHash>& take, int64_t from);
+    int64_t demand_ = 0;
+    bool demand_restore_ = false;
+    /* The cursor of an exclusive method's copy candidates (prefix.cpp). */
+    struct FrontWalk;
+    struct HostLeaves;
+    int64_t overlap_target();
+    bool front_short();
+    /* The host-only leaf that left VRAM longest ago and that nothing waiting or restoring holds. */
+    bool oldest_host_leaf(BlockHash* key) const;
+    bool newest_host_leaf(const Entry& k, BlockHash* key);
+    /* An exclusive method's host-only entries by when they left VRAM: those without a child, where the search above
+     * looks, and those with one. An entry's node is taken when it leaves and moves between the two as its first child
+     * comes and its last goes, which allocates nothing. */
+    mutable std::map<uint64_t, BlockHash> host_leaves_, host_inner_;
+    uint64_t left_seq_ = 0;
+    void host_index(const BlockHash& k, Entry& e);
+    void host_unindex(Entry& e) const;
+    void host_move(const Entry& e, bool leaf);
+    /* A leaf's or a subtree's removal for room in the host's permanent part, remembered in ghost_. */
+    int64_t discard(const BlockHash& k, int64_t* resident);
+    /* Whether the entry leaving VRAM keeps its place on the host. False: it was removed, `*freed` entries of VRAM
+     * with it. */
+    bool admit(const BlockHash& k, Entry& e, int64_t* freed);
+    uint32_t reuse_epoch() const;
+    uint32_t reuse_of(const Entry& e) const;
+    void set_reuse(Entry& e, uint32_t count);
+    bc::kv_cache::EntryValue value_of(const Entry& e) const { return { e.used_ns, e.depth, reuse_of(e) }; }
+    int64_t admitted_ = 0;                                 /* entries that took a place in the permanent part */
+    /* The reuse counts of keys removed for room, with the epoch each was read in, as many as the host holds (the
+     * oldest goes first): a key published again counts, aged for the time it was gone. */
+    struct Ghost {
+        uint8_t reuse = 0;
+        uint32_t epoch = 0;
+        size_t at = 0;                  /* its place in ghost_ring_ */
+    };
+    std::unordered_map<BlockHash, Ghost, BlockHashHash> ghost_;
+    std::vector<BlockHash> ghost_ring_;
+    size_t ghost_at_ = 0;
+    void remember(const BlockHash& k, uint32_t reuse);
+    uint32_t aged(uint8_t count, uint32_t epoch) const;
+
+    /* ---- prefix closure ---- */
+    void link(const BlockHash& h, Entry& e, const BlockHash& parent);
+    void unlink(const BlockHash& h, Entry& e);
+    /* A descendant of `h` that discretionary removal must not take: held by a waiting request (wherever it is),
+     * sharing a block with a live sequence, spared by the restore asking for room, or holding a snapshot a pass reads
+     * or writes. A protected entry marks its ancestral path for the current epoch, so later questions about entries
+     * on it cost nothing. */
+    bool entry_protected(const BlockHash& k, const Entry& e) const;
+    bool descendant_protected(const BlockHash& h);
+    uint64_t prot_epoch_ = 0;
+    const std::unordered_set<BlockHash, BlockHashHash>* reclaim_spare_ = nullptr;
+    /* One entry out of the index, without its subtree (remove_subtree and clear). */
+    void reserve_removal(const BlockHash& k, const Entry& e);
+    /* Fills walk_ with the subtree at `h`, parents first, and allocates what removing it needs. */
+    void prepare_removal(const BlockHash& h);
+    /* For settle() to remove. Allocates nothing: insert() keeps a place for every entry not yet recorded. */
+    void orphan(const BlockHash& k, Entry& e) {
+        if (e.dropped) return;
+        e.dropped = true;
+        orphans_.emplace_back(k, e.gen);
+    }
+    void drop_entry(const BlockHash& k, Entry& e, int64_t* resident, int64_t* host, int64_t* snapshots);
+    void release_source(const BlockHash& key);
+    std::unordered_map<BlockHash, std::vector<std::vector<int32_t>>, BlockHashHash> quarantine_;
+    /* Takes `h` and every descendant out of the index: VRAM blocks back to the pool, the tier records forgotten
+     * (a record with a job out stays doomed until the job reports), snapshots retired unless handed out or reserved
+     * (then ck_orphans_). Returns the entries removed; `*resident` gets how many were in VRAM. */
+    int64_t remove_subtree(const BlockHash& h, int64_t* resident = nullptr, int64_t* snapshots = nullptr,
+                           int64_t* host = nullptr);
+    std::vector<BlockHash> walk_;                          /* remove_subtree's scratch */
+    std::vector<int64_t> reserve_;                         /* note_reserve, per cached group (groups_ order) */
+    std::vector<std::pair<BlockHash, uint64_t>> orphans_;  /* drop_offdevice -> settle, with the gen dropped */
+    std::vector<BlockHash> ck_orphans_;                    /* snapshots whose prefix went while they were in use */
+    uint64_t gen_ = 0;
     /* Incremental root-group sweep (budget == 0 sweeps every root group to completion). */
     int64_t sweep_dead_budget(int64_t hash_budget);
     int64_t sweep_root(const BlockHash& root, int64_t* hashes_done, bool* deferred);

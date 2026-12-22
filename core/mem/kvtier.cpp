@@ -3,8 +3,9 @@
 #include "rad_internal.h"
 
 #include <algorithm>
+#include <utility>
 #include <cstdio>
-#include <unordered_set>
+#include <unordered_map>
 
 namespace rad {
 
@@ -22,6 +23,14 @@ int IdleTiers::configure(const Config& c) {
     std::lock_guard lk(mu_);
     reset();
     cfg_ = c;
+    method_ = bc::kv_cache::make_cache_method(cfg_.method);
+    if (!method_) {
+        RAD_ERR("kv tiers: unknown cache method '%s' (--kv-cache-method takes: %s)", cfg_.method.c_str(),
+                bc::kv_cache::cache_method_list().c_str());
+        method_ = bc::kv_cache::make_cache_method({});
+        cfg_ = Config{};
+        return RAD_E_INVAL;
+    }
 
     if (cfg_.host_cap_bytes > 0 && cfg_.entry_bytes > 0) {
         const int st = arena_.open(cfg_.entry_bytes, cfg_.host_cap_bytes);
@@ -53,6 +62,7 @@ int IdleTiers::configure(const Config& c) {
                       (long long)(arena_.capacity() * cfg_.block_tokens),
                       humanb(cfg_.entry_bytes).c_str());
         report_ = buf;
+        report_ += "\nkv tiers: cache method " + std::string(method_->name());
         if (cfg_.ckpt_bytes > 0) {
             std::snprintf(buf, sizeof buf,
                           "\nkv tiers: a session's linear state is saved to host memory -- %lld "
@@ -105,7 +115,8 @@ void IdleTiers::touch(const BlockHash& key, Rec& r, uint64_t now_ns) {
 
 void IdleTiers::relist(const BlockHash& key, Rec& r) {
     if (r.pending || r.tier == KVTier::Device || r.listed) return;
-    r.it = host_lru_.emplace_hint(host_lru_.end(), LruKey{ r.used_ns, r.depth }, key);
+    const LruKey at = method_->exclusive() ? LruKey{ r.left, 0 } : LruKey{ r.used_ns, r.depth };
+    r.it = host_lru_.emplace_hint(host_lru_.end(), at, key);
     r.listed = true;
 }
 
@@ -115,7 +126,7 @@ bool IdleTiers::wants_copy(const Rec& r) const {
 }
 
 void IdleTiers::queue_copy(const BlockHash& key, Rec& r) {
-    if (!wants_copy(r)) return;
+    if (!wants_copy(r) || method_->exclusive()) return;
     /* A fresh entry worth more than the coldest host entry can make room via plan_writeback,
      * even if it was already queued while the tier was stuck. */
     if (wb_stuck_ && !host_lru_.empty() &&
@@ -231,10 +242,10 @@ IdleTiers::Stats IdleTiers::stats() const {
 /* A chain whose first block has gone can never be hit (see roots_). Called wherever an entry goes
  * for good: forget(), and the sites here that drop an off-device entry and tell the cache. */
 void IdleTiers::drop_rooted(const BlockHash& key) {
-    auto ro = roots_.find(key);
-    if (ro == roots_.end()) return;
-    const std::vector<uint64_t> ids = ro->second;       /* drop_session rewrites the list */
-    for (uint64_t id : ids) drop_session(id);
+    /* Taken out whole, not copied: a removal calls this half way through, so it allocates nothing. */
+    const auto ro = roots_.extract(key);
+    if (ro.empty()) return;
+    for (uint64_t id : ro.mapped()) drop_session(id);
 }
 
 void IdleTiers::forget(const BlockHash& key) {
@@ -283,121 +294,249 @@ bool IdleTiers::starved() const {
     return !room_.empty();
 }
 
-void IdleTiers::plan_writeback(int64_t max_entries, std::vector<TierJob>* out) {
-    if (!host_on() || max_entries <= 0) return;
-    std::lock_guard lk(mu_);
-    const size_t first = out->size();
-    while (!wb_q_.empty() && (int64_t)(out->size() - first) < max_entries) {
-        const BlockHash key = wb_q_.front();
-        wb_q_.pop_front();
-        auto it = recs_.find(key);
-        if (it == recs_.end()) continue;
-        Rec& r = it->second;
-        r.queued = false;
-        if (!wants_copy(r)) continue;
-        TierJob j;
-        j.kind = TierJob::Kind::WriteBack;
-        j.key = key;
-        j.bytes = cfg_.entry_bytes;
-        j.blocks = r.blocks;
-        out->push_back(std::move(j));
-    }
+/* The method's write-back cursors. Ids are positions in `yielded`. */
 
-    /* Allocate host slots for the whole batch as runs, so each run crosses the link as one copy.
-     * Jobs past where the arena ran out are refused; see below. */
-    const int64_t want = (int64_t)(out->size() - first);
+/* Publication order, each record once a request and no more of them than the batch. What the
+ * cursor takes off the queue is given back when it goes, in order, unless the tier committed it (a
+ * copy started or given up), so a method that decides nothing, or throws, loses nothing. A key can
+ * stand in the queue twice (forgotten and published again while it waited): it is one candidate,
+ * and is given back at its later place. */
+struct IdleTiers::WaitingWalk final : bc::kv_cache::Candidates {
+    WaitingWalk(IdleTiers& tiers, int64_t batch) : t(tiers), limit(batch) {}
+    IdleTiers& t;
+    const int64_t limit;
+    std::vector<std::pair<BlockHash, bc::kv_cache::EntryValue>> yielded;
+    std::vector<char> committed;                    /* per candidate */
+    std::vector<uint32_t> places;                   /* the candidate at each place taken */
+    std::unordered_map<BlockHash, uint32_t, BlockHashHash> ids;
+    bool next(bc::kv_cache::Candidate* out) override {
+        while (!t.wb_q_.empty()) {
+            const BlockHash key = t.wb_q_.front();
+            auto it = t.recs_.find(key);
+            if (it == t.recs_.end() || !t.wants_copy(it->second)) {
+                if (it != t.recs_.end()) it->second.queued = false;
+                t.wb_q_.pop_front();
+                continue;
+            }
+            const auto known = ids.find(key);
+            const bool again = known != ids.end();
+            if (!again && (int64_t)yielded.size() >= limit) return false;
+            /* Noted before it leaves the queue: whatever fails here leaves it there. */
+            places.reserve(places.size() + 1);
+            if (!again) {
+                yielded.reserve(yielded.size() + 1);
+                committed.reserve(committed.size() + 1);
+                const uint32_t id = (uint32_t)yielded.size();
+                ids.emplace(key, id);
+                yielded.push_back({ key, { it->second.used_ns, it->second.depth } });
+                committed.push_back(0);
+                places.push_back(id);
+            } else {
+                places.push_back(known->second);
+            }
+            it->second.queued = false;
+            t.wb_q_.pop_front();
+            if (again) continue;
+            *out = { places.back(), yielded.back().second, false };
+            return true;
+        }
+        return false;
+    }
+    /* Back to the front, so the oldest is still asked about first. Failing here (no memory) ends
+     * the process: the queue is never left half taken. */
+    ~WaitingWalk() {
+        for (size_t i = places.size(); i-- > 0;) {
+            const uint32_t id = places[i];
+            if (committed[id]) continue;
+            auto it = t.recs_.find(yielded[id].first);
+            if (it == t.recs_.end() || it->second.queued) continue;
+            t.wb_q_.push_front(yielded[id].first);
+            it->second.queued = true;
+        }
+    }
+};
+
+struct IdleTiers::HostWalk final : bc::kv_cache::Candidates {
+    explicit HostWalk(IdleTiers& tiers) : t(tiers), at(tiers.host_lru_.begin()) {}
+    IdleTiers& t;
+    HostLru::iterator at;
+    bool saw_pinned = false;                        /* a pinned record was passed over */
+    std::vector<BlockHash> yielded;
+    std::vector<bc::kv_cache::EntryValue> values;
+    /* The host list, least valuable first (LruOrder). It holds host-only records with no job out. */
+    bool next(bc::kv_cache::Candidate* out) override {
+        while (at != t.host_lru_.end()) {
+            const auto rec = t.recs_.find(at->second);
+            if (rec == t.recs_.end()) { at = t.host_lru_.erase(at); continue; }
+            /* A slot a save is writing out is no victim: its room would not come back yet. */
+            if (t.arena_.is_pinned(rec->second.host_slot)) { saw_pinned = true; ++at; continue; }
+            *out = { (uint32_t)yielded.size(), { at->first.used_ns, at->first.depth }, true };
+            yielded.push_back(at->second);
+            values.push_back(out->value);
+            ++at;
+            return true;
+        }
+        return false;
+    }
+};
+
+size_t IdleTiers::place_copies(std::vector<TierJob>& jobs, std::vector<TierJob>* out) {
+    /* Host slots for the whole batch as runs, so each run crosses the link as one copy. A copy
+     * past where the arena ran out waits. All memory is had before the first slot is taken. */
+    const int64_t want = (int64_t)jobs.size();
     std::vector<int32_t> slots;
     slots.reserve((size_t)want);
+    out->reserve(out->size() + jobs.size());
     while ((int64_t)slots.size() < want) {
         int32_t got = 0;
         const int32_t s = arena_.alloc_run((int32_t)(want - (int64_t)slots.size()), &got);
         if (s < 0) break;
         for (int32_t k = 0; k < got; ++k) slots.push_back(s + k);
     }
-    size_t next = 0;
-    std::vector<BlockHash> refused;
-    for (size_t i = first; i < out->size();) {
-        TierJob& j = (*out)[i];
-        if (next < slots.size()) {
-            j.host_slot = slots[next++];
-            ++i;
-            continue;
-        }
-        refused.push_back(j.key);
-        out->erase(out->begin() + (long)i);
-    }
-    for (size_t i = first; i < out->size(); ++i) {
-        Rec& r = recs_[(*out)[i].key];
+    for (size_t i = 0; i < slots.size(); ++i) {
+        jobs[i].host_slot = slots[i];
+        Rec& r = recs_.find(jobs[i].key)->second;
         unlist(r);
         r.pending = true;
+        out->push_back(std::move(jobs[i]));
     }
-    if (refused.empty()) return;
+    return slots.size();
+}
 
-    /* A refused copy is worth making room for only by dropping a host entry worth less than it.
-     * The most valuable refused copies are matched with the least valuable host entries; one
-     * that finds none leaves the queue, since any room made for it would cost more than it
-     * saves: it would drop a conversation's start to keep its end, or a newer conversation to
-     * keep an older one. Its entry stays in VRAM only and is copied again when a turn uses it. */
-    const LruOrder less;
-    std::vector<std::pair<LruKey, BlockHash>> by_value;
-    by_value.reserve(refused.size());
-    for (const BlockHash& k : refused) {
-        const Rec& r = recs_[k];
-        by_value.push_back({ LruKey{ r.used_ns, r.depth }, k });
+bool IdleTiers::front_waiting(const BlockHash& key, bc::kv_cache::EntryValue* value) const {
+    std::lock_guard lk(mu_);
+    auto it = recs_.find(key);
+    if (it == recs_.end() || !wants_copy(it->second)) return false;
+    if (value) *value = { it->second.used_ns, it->second.depth };
+    return true;
+}
+
+void IdleTiers::start_copies(const std::vector<BlockHash>& keys, std::vector<TierJob>* out) {
+    std::lock_guard lk(mu_);
+    std::vector<TierJob> jobs;
+    jobs.reserve(keys.size());
+    for (const BlockHash& key : keys) {
+        TierJob j;
+        j.kind = TierJob::Kind::WriteBack;
+        j.key = key;
+        j.bytes = cfg_.entry_bytes;
+        j.blocks = recs_.at(key).blocks;
+        jobs.push_back(std::move(j));
     }
-    std::sort(by_value.begin(), by_value.end(),
-              [&less](const auto& a, const auto& b) { return less(b.first, a.first); });
-    std::unordered_set<BlockHash, BlockHashHash> keep;
-    int64_t held = 0;
-    bool saw_pinned = false;
-    auto victim = host_lru_.begin();
-    auto next_unpinned = [&]() {
-        while (victim != host_lru_.end()) {
-            auto ri = recs_.find(victim->second);
-            if (ri != recs_.end() && arena_.is_pinned(ri->second.host_slot)) {
-                saw_pinned = true;
-                ++victim;
-                continue;
-            }
-            break;
-        }
-    };
+    (void)place_copies(jobs, out);
+}
+
+bool IdleTiers::release_replica(const BlockHash& key) {
+    std::lock_guard lk(mu_);
+    auto it = recs_.find(key);
+    if (it == recs_.end()) return false;
+    Rec& r = it->second;
+    /* Not while a copy is out: the slot is the job's until every rank reports. */
+    if (r.doomed || r.pending || r.tier != KVTier::Device || r.host_slot < 0) return false;
+    free_host(r);
+    return true;
+}
+
+bool IdleTiers::has_copy(const BlockHash& key) const {
+    std::lock_guard lk(mu_);
+    const auto it = recs_.find(key);
+    if (it == recs_.end()) return false;
+    const Rec& r = it->second;
+    return !r.doomed && r.tier == KVTier::Device && (r.host_slot >= 0 || r.pending);
+}
+
+int64_t IdleTiers::free_slots() const {
+    std::lock_guard lk(mu_);
+    return host_on() ? arena_.capacity() - arena_.used_slots() : 0;
+}
+
+int64_t IdleTiers::host_capacity() const {
+    std::lock_guard lk(mu_);
+    return host_on() ? arena_.capacity() : 0;
+}
+
+int64_t IdleTiers::host_only_entries() const {
+    std::lock_guard lk(mu_);
+    return (int64_t)host_lru_.size();
+}
+
+bool IdleTiers::host_only(const BlockHash& key) const {
+    std::lock_guard lk(mu_);
+    const auto it = recs_.find(key);
+    return it != recs_.end() && it->second.listed;
+}
+
+void IdleTiers::plan_writeback(int64_t max_entries, std::vector<TierJob>* out) {
+    if (!host_on() || max_entries <= 0) return;
+    std::lock_guard lk(mu_);
+    WaitingWalk waiting(*this, max_entries);
     const bool had_room = !room_.empty();
-    next_unpinned();
-    for (const auto& kv : by_value) {
-        if (victim != host_lru_.end() && less(victim->first, kv.first)) {
-            room_.push_back(kv.first);
-            keep.insert(kv.second);
-            ++victim;
-            next_unpinned();
-        } else if (saw_pinned && victim == host_lru_.end() &&
-                   !host_lru_.empty() && less(host_lru_.begin()->first, kv.first)) {
-            /* Colder host entries exist, but an off-lock prefix-cache save currently pins them.
-             * Defer rather than discarding fresh VRAM entries as held_back. */
-            keep.insert(kv.second);
-        } else {
+    HostWalk host(*this);
+    bc::kv_cache::WritebackRequest q;
+    q.batch_limit = max_entries;
+    q.host_free_slots = arena_.capacity() - arena_.used_slots();
+    q.waiting = &waiting;
+    q.host_only = &host;
+    plan_.clear();
+    method_->plan_writeback(q, plan_);
+
+    /* What became of each candidate. A decision for one the cursor did not yield, or a second one
+     * for the same candidate, is ignored; a candidate left undecided waits its turn again. */
+    const size_t n = waiting.yielded.size();
+    std::vector<char> decided(n, 0);
+    std::vector<uint32_t> job_of;
+    std::vector<TierJob> jobs;
+    job_of.reserve(n);
+    jobs.reserve(n);
+    for (uint32_t id : plan_.copy) {
+        if (id >= n || decided[id]) continue;
+        decided[id] = 1;
+        const BlockHash& key = waiting.yielded[id].first;
+        TierJob j;
+        j.kind = TierJob::Kind::WriteBack;
+        j.key = key;
+        j.bytes = cfg_.entry_bytes;
+        j.blocks = recs_.at(key).blocks;
+        jobs.push_back(std::move(j));
+        job_of.push_back(id);
+    }
+    room_.reserve(room_.size() + n);
+    const size_t placed = place_copies(jobs, out);
+    for (size_t i = 0; i < placed; ++i) waiting.committed[job_of[i]] = 1;
+    /* A retry asks for a host victim, so it counts only where the arena has no slot left: with
+     * one free the candidate just waits. */
+    const bool full = arena_.used_slots() >= arena_.capacity();
+    for (uint32_t id : plan_.retry)
+        if (id < n && !decided[id]) {
+            decided[id] = 1;
+            if (full) room_.push_back(waiting.yielded[id].second);
+        }
+    int64_t held = 0;
+    const LruOrder less;
+    for (uint32_t id : plan_.hold)
+        if (id < n && !decided[id]) {
+            decided[id] = 1;
+            /* Colder host entries exist, but a save pins them: this one waits instead of being given up on. */
+            const bc::kv_cache::EntryValue& v = waiting.yielded[id].second;
+            if (host.saw_pinned && !method_->exclusive() && !host_lru_.empty() &&
+                less(host_lru_.begin()->first, LruKey{ v.used_ns, v.depth }))
+                continue;
+            waiting.committed[id] = 1;
             ++held;
         }
-    }
-    if (had_room && room_.size() > 1) {
+    /* Room kept across plans (a save pins the victims) is most valuable first again, and no longer than the host list. */
+    if (had_room && room_.size() > 1 && !method_->exclusive())
         std::sort(room_.begin(), room_.end(),
-                  [&less](const LruKey& a, const LruKey& b) { return less(b, a); });
-        if (room_.size() > host_lru_.size()) room_.resize(host_lru_.size());
-    }
-    /* Requeue at the front, in order, so the oldest is still copied first. */
-    for (auto it = refused.rbegin(); it != refused.rend(); ++it) {
-        if (!keep.count(*it)) continue;
-        auto ri = recs_.find(*it);
-        if (ri == recs_.end() || ri->second.queued) continue;
-        wb_q_.push_front(*it);
-        ri->second.queued = true;
-    }
-    /* Pause writeback polling only once nothing more in wb_q_ can make room right now: either
-     * room_ is already queued for plan() to drop, no unpinned host entry is available to drop,
-     * or wb_q_ has been drained. no_copy_coming() checks room_.empty() so pending room_ entries
-     * are never prematurely treated as un-copyable. */
-    if (want > 0 && slots.empty() &&
-        (!room_.empty() || host_lru_.empty() || wb_q_.empty() || saw_pinned))
+                  [](const bc::kv_cache::EntryValue& x, const bc::kv_cache::EntryValue& y) {
+                      return bc::kv_cache::worth_less(y, x);
+                  });
+    if (had_room && room_.size() > host_lru_.size()) room_.resize(host_lru_.size());
+    /* Pause write-back polling only once nothing more can make room: room is already queued for plan(), no
+     * unpinned host entry is left to drop, or nothing waits (a candidate left undecided waits again). */
+    bool waits_again = false;
+    for (size_t i = 0; i < n; ++i) waits_again = waits_again || !waiting.committed[i];
+    if (n > 0 && q.host_free_slots == 0 &&
+        (!room_.empty() || host_lru_.empty() || (wb_q_.empty() && !waits_again) || host.saw_pinned))
         wb_stuck_ = true;
     if (held == 0) return;
     stats_.held_back += held;
@@ -405,15 +544,15 @@ void IdleTiers::plan_writeback(int64_t max_entries, std::vector<TierJob>* out) {
     if (held_back_warned_ns_ == 0 || now - held_back_warned_ns_ >= 60ull * 1000000000ull) {
         held_back_warned_ns_ = now;
         RAD_WARN("kv tiers: %lld entries (%lld tokens of context) got no host copy: the host "
-                 "tier (--prefix-cache-mib, %s, %lld tokens) is full of context used more "
-                 "recently or nearer the start of its conversation. They stay in VRAM only and "
-                 "are prefilled again once VRAM gives them up, which it does for a request that "
-                 "needs the room, or where a few of them keep the expert loan from most of the "
-                 "pool; a larger --prefix-cache-mib holds more. "
-                 "Counted in /sessions moved.held_back",
+                 "tier (--prefix-cache-mib, %s, %lld tokens) is full and the cache method (%s) "
+                 "gave up nothing in it for them. They stay in VRAM only and are prefilled again "
+                 "once VRAM gives them up, which it does for a request that needs the room, or "
+                 "where a few of them keep the expert loan from most of the pool; a larger "
+                 "--prefix-cache-mib holds more. Counted in /sessions moved.held_back",
                  (long long)held, (long long)(held * cfg_.block_tokens),
                  humanb(arena_.cap_bytes()).c_str(),
-                 (long long)(arena_.capacity() * cfg_.block_tokens));
+                 (long long)(arena_.capacity() * cfg_.block_tokens),
+                 std::string(method_->name()).c_str());
     }
 }
 
@@ -434,7 +573,15 @@ bool IdleTiers::no_copy_coming(const BlockHash& key) const {
     if (it == recs_.end()) return false;
     const Rec& r = it->second;
     if (r.pending || r.doomed || r.tier != KVTier::Device || r.host_slot >= 0) return false;
+    /* An exclusive method copies an entry when it comes to the front, so one is always coming. */
+    if (method_->exclusive()) return false;
     return !r.queued || (wb_stuck_ && room_.empty() && arena_.full());
+}
+
+bool IdleTiers::copy_out(const BlockHash& key) const {
+    std::lock_guard lk(mu_);
+    auto it = recs_.find(key);
+    return it != recs_.end() && it->second.pending && it->second.tier == KVTier::Device;
 }
 
 bool IdleTiers::droppable(const BlockHash& key) const {
@@ -452,6 +599,7 @@ void IdleTiers::drop_commit(const BlockHash& key) {
     Rec& r = it->second;
     if (r.tier != KVTier::Device) return;
     r.tier = KVTier::Host;
+    r.left = ++left_seq_;
     ++stats_.dropped;
     wb_stuck_ = false;       /* a host record is what a capacity drop takes */
     relist(key, r);
@@ -462,22 +610,30 @@ void IdleTiers::drop_commit(const BlockHash& key) {
 void IdleTiers::plan(int budget, std::vector<TierJob>* out) {
     if (!host_on() || budget <= 0) return;
     std::lock_guard lk(mu_);
-    /* Drop one entry for each copy refused, least valuable first, and only one worth less than
-     * the copy it makes room for (room_ runs most valuable first, the list least valuable first,
-     * so the first pair that fails ends the plan). Looping until the arena has room would empty
-     * the tier, since a queued drop frees its slot only when the engine reports it. */
-    const int64_t want = std::min<int64_t>((int64_t)room_.size(), budget);
-    const LruOrder less;
-    auto it = host_lru_.begin();
-    int64_t k = 0;
-    bool saw_pinned = false;
-    for (; k < want && it != host_lru_.end();) {
-        if (!less(it->first, room_[(size_t)k])) break;
-        auto ri = recs_.find(it->second);
-        if (ri == recs_.end()) { it = host_lru_.erase(it); continue; }
+    /* Not one drop per refusal until the arena has room: a queued drop frees its slot only when
+     * the engine reports it. */
+    /* Room is made only for copies that were retried: no more victims than those, each worth
+     * strictly less than the one it makes room for. */
+    const int64_t limit = std::min<int64_t>(budget, (int64_t)room_.size());
+    if (limit == 0) return;
+    HostWalk host(*this);
+    bc::kv_cache::WritebackRequest q;
+    q.victim_limit = limit;
+    q.host_free_slots = arena_.capacity() - arena_.used_slots();
+    q.host_only = &host;
+    q.wanting_room = &room_;
+    plan_.clear();
+    method_->plan_writeback(q, plan_);
+    out->reserve(out->size() + (size_t)limit);
+    int64_t dropped = 0;
+    for (uint32_t id : plan_.victims) {
+        if (dropped >= limit) break;
+        if (id >= host.yielded.size() || !bc::kv_cache::worth_less(host.values[id], room_[(size_t)dropped]))
+            continue;
+        auto ri = recs_.find(host.yielded[id]);
+        /* Still host-only with no job out, which also rejects a second decision for it. */
+        if (ri == recs_.end() || !ri->second.listed) continue;
         Rec& r = ri->second;
-        if (arena_.is_pinned(r.host_slot)) { saw_pinned = true; ++it; continue; }
-        ++it;
         TierJob j;
         j.kind = TierJob::Kind::DropHost;
         j.key = ri->first;
@@ -486,10 +642,11 @@ void IdleTiers::plan(int budget, std::vector<TierJob>* out) {
         unlist(r);
         r.pending = true;
         out->push_back(std::move(j));
-        ++k;
+        ++dropped;
     }
-    if (k < want && saw_pinned) {
-        room_.erase(room_.begin(), room_.begin() + k);
+    /* Colder host entries a save pins are not victims yet: keep the copies still wanting room for the next plan. */
+    if (dropped < limit && host.saw_pinned) {
+        room_.erase(room_.begin(), room_.begin() + dropped);
     } else {
         room_.clear();
     }
@@ -497,10 +654,13 @@ void IdleTiers::plan(int budget, std::vector<TierJob>* out) {
 
 void IdleTiers::expired(uint64_t cutoff_ns, size_t max, std::vector<BlockHash>* out) const {
     std::lock_guard lk(mu_);
-    /* The list holds no pending record (relist), so every key here can go now. */
-    for (auto it = host_lru_.begin();
-         it != host_lru_.end() && it->first.used_ns < cutoff_ns && out->size() < max; ++it)
+    /* The list holds no pending record (relist), so every key here can go now. In leaving order (an exclusive
+     * method) the walk still stops at the first record in use since the cutoff: one behind it waits for it. */
+    for (auto it = host_lru_.begin(); it != host_lru_.end() && out->size() < max; ++it) {
+        const auto r = recs_.find(it->second);
+        if (r == recs_.end() || r->second.used_ns >= cutoff_ns) break;
         out->push_back(it->second);
+    }
 }
 
 bool IdleTiers::plan_promote(const BlockHash& key, TierJob* out) {
@@ -536,6 +696,8 @@ void IdleTiers::report(const TierJob& job, bool ok, uint64_t now_ns) {
 
     /* A record forgotten mid-transfer is finished off here, before the per-kind handling. */
     if (r.doomed) {
+        /* The copy has stopped reading its GPU source on every rank (reports follow the fence). */
+        if (job.kind == TierJob::Kind::WriteBack && on_source_) on_source_(job.key);
         /* The job's slot may or may not be the record's: a write-back's slot belongs to the job
          * until it reports. Free each distinct slot once. */
         if (job.host_slot >= 0 && job.host_slot != r.host_slot) give_slot(job.host_slot);
@@ -587,7 +749,8 @@ void IdleTiers::report(const TierJob& job, bool ok, uint64_t now_ns) {
                 /* A request is about to hit it. */
                 if (now_ns) r.used_ns = now_ns;
                 ++stats_.promoted;
-                queue_clean(job.key, r);
+                /* An exclusive method keeps the copy as surplus (PrefixCache::surplus_) until a copy needs its slot. */
+                if (!method_->exclusive()) queue_clean(job.key, r);
                 return;
             }
             if (!job.started) {

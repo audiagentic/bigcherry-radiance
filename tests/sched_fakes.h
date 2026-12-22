@@ -271,7 +271,9 @@ struct FakeKV : IKVManager {
         return RAD_OK;
     }
 
+    bool fail_adopt = false;
     int adopt(uint64_t id, int32_t g, const std::vector<int32_t>& blocks, int64_t n) override {
+        if (fail_adopt) return RAD_E_STATE;
         auto it = seqs.find(id);
         if (it == seqs.end()) return RAD_E_NOTFOUND;
         if (n % geom.g[(size_t)g].block_size != 0) return RAD_E_INVAL;
@@ -573,13 +575,17 @@ struct FakePC : IPrefixCache {
     /* What the scheduler published and asked to be evicted, recorded rather than acted on: these
      * tests check that the scheduler publishes before it frees and evicts before it preempts, not
      * the cache's own indexing, which prefix.cpp's tests cover. */
-    struct Published { uint64_t seq; int64_t n_tokens; size_t n_groups; };
+    struct Published { uint64_t seq; int64_t n_tokens; size_t n_groups; int64_t counted = 0; };
     std::vector<Published> published;
+    /* note_adopted: the token range each call counts. */
+    struct Adopted { uint64_t seq; int64_t from, upto; };
+    std::vector<Adopted> adopted;
+    void note_adopted(const Request& r) override { adopted.push_back({ r.id, r.cache_counted, r.n_cached }); }
     int64_t evict_calls = 0, evict_grant = 0;
 
     int insert(const Request& r, const std::vector<std::vector<int32_t>>& blocks,
                int64_t n_tokens) override {
-        published.push_back({ r.id, n_tokens, blocks.size() });
+        published.push_back({ r.id, n_tokens, blocks.size(), r.cache_counted });
         return RAD_OK;
     }
     /* Grants only what a test asked for, so "the cache had nothing to give" is reachable and the

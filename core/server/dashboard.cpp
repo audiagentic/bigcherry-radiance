@@ -382,9 +382,17 @@ HttpResponse Server::handle_sessions(const HttpRequest& req) {
                   { "bytes_total",     sm.kv_bytes_total } };
     const IScheduler::TierCounters c =
         deps_.sched ? deps_.sched->tier_counters() : IScheduler::TierCounters{};
+    o["cache_method"] = c.cache_method;
     o["moved"] = { { "to_host", c.to_host }, { "dropped", c.dropped },
                    { "promoted", c.promoted }, { "host_drops", c.host_drops },
                    { "held_back", c.held_back },
+                   { "copy_batches", c.copy_batches }, { "copy_ms", (double)c.copy_ns / 1e6 },
+                   { "copy_ms_max", (double)c.copy_ns_max / 1e6 }, { "copy_bytes", c.copy_bytes },
+                   { "paced", c.paced },
+                   { "issued_entries", { { "idle", c.issued_idle }, { "prefill", c.issued_prefill },
+                                         { "decode", c.issued_decode }, { "unknown", c.issued_unknown },
+                                         { "flush", c.issued_flush } } },
+                   { "front_clean", c.front_clean }, { "front_unclean", c.front_unclean },
                    { "restore_cuts", sm.prefix_restore_cuts },
                    { "restored_tokens", sm.prefix_host_restored_tokens },   /* BC_RSC26_HOST_TOKENS_MOVED */
                    { "failures", c.failures },
