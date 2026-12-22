@@ -35,8 +35,14 @@ bool Scheduler::ahead_of(int32_t a, int32_t b) const {
     const SchedReq& x = *reqs_[(size_t)a];
     const SchedReq& y = *reqs_[(size_t)b];
     if (x.req->priority != y.req->priority) return x.req->priority > y.req->priority;
+    if (gov_.remaining) {   /* BC_VTP42_GOV_ORDER */
+        const int64_t kx = gov_key(x), ky = gov_key(y);
+        if (kx != ky) return kx < ky;
+    }
     return x.arrival < y.arrival;
 }
+
+#include "prefill_scheduler.inc"
 
 bool Scheduler::waits_ahead_of(int32_t a, int32_t b) const {
     if (!throughput()) return ahead_of(a, b);
@@ -331,6 +337,14 @@ int Scheduler::init(Program& prog, const Config& cfg, IKVManager* kv, IPrefixCac
                  "%lld rows and aims for a full mixed-step duration near %lld ms (a soft target)",
                  (long long)cfg.mixed_step_target_ms, (long long)mixed_target_.cap(),
                  (long long)cfg.mixed_step_target_ms);
+    }
+    {   /* BC_VTP42_GOV_INIT: config.cpp validated the spec */
+        std::string err;
+        if (!PrefillGovernor::parse(cfg.prefill_governor, &gov_, &err)) {
+            RAD_ERR("scheduler: --prefill-governor: %s", err.c_str());
+            return RAD_E_INVAL;
+        }
+        RAD_INFO("scheduler: --prefill-governor %s", gov_.describe().c_str());
     }
     interleave_left_ = 0;
     ema_chunk_s_ = 0.0;
@@ -2601,6 +2615,24 @@ int Scheduler::admit_one(SchedReq& s, int64_t budget, int64_t reserve,
         else if (cap < budget && want > 0)
             admit_full_ = plan_chunk(r.n_computed, end, budget, nullptr, r.checkpoint_at, &r);
     }
+    /* BC_VTP42_GOV_ADMIT: after prefix lookup and chunk planning, so a hit can make a prompt
+     * short. Refused, it keeps its place and the next is asked; Block (a budget reservation) also
+     * holds every later long prompt this step. A refused hit's checkpoint is undone as for other
+     * refusals. */
+    if (gov_.kind != PrefillGovernor::kArrival && want > 0 && (s.card >= 0 || !free_cards_.empty())) {
+        const PrefillGovernor::Gate g = gov_.gate(
+            target - r.n_computed, prefill_load(true), geo_.shared_tok, max_request(), gov_reserved_,
+            gov_aged(s),
+            gov_.kind == PrefillGovernor::kBudget && preempted_can_prefill(s));
+        if (g != PrefillGovernor::Gate::Admit) {
+            if (s.ckpt_src >= 0) undo_hit(s);
+            if (cfg_.prefix_cache) pc_->hold(r);
+            ++m_.prefill_admissions_deferred;
+            gov_reserved_ = gov_reserved_ || g == PrefillGovernor::Gate::Block;
+            return kAdmitWait;
+        }
+    }
+
     int rc = RAD_OK;
     if (want <= 0)                                          rc = RAD_E_FULL;
     else if (s.card < 0 && free_cards_.empty())             rc = RAD_E_FULL;
@@ -2892,6 +2924,13 @@ const RadBatch* Scheduler::step(int* status) {
     took_.clear();
     step_prefill_tok_ = 0;
     step_decode_tok_ = 0;
+    gov_now_us_ = mono_us();   /* BC_VTP42_GOV_STEP: keys move with computed prompt and age */
+    gov_reserved_ = false;
+    if (gov_.remaining) {
+        auto by = [&](int32_t a, int32_t b) { return ahead_of(a, b); };
+        std::sort(running_.begin(), running_.end(), by);
+        std::sort(waiting_.begin(), waiting_.end(), by);
+    }
     mixed_target_prefill_planned_ = 0;
     mixed_target_prefill_continues_ = false;
 
@@ -2916,7 +2955,8 @@ const RadBatch* Scheduler::step(int* status) {
             break;
         }
     }
-    if (overdue) {
+    /* BC_VTP42_GOV_PREEMPT: no evicting decoders for a recompute the governor cannot admit. */
+    if (overdue && !gov_.full(prefill_load(false), max_request())) {
         int evict_rounds = 0;
         bool released_states = false;
         for (;;) {
@@ -3135,8 +3175,11 @@ const RadBatch* Scheduler::step(int* status) {
         int64_t want;
         if (prefill && hold_prefill) { ++held_prefill_; ++i; continue; }
         if (prefill) {
-            const int64_t shares = share_step ? behind_pf + (admit_waits ? 1 : 0) : 0;
-            const int64_t mixed_target_shares = mixed_target_active_ ? behind_pf + mixed_target_waits : 0;
+            /* BC_VTP42_GOV_SHARES: under order=remaining the prefills behind the first keep one
+             * share between them, so the step goes to the prompt nearest its first token. */
+            const int64_t pf_shares = gov_.remaining ? std::min<int64_t>(behind_pf, 1) : behind_pf;
+            const int64_t shares = share_step ? pf_shares + (admit_waits ? 1 : 0) : 0;
+            const int64_t mixed_target_shares = mixed_target_active_ ? pf_shares + mixed_target_waits : 0;
             const int64_t reserve = share_step ? behind_dec + share_tok * shares : 0;
             const int64_t cap = busy_cap(r.n_computed, target, budget, reserve, !plan_.e.empty(),
                                          /*rows_only=*/shares == 0, mixed_target_shares, behind_dec);
@@ -5593,6 +5636,7 @@ SchedMetrics Scheduler::metrics_locked() const {
     SchedMetrics m = m_;
     m.step = step_;
     m.running = (int64_t)running_.size();
+    m.prefilling = prefill_load(false).long_seqs; /* BC_VTP42_GOV_OBSERVE */
     for (int32_t slot : running_)
         if (slot >= 0 && slot < (int32_t)reqs_.size() && reqs_[(size_t)slot] && reqs_[(size_t)slot]->req) {
             const int32_t sl = reqs_[(size_t)slot]->req->lora_slot;

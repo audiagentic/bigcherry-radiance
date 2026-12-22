@@ -149,6 +149,7 @@ private:
     /* KV streaming: blocks and bytes copied into the rings, cumulative. */
     Counter c_kv_stream_misses_, c_kv_stream_bytes_;
     Gauge   g_prefill_tps_, g_decode_tps_, g_draft_accept_, g_preempted_;
+    Gauge   g_prefilling_; /* BC_VTP42_GOV_EXPORT_GAUGE */
     /* The decode floor in seconds: the fastest and the most recent single-sequence window. 0
      * until a window completes, and render() omits a 0. */
     Gauge   g_step_best_, g_step_recent_;
@@ -172,6 +173,7 @@ private:
     HandoffCounters handoff_;
 
     Counter c_prompt_tokens_, c_generation_tokens_, c_preemptions_, c_preempt_forced_;
+    Counter c_prefill_admissions_deferred_; /* BC_VTP42_GOV_EXPORT_COUNTER */
     /* Engine steps. With speculation a step emits 1 + the accepted drafts, so tokens/s does not
      * give step time; two scrapes of this counter and a clock do. */
     Counter c_steps_;

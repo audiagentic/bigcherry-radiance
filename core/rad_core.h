@@ -1124,6 +1124,7 @@ struct Config {
      * aggregate prefill-row cap from completed mixed steps; 0 keeps the fixed policy. Internal
      * tuning only. */
     int64_t mixed_step_target_ms = 0;
+    std::string prefill_governor;      /* BC_VTP42_GOV_CONFIG: --prefill-governor spec; empty is arrival */
     /* Optional admission gate: a fresh prefill starts only when its whole prompt plus one
      * decode position fits beside every runner. Off admits the first chunk alone, which can
      * fill the pool and be preempted back to zero at the first decode step. Internal tuning. */

@@ -16,12 +16,14 @@ namespace rad {
 struct SchedMetricsCommon {
     /* Instantaneous running count. */
     int64_t running = 0;
+    int64_t prefilling = 0;          /* BC_VTP42_GOV_METRIC: unfinished RUNNING prompts */
 
     /* Cumulative counters. Monotonic, so a scraper can rate() them. */
     int64_t preemptions = 0;
     /* --preempt-wait-ms fallback: waits that ended by evicting cache blocks and forcing a running
      * victim, not just by the pool freeing itself. */
     int64_t preempt_forced = 0;
+    int64_t prefill_admissions_deferred = 0; /* BC_VTP42_GOV_DEFERRED: governor refusals */
     /* throughput admission, as of the last step: waiting requests aged (past
      * --sched-max-wait-ms, or an overdue preempted prefill), and how long the longest-waiting
      * request has waited (its arrival or its last preemption), in ms. */

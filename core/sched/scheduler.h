@@ -16,6 +16,7 @@
 #include "draft.h"
 #include "lookup.h"
 #include "metrics.h"
+#include "bc_prefill_governor.h" /* BC_VTP42_GOV_INCLUDE */
 #include "ngram.h"
 #include "suffix.h"
 #include "diag/diagnose.h"
@@ -736,6 +737,16 @@ public:
     void    note_step_cost(bool chunk, double seconds);
 
 private:
+    /* BC_VTP42_GOV_STATE: the prefill governor (prefill_governor.h) and what it reads. */
+    PrefillGovernor gov_;
+    int64_t gov_now_us_ = 0;                       /* the step's clock for ages */
+    bool    gov_reserved_ = false;                 /* a reservation holds long admissions this step */
+    PrefillLoad prefill_load(bool with_plan) const; /* running (+ this step's) prefills */
+    int64_t gov_key(const SchedReq& s) const;
+    bool gov_aged(const SchedReq& s) const {
+        return gov_.age_ms > 0 && s.arrived_us > 0 && gov_now_us_ - s.arrived_us >= gov_.age_ms * 1000;
+    }
+    int64_t max_request() const { return ctx_limit_ > 0 ? ctx_limit_ : cfg_.max_ctx; }
     Program*      prog_ = nullptr;
     Config        cfg_{};
     ChunkGeometry geo_{};

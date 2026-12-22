@@ -36,6 +36,10 @@ list(REMOVE_ITEM RAD_CORE_SRC ${CMAKE_CURRENT_SOURCE_DIR}/util/simd.cpp
                               ${CMAKE_CURRENT_SOURCE_DIR}/util/simd_kernels.cpp
                               ${CMAKE_CURRENT_SOURCE_DIR}/util/json.cpp)
 add_library(rad_core STATIC ${RAD_CORE_SRC})
+if(NOT DEFINED BC_SCHEDULING_CMAKE)
+  message(FATAL_ERROR "VTP42: BC_SCHEDULING_CMAKE must name the scheduling CMakeLists.txt")
+endif()
+include("${BC_SCHEDULING_CMAKE}")
 target_link_libraries(rad_core PUBLIC rad_abi ${CMAKE_DL_LIBS} Threads::Threads)
 # Hash request identities without retaining authorization headers or cookies.
 find_package(OpenSSL QUIET COMPONENTS Crypto)

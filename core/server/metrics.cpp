@@ -150,6 +150,7 @@ void Metrics::sample(const SchedMetrics& m) {
     g_aged_waiting_.set((double)m.aged_waiting);
     g_oldest_wait_.set((double)m.oldest_wait_ms / 1000.0);
     g_preempted_.set((double)m.preempted);
+    g_prefilling_.set((double)m.prefilling); /* BC_VTP42_GOV_SAMPLE_GAUGE */
     g_kv_util_.set(m.kv_util);
     g_kv_max_tokens_.set((double)m.kv_tokens_max);
     g_kv_max_bytes_.set((double)m.kv_bytes_carved);
@@ -184,6 +185,7 @@ void Metrics::sample(const SchedMetrics& m) {
         draft_adapt_on_.store(true, std::memory_order_release);
     }
     c_preemptions_.advance_to(m.preemptions);
+    c_prefill_admissions_deferred_.advance_to(m.prefill_admissions_deferred); /* BC_VTP42_GOV_SAMPLE_COUNTER */
     c_preempt_forced_.advance_to(m.preempt_forced);
     c_steps_.advance_to(m.steps);
     c_steps_prefill_.advance_to(m.steps_prefill);
@@ -371,6 +373,9 @@ std::string Metrics::render() const {
               "Number of generation tokens processed.", L, c_generation_tokens_.get());
     w.counter("vllm:num_preemptions_total",
               "Cumulative number of preemptions from the engine.", L, c_preemptions_.get());
+    w.counter("radiance:prefill_admissions_deferred_total",
+              "Admission attempts the prefill governor refused.",
+              L, c_prefill_admissions_deferred_.get()); /* BC_VTP42_GOV_RENDER_COUNTER */
     w.counter("radiance:preempt_forced_total",
               "Preempted prefill waits that ended by reclaiming cache blocks and forcing a "
               "lowest-priority running victim (--preempt-wait-ms).", L, c_preempt_forced_.get());
@@ -785,6 +790,9 @@ std::string Metrics::render() const {
                          std::to_string(d) + "\"} " + num(g_draft_vdepth_[d].get()) + '\n';
         }
     }
+    w.gauge("radiance:prefilling_sequences",
+            "Running requests with more prompt left than the governor's long threshold (one step by default).",
+            L, g_prefilling_.get()); /* BC_VTP42_GOV_RENDER_GAUGE */
     w.gauge("radiance:num_requests_preempted",
             "Requests currently preempted and awaiting recompute.", L, g_preempted_.get());
     w.gauge("radiance:http_queue_depth",
