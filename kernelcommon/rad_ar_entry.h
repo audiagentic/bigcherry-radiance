@@ -1667,12 +1667,26 @@ extern "C" int RAD_AR_FN(rad_ar_oneshot_2rank_wht6)(const RadArgs* a, RadStream 
 /* The one-shots are safe in place: the thread that stores output word k is the one that read
  * input word k (for its push and its own term of the fold), and peers read only their own scratch
  * (r4d_ar_oneshot_Nrank_exact.hip). */
+/* BC_VTP31_TS3D_HANDOFF (rad0024): the exact three-rank two-shot (below). */
+static int ts3_exact(const RadArgs* a, RadStream s, bool any_size);
 extern "C" int RAD_AR_FN(rad_ar_oneshot_3rank_exact)(const RadArgs* a, RadStream s) {
     ArCall c;
     int rc = ar_setup(a, &c, 0);
     if (rc != RAD_OK) return rc;
     if (c.in->world != 3) return RAD_E_SHAPE;
     const ArInst* in = c.in;
+    /* From `ts_min` elements, as the four-rank one-shot does: on a host mailbox with settled link weights,
+     * the weighted two-shot at any size, so the rank behind the slowest link reads about one message
+     * instead of two. Same fold, same bits; a shape or slot it cannot take falls through to the one-shot. */
+#if RAD_AR_EXTENDED
+    if (in->host && in->shard_weighted) {
+        const long ts_min = RAD_AR_FN(cfg_ar_ts_min)(a);
+        if (ts_min > 0 && c.numel >= ts_min) {
+            const int rc2 = ts3_exact(a, s, true);
+            if (rc2 != RAD_E_SHAPE && rc2 != RAD_E_SCRATCH) return rc2;
+        }
+    }
+#endif
     const long wcap = ar_window_elems(in), esz = in->esize;
     if (wcap <= 0) return RAD_E_SHAPE;
     for (long off = 0; off < c.numel; off += wcap) {
@@ -1815,7 +1829,12 @@ extern "C" int RAD_AR_FN(rad_ar_oneshot_8rank_exact)(const RadArgs* a, RadStream
 /* At three ranks the shards are uneven, so there is no divisibility check: the first
  * (words % 3) shards get one extra word and the slot holds two of the longest. The fold is the
  * one-shot's (fp32, ascending rank), so the band edge between the two rows changes no bits. */
+/* BC_VTP31_TS3D_SPLIT (rad0024): the row's entry is the body with the weights' floor; the one-shot's
+ * handover takes it without the floor. */
 extern "C" int RAD_AR_FN(rad_ar_twoshot_3rank_exact)(const RadArgs* a, RadStream s) {
+    return ts3_exact(a, s, false);
+}
+static int ts3_exact(const RadArgs* a, RadStream s, bool any_size) {
     ArCall c;
     int rc = ar_setup(a, &c, 1);
     if (rc != RAD_OK) return rc;
@@ -1824,7 +1843,8 @@ extern "C" int RAD_AR_FN(rad_ar_twoshot_3rank_exact)(const RadArgs* a, RadStream
 #if RAD_AR_EXTENDED
     /* BC_VTP14_TS3W_LAUNCH (rad0021): the settled link weights, or the even split. The libraries without
      * the weighted wrapper keep upstream's body below. */
-    const int* weights = ar8_weights_for(c.in, c.numel);
+    const int* weights = (any_size && c.in->shard_weighted) ? c.in->shard_w  /* BC_VTP31_TS3D_WEIGHTS */
+                                                            : ar8_weights_for(c.in, c.numel);
     const long words16 = c.numel * c.in->esize / 16;
     if (!weights && words16 < c.in->world) return RAD_E_SHAPE;
     long off[RAD_AR_SYM(MAX_RANKS) + 1];
