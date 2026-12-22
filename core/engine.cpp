@@ -2411,6 +2411,8 @@ int Engine::step_loop() {
             sched_.step_finished(step_tps_ev, /*synced=*/false);
         }
         reclaim_tps_events();
+        /* --prefix-cache-early-publish: after the step's draft passes, before the tier tick. */
+        if (cfg_.prefix_cache_early_publish) sched_.publish_committed_prefill();
         tier_tick();
         loan_tick(/*idle=*/false);
         if (xflex_cap_ > 0 && broker_ && !ahead) {

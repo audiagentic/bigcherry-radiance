@@ -64,6 +64,13 @@ struct SchedReq {
      * moves rather than rolls back (§10). */
     int32_t  draft[RAD_SCHED_MAX_SPEC] = {};
     int32_t  n_draft = 0;
+    /* --prefix-cache-early-publish: the prompt entries this request has indexed in a row from the
+     * start (IPrefixCache::append_prompt), the last of them and its generation; `early_off` once its
+     * chain left the card or changed under it (the close publishes as usual). */
+    int64_t   early_indexed = 0;
+    BlockHash early_tail;
+    uint64_t  early_gen = 0;
+    bool      early_off = false;
     int32_t  conv_cursor = 0;
     /* A tree drafter's parents for `draft` (StepEntry::draft_parent), valid while `draft_tree`;
      * a chain proposal (prompt lookup, or a chain drafter) clears it. */
@@ -536,6 +543,10 @@ public:
      * on the next synchronised step), so back-to-back async chunks cannot inflate prefill_tps. */
     static constexpr int kTpsPendingCap = 128;
     void            step_finished(RadEvent done_ev = nullptr, bool synced = true);
+    /* --prefix-cache-early-publish: after step_finished (the step's draft passes are done with its
+     * buffers), each request whose prefill committed a checkpoint this step indexes its prompt's
+     * whole entries up to it. A no-op when the option is off. */
+    void            publish_committed_prefill();
     /* Non-blocking poll of pending async throughput events; retires completed handles. */
     void            poll_tps_pending();
     /* Called after the engine drains all device streams: credits any pending async chunks now. */
@@ -1006,6 +1017,11 @@ private:
     /* StepResult's counts for the step being committed: the ids whose prompt it completed, and the
      * requests it ended. Reset at every commit. */
     std::vector<uint64_t> last_prefill_ids_;
+    /* --prefix-cache-early-publish: (slot, request id, checkpoint position) for each prefill whose
+     * checkpoint this step's commit made valid; read by publish_committed_prefill. */
+    struct EarlyMark { int32_t slot; uint64_t id; int64_t pos; };
+    std::vector<EarlyMark> early_marks_;
+    std::vector<const std::vector<int32_t>*> early_tables_;   /* publish_committed_prefill's, kept for capacity */
     int                   step_finished_ = 0;
 
     /* Requests whose release waits on something that still refers to them (a deferred reap or a

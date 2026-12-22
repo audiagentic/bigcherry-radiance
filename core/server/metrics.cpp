@@ -231,6 +231,9 @@ void Metrics::sample(const SchedMetrics& m) {
     c_checkpoints_.advance_to(m.checkpoints_written);
     /* The cache's own cumulative counts, turned into deltas like the others. */
     c_prefix_evict_.advance_to(m.prefix_evictions);
+    c_early_published_.advance_to(m.prefix_early_published);
+    c_early_admissions_.advance_to(m.prefix_early_admissions);
+    c_early_adopted_.advance_to(m.prefix_early_adopted_tokens);
     c_prefix_ckpt_evict_.advance_to(m.prefix_ckpt_evictions);
     c_prefix_expired_.advance_to(m.prefix_expired);
     c_prefix_ckpt_expired_.advance_to(m.prefix_ckpt_expired);
@@ -580,6 +583,14 @@ std::string Metrics::render() const {
      * starts evicting prefixes the next turn wants. */
     w.counter("radiance:prefix_cache_evictions_total",
               "Prefix-cache entries evicted (attention blocks).", L, c_prefix_evict_.get());
+    w.counter("radiance:prefix_cache_early_published_total",
+              "Prefix-cache entries indexed while their request was still prefilling "
+              "(--prefix-cache-early-publish).", L, c_early_published_.get());
+    w.counter("radiance:prefix_cache_early_admissions_total",
+              "Admissions that adopted at least one entry a still-running request had published.", L,
+              c_early_admissions_.get());
+    w.counter("radiance:prefix_cache_early_adopted_tokens_total",
+              "Tokens of those adopted entries.", L, c_early_adopted_.get());
     w.counter("radiance:prefix_cache_ckpt_evictions_total",
               "Prefix-cache linear-state checkpoints evicted.", L, c_prefix_ckpt_evict_.get());
     w.counter("radiance:prefix_cache_expired_total",

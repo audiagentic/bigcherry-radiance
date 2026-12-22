@@ -1274,6 +1274,12 @@ const std::vector<ConfigOpt>& config_opts() {
                 "                                    One drafter window more pinned host memory per slot (fewer\n"
                 "                                    auto slots). Needs the prefix cache",
                 &Config::checkpoint_draft_window),
+        opt_flag("--prefix-cache-early-publish",
+                "while a prompt is still prefilling, index its whole entries\n"
+                "                                    up to each checkpoint it commits, so a request with the\n"
+                "                                    same head adopts them before it ends (VRAM only). Off by\n"
+                "                                    default. Needs the prefix cache",
+                &Config::prefix_cache_early_publish),
         opt_bool("--prefix-resume", "MODE",
                 "where a prefix hit resumes: exact (default) only where\n"
                 "                                    an idle server's cold prefill of the prompt starts a\n"

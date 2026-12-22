@@ -201,6 +201,7 @@ private:
     Counter c_attn_cached_, c_linear_cached_, c_checkpoints_;
     Counter c_prefix_queries_;
     Counter c_prefix_evict_, c_prefix_ckpt_evict_;
+    Counter c_early_published_, c_early_admissions_, c_early_adopted_;
     Counter c_prefix_expired_, c_prefix_ckpt_expired_;
     Counter c_prefix_released_, c_prefix_ckpt_released_;
     Counter c_prefix_ckpt_dead_;

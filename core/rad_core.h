@@ -1340,6 +1340,11 @@ struct Config {
      * drafter window of pinned host memory per slot (auto sizing then holds fewer slots). Off by
      * default. Needs the prefix cache and --checkpoint-interval > 0. */
     bool    checkpoint_draft_window = false;
+    /* --prefix-cache-early-publish: a request still prefilling indexes its prompt's whole entries up
+     * to each checkpoint it commits (only those: below no snapshot an entry saves a hybrid model no
+     * work), so a request with the same head can adopt them before it closes. VRAM index only: no
+     * host copies until the close. Off by default. Needs the prefix cache. */
+    bool    prefix_cache_early_publish = false;
     /* geometric-backoff | tip-only | keep-all. §19.1 records the default as unmeasured;
      * core/mem/prefix.h ships the two extremes so they can be compared. */
     std::string checkpoint_policy = "geometric-backoff";

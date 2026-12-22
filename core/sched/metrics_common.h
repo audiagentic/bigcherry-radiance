@@ -95,6 +95,8 @@ struct SchedMetricsCommon {
     int64_t attn_cached_tokens = 0;
     int64_t linear_cached_tokens = 0;
     int64_t prefix_evictions = 0;
+    /* --prefix-cache-early-publish (IPrefixCache::EarlyCounts). */
+    int64_t prefix_early_published = 0, prefix_early_admissions = 0, prefix_early_adopted_tokens = 0;
     int64_t prefix_ckpt_evictions = 0;
     int64_t prefix_ckpt_retired = 0, prefix_ckpt_lru = 0, prefix_ckpt_refused = 0;
     int64_t prefix_expired = 0, prefix_ckpt_expired = 0;   /* --prefix-cache-ttl */
