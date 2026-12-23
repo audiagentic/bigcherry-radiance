@@ -654,7 +654,7 @@ uint32_t rad_plugin_abi_version(void) { return RAD_ABI_VERSION; }
 /* Deliberately wrong: the right version over another layout, as a plugin built against another
  * tree's headers at the same number reports it. Refused at load with both fingerprints. */
 uint64_t rad_plugin_abi_layout(void) { return rad_abi_layout() ^ 1u; }
-#else
+#elif !defined(RADTEST_NOLAYOUT)
 RAD_PLUGIN_ABI_LAYOUT_EXPORT
 #endif
 
