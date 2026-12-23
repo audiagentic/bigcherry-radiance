@@ -8857,7 +8857,8 @@ TEST(the_vram_budget_never_grants_more_than_the_card) {
 
 TEST(vram_budget_kv_zero_dense_offload_gets_1mib_kv_pool) {
     constexpr int64_t MiB = 1 << 20;
-    constexpr int64_t GiB = 1024 * MiB;
+    /* A sixteenth of a GiB: the host backend really allocates the pools, and 31 GiB does not fit a CI runner. */
+    constexpr int64_t GiB = 64 * MiB;
     for (const char* pl : { "layer_offload", "auto" }) {
         Config c = derive_config();
         c.placement = pl;
@@ -8875,7 +8876,7 @@ TEST(vram_budget_kv_zero_dense_offload_gets_1mib_kv_pool) {
         CHECK_EQ(rc, RAD_OK);
         CHECK_EQ(c.vram_kv_mib, 1ll);
         CHECK_EQ(c.vram_weights_mib, (b.claimable + MiB - 1) / MiB);
-        CHECK(has(err, "38.00 GiB"));
+        CHECK(has(err, "2.38 GiB"));
 
         Pools p;
         CHECK_OK(configure_pools(p, c, /*vram_capacity=*/0));
@@ -9123,6 +9124,8 @@ struct TierRun {
                 ++seen["restored"];
             }
         }
+        /* As the engine does after the rebinds: a failed promotion's subtree leaves the index. */
+        x.f.pc.settle();
     }
 
     bool check() {
@@ -9231,6 +9234,7 @@ struct TierRun {
             x.t.plan(1 + (int)r.below(4), &jobs);
             what = fmt("capacity plan %zu", jobs.size());
             for (TierJob& j : jobs) { x.t.report(j, true); ++seen["host drop"]; }
+            x.f.pc.settle();   /* as the engine does after a capacity pass */
         } else if (k < 67) {
             what = "drop_clean";
             seen["dropped"] += x.f.pc.drop_clean();
@@ -9602,9 +9606,12 @@ TEST(sweep_dead_leaves_a_shared_prefix_and_a_live_sequence_alone) {
     const auto c = tok_run(33000, 320);
     publish_hybrid(y, 3, c, { 320 });                  /* sequence 3 still holds its blocks */
     y.f.pc.drop_offdevice(chain_of(c)[19]);            /* as if the host tier lost the end */
+    y.f.pc.settle();
     CHECK_EQ(y.f.pc.sweep_dead(), 0);
     CHECK_EQ(y.f.pc.size(), 19ll);
 }
+
+#include "tests/snapshot_mem_test.inc"
 
 /* Intact hybrid conversations whose deepest snapshot sits below the tip have unusable
  * post-checkpoint tail blocks (admit_one clamps reuse to n_linear_tokens): reclaim unshared tail
@@ -9650,13 +9657,18 @@ TEST(sweep_dead_catches_interior_block_eviction) {
     const auto a = tok_run(38000, 320);                /* 20 blocks */
     publish_hybrid(x, 1, a, { 80, 160, 320 });         /* checkpoints at blocks 5, 10, 20 */
     x.f.kv.free_sequence(1);
+    const int64_t free_before = x.f.kv.spare_tokens();
     x.f.pc.drop_offdevice(chain_of(a)[7]);             /* interior gap at block 7 */
-    CHECK_EQ(x.f.pc.size(), 19ll);
+    CHECK_EQ(x.f.pc.size(), 20ll);                     /* recorded; settle() removes */
+    /* Block 7 takes everything chained after it (13 entries) and the two deepest snapshots. */
+    CHECK_EQ(x.f.pc.settle(), 13);
+    CHECK_EQ(x.f.pc.size(), 7ll);
 
-    /* Blocks 8..19 (12 unreachable past gap) + blocks 5..6 (2 past resume=5) = 14 reclaimed. */
-    CHECK_EQ(x.f.pc.sweep_dead(), 14);
+    /* Blocks 5..6 are past resume=5. */
+    CHECK_EQ(x.f.pc.sweep_dead(), 2);
     CHECK_EQ(x.f.pc.stats().ckpt_dead, 2ll);           /* snapshots at 160 and 320 retired */
-    CHECK_EQ(x.f.pc.stats().drop[kDropVram][kDropDead], 14ll);
+    CHECK_EQ(x.f.pc.stats().drop[kDropVram][kDropDead], 2ll);
+    CHECK(x.f.kv.spare_tokens() > free_before);
     CHECK_EQ(x.f.pc.size(), 5ll);
     const CacheHit h = x.f.pc.lookup(a, {});
     CHECK_EQ(h.n_attn_tokens, 80);
@@ -9666,6 +9678,7 @@ TEST(sweep_dead_catches_interior_block_eviction) {
     CHECK_EQ(x.f.pc.sweep_dead(), 0);
 }
 
+#include "tests/prefix_closure_mem_test.inc"
 /* Intact tail reclamation respects shared prefixes (owners > 1), live sequences, held waiting
  * requests, and in-flight host-to-device promotions. */
 TEST(sweep_dead_intact_tail_respects_shared_live_held_and_promoting_blocks) {
@@ -9727,6 +9740,7 @@ TEST(sweep_dead_intact_tail_respects_shared_live_held_and_promoting_blocks) {
         TierJob j1;
         REQUIRE(x.t.plan_promote(ch[1], &j1));
         x.f.pc.drop_offdevice(ch[2]);                  /* reach = 2, resume = 0 */
+        CHECK_EQ(x.f.pc.settle(), 1);
         CHECK_EQ(x.f.pc.sweep_dead(), 0);
         CHECK(!x.t.doomed(ch[1]));
     }
