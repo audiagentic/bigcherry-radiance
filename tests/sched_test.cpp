@@ -13576,3 +13576,5 @@ TEST(async_prefill_flush_clear_and_zero_step_allocs) {
     CHECK_EQ(ev1.queries, queries_before);
     CHECK_EQ(f.sch.take_retired_tps_events(retired, 4), 0);
 }
+#include "tests/cache_reuse_sched_test.inc"
+#include "tests/next_step_sched_test.inc"

@@ -3,8 +3,9 @@
 #include "rad_internal.h"
 
 #include <algorithm>
+#include <utility>
 #include <cstdio>
-#include <unordered_set>
+#include <unordered_map>
 
 namespace rad {
 
@@ -22,6 +23,15 @@ int IdleTiers::configure(const Config& c) {
     std::lock_guard lk(mu_);
     reset();
     cfg_ = c;
+    window_ = {};
+    method_ = bc::kv_cache::make_cache_method(cfg_.method);
+    if (!method_) {
+        RAD_ERR("kv tiers: unknown cache method '%s' (--kv-cache-method takes: %s)", cfg_.method.c_str(),
+                bc::kv_cache::cache_method_list().c_str());
+        method_ = bc::kv_cache::make_cache_method({});
+        cfg_ = Config{};
+        return RAD_E_INVAL;
+    }
 
     if (cfg_.host_cap_bytes > 0 && cfg_.entry_bytes > 0) {
         const int st = arena_.open(cfg_.entry_bytes, cfg_.host_cap_bytes);
@@ -53,6 +63,7 @@ int IdleTiers::configure(const Config& c) {
                       (long long)(arena_.capacity() * cfg_.block_tokens),
                       humanb(cfg_.entry_bytes).c_str());
         report_ = buf;
+        report_ += "\nkv tiers: cache method " + std::string(method_->name());
         if (cfg_.ckpt_bytes > 0) {
             std::snprintf(buf, sizeof buf,
                           "\nkv tiers: a session's linear state is saved to host memory -- %lld "
@@ -77,7 +88,7 @@ void IdleTiers::reset() {
     host_lru_.clear();
     wb_q_.clear();
     clean_q_.clear();
-    room_.clear();
+    bc_room_.clear();
     wb_stuck_ = false;
     arena_.close();
     cfg_ = Config{};
@@ -105,7 +116,8 @@ void IdleTiers::touch(const BlockHash& key, Rec& r, uint64_t now_ns) {
 
 void IdleTiers::relist(const BlockHash& key, Rec& r) {
     if (r.pending || r.tier == KVTier::Device || r.listed) return;
-    r.it = host_lru_.emplace_hint(host_lru_.end(), LruKey{ r.used_ns, r.depth }, key);
+    const LruKey at = method_->exclusive() ? LruKey{ r.left, 0 } : LruKey{ r.used_ns, r.depth };
+    r.it = host_lru_.emplace_hint(host_lru_.end(), at, key);
     r.listed = true;
 }
 
@@ -115,7 +127,7 @@ bool IdleTiers::wants_copy(const Rec& r) const {
 }
 
 void IdleTiers::queue_copy(const BlockHash& key, Rec& r) {
-    if (!wants_copy(r)) return;
+    if (!wants_copy(r) || method_->exclusive()) return;
     /* A fresh entry worth more than the coldest host entry can make room via plan_writeback,
      * even if it was already queued while the tier was stuck. */
     if (wb_stuck_ && !host_lru_.empty() &&
@@ -231,10 +243,10 @@ IdleTiers::Stats IdleTiers::stats() const {
 /* A chain whose first block has gone can never be hit (see roots_). Called wherever an entry goes
  * for good: forget(), and the sites here that drop an off-device entry and tell the cache. */
 void IdleTiers::drop_rooted(const BlockHash& key) {
-    auto ro = roots_.find(key);
-    if (ro == roots_.end()) return;
-    const std::vector<uint64_t> ids = ro->second;       /* drop_session rewrites the list */
-    for (uint64_t id : ids) drop_session(id);
+    /* Taken out whole, not copied: a removal calls this half way through, so it allocates nothing. */
+    const auto ro = roots_.extract(key);
+    if (ro.empty()) return;
+    for (uint64_t id : ro.mapped()) drop_session(id);
 }
 
 void IdleTiers::forget(const BlockHash& key) {
@@ -280,10 +292,11 @@ bool IdleTiers::writeback_waiting() const {
 
 bool IdleTiers::starved() const {
     std::lock_guard lk(mu_);
-    return !room_.empty();
+    return !bc_room_.empty();
 }
 
 void IdleTiers::plan_writeback(int64_t max_entries, std::vector<TierJob>* out) {
+    return bc_plan_writeback(max_entries, out);   // BigCherry (RUM74): upstream's body below is not used; origins.toml watches it
     if (!host_on() || max_entries <= 0) return;
     std::lock_guard lk(mu_);
     const size_t first = out->size();
@@ -434,7 +447,9 @@ bool IdleTiers::no_copy_coming(const BlockHash& key) const {
     if (it == recs_.end()) return false;
     const Rec& r = it->second;
     if (r.pending || r.doomed || r.tier != KVTier::Device || r.host_slot >= 0) return false;
-    return !r.queued || (wb_stuck_ && room_.empty() && arena_.full());
+    /* An exclusive method copies an entry when it comes to the front, so one is always coming. */
+    if (method_->exclusive()) return false;
+    return !r.queued || (wb_stuck_ && bc_room_.empty() && arena_.full());
 }
 
 bool IdleTiers::droppable(const BlockHash& key) const {
@@ -452,6 +467,7 @@ void IdleTiers::drop_commit(const BlockHash& key) {
     Rec& r = it->second;
     if (r.tier != KVTier::Device) return;
     r.tier = KVTier::Host;
+    r.left = ++left_seq_;
     ++stats_.dropped;
     wb_stuck_ = false;       /* a host record is what a capacity drop takes */
     relist(key, r);
@@ -460,6 +476,7 @@ void IdleTiers::drop_commit(const BlockHash& key) {
 /* ------------------------------------------------------------------ capacity and expiry */
 
 void IdleTiers::plan(int budget, std::vector<TierJob>* out) {
+    return bc_plan(budget, out);   // BigCherry (RUM74): upstream's body below is not used; origins.toml watches it
     if (!host_on() || budget <= 0) return;
     std::lock_guard lk(mu_);
     /* Drop one entry for each copy refused, least valuable first, and only one worth less than
@@ -497,10 +514,13 @@ void IdleTiers::plan(int budget, std::vector<TierJob>* out) {
 
 void IdleTiers::expired(uint64_t cutoff_ns, size_t max, std::vector<BlockHash>* out) const {
     std::lock_guard lk(mu_);
-    /* The list holds no pending record (relist), so every key here can go now. */
-    for (auto it = host_lru_.begin();
-         it != host_lru_.end() && it->first.used_ns < cutoff_ns && out->size() < max; ++it)
+    /* The list holds no pending record (relist), so every key here can go now. In leaving order (an exclusive
+     * method) the walk still stops at the first record in use since the cutoff: one behind it waits for it. */
+    for (auto it = host_lru_.begin(); it != host_lru_.end() && out->size() < max; ++it) {
+        const auto r = recs_.find(it->second);
+        if (r == recs_.end() || r->second.used_ns >= cutoff_ns) break;
         out->push_back(it->second);
+    }
 }
 
 bool IdleTiers::plan_promote(const BlockHash& key, TierJob* out) {
@@ -536,6 +556,8 @@ void IdleTiers::report(const TierJob& job, bool ok, uint64_t now_ns) {
 
     /* A record forgotten mid-transfer is finished off here, before the per-kind handling. */
     if (r.doomed) {
+        /* The copy has stopped reading its GPU source on every rank (reports follow the fence). */
+        if (job.kind == TierJob::Kind::WriteBack && on_source_) on_source_(job.key);
         /* The job's slot may or may not be the record's: a write-back's slot belongs to the job
          * until it reports. Free each distinct slot once. */
         if (job.host_slot >= 0 && job.host_slot != r.host_slot) give_slot(job.host_slot);
@@ -587,7 +609,8 @@ void IdleTiers::report(const TierJob& job, bool ok, uint64_t now_ns) {
                 /* A request is about to hit it. */
                 if (now_ns) r.used_ns = now_ns;
                 ++stats_.promoted;
-                queue_clean(job.key, r);
+                /* An exclusive method keeps the copy as surplus (PrefixCache::surplus_) until a copy needs its slot. */
+                if (!method_->exclusive()) queue_clean(job.key, r);
                 return;
             }
             if (!job.started) {

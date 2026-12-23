@@ -55,8 +55,22 @@ struct Out {
     FILE* f = nullptr;
     uint64_t sum = 0xcbf29ce484222325ull;
     bool ok = true;
+    size_t pending = 0;
     void raw(const void* p, size_t n) {
-        if (ok && n && std::fwrite(p, 1, n, f) != n) ok = false;
+        // Keep the final sync bounded while the owner watches file growth.
+        constexpr size_t step = 64u << 20;
+        auto data = static_cast<const unsigned char*>(p);
+        while (ok && n) {
+            const size_t chunk = n < step - pending ? n : step - pending;
+            if (std::fwrite(data, 1, chunk, f) != chunk) { ok = false; break; }
+            data += chunk;
+            n -= chunk;
+            pending += chunk;
+            if (pending == step) {
+                ok = std::fflush(f) == 0 && ::fsync(::fileno(f)) == 0;
+                pending = 0;
+            }
+        }
     }
     void put(const void* p, size_t n) { sum = sum64(sum, p, n); raw(p, n); }
     template <class T> void val(const T& v) { put(&v, sizeof v); }
@@ -98,7 +112,7 @@ std::string file_id(const std::string& identity, int64_t slot, int64_t ck, int64
 }  // namespace
 
 int PrefixCache::prepare_save(const std::string& identity, HostArena* ck_store, SaveSnapshot* out,
-                              const std::unordered_set<int32_t>* skip_ck_slots) const {
+                              const std::unordered_set<int32_t>* skip_ck_slots, bool shutdown) const {
     if (!out) return RAD_E_INVAL;
     *out = SaveSnapshot{};
     if (!enabled_ || !tiers_ || !tiers_->host_on() || !demotable_) return RAD_E_UNSUPPORTED;
@@ -133,7 +147,7 @@ int PrefixCache::prepare_save(const std::string& identity, HostArena* ck_store, 
             auto r = T.recs_.find(h);
             if (e == map_.end() || r == T.recs_.end()) continue;
             const IdleTiers::Rec& rec = r->second;
-            if (rec.host_slot < 0 || rec.pending || rec.doomed) continue;
+            if (rec.pending || rec.doomed || (rec.host_slot < 0 && !(shutdown && T.wants_copy(rec)))) continue;
             ents.push_back({ &e->first, &e->second, &rec });
         }
         std::sort(ents.begin(), ents.end(), [](const EntRef& a, const EntRef& b) {
@@ -152,8 +166,8 @@ int PrefixCache::prepare_save(const std::string& identity, HostArena* ck_store, 
             e.n_children = x.e->n_children;
             e.tokens = x.e->tokens;
             e.host_slot = x.r->host_slot;
-            e.data = T.arena_.at(x.r->host_slot);
-            if (!e.data) continue;
+            if (e.host_slot >= 0) e.data = T.arena_.at(e.host_slot);
+            if (!e.data && !shutdown) continue;
             out->ents.push_back(std::move(e));
         }
         out->rows.reserve(rows.size());
@@ -172,7 +186,7 @@ int PrefixCache::prepare_save(const std::string& identity, HostArena* ck_store, 
         /* Pin host slots after all allocations under T.mu_ have succeeded. */
         size_t kept = 0;
         for (size_t i = 0; i < out->ents.size(); ++i) {
-            if (!T.arena_.pin(out->ents[i].host_slot)) continue;
+            if (!shutdown && !T.arena_.pin(out->ents[i].host_slot)) continue;
             if (kept != i) out->ents[kept] = std::move(out->ents[i]);
             ++kept;
         }
@@ -182,6 +196,7 @@ int PrefixCache::prepare_save(const std::string& identity, HostArena* ck_store, 
     /* Checkpoint arena is governed by the caller's scheduler lock (not T.mu_), matching
      * finish_save(). Build metadata first, then pin. */
     const int64_t ck_bytes = slot_bytes_of(ck_store);
+    rank_save_rows(*out);
     out->id = file_id(identity, slot_bytes, ck_bytes, block_size_);
     out->block_size = block_size_;
     out->slot_bytes = slot_bytes;
@@ -205,7 +220,7 @@ int PrefixCache::prepare_save(const std::string& identity, HostArena* ck_store, 
         }
         size_t kept = 0;
         for (size_t i = 0; i < cks.size(); ++i) {
-            if (!ck_store->pin(cks[i].ck_slot)) continue;
+            if (!shutdown && !ck_store->pin(cks[i].ck_slot)) continue;
             if (kept != i) cks[kept] = std::move(cks[i]);
             ++kept;
         }
