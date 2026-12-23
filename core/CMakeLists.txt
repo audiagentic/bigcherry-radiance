@@ -50,6 +50,12 @@ if(NOT DEFINED BC_SERVING_V2_CMAKE)
 endif()
 include("${BC_SERVING_V2_CMAKE}")
 target_link_libraries(rad_core PUBLIC bc_serving_v2)
+# BigCherry RSC30: the host KV tier's cache methods are BigCherry's own component sources.
+if(NOT DEFINED BC_KV_CACHE_CMAKE)
+  message(FATAL_ERROR "RSC30: -DBC_KV_CACHE_CMAKE=<bigcherry>/engines/radiance/components/kv-cache/CMakeLists.txt "
+                      "is required (the cache methods); the BigCherry lane passes it")
+endif()
+include("${BC_KV_CACHE_CMAKE}")
 get_filename_component(_bc_serving "${BC_SERVING_V2_CMAKE}" DIRECTORY)
 target_sources(rad_core PRIVATE "${_bc_serving}/bc_serving_engine.cpp" "${_bc_serving}/bc_serving_managed_bind.cpp")
 target_sources(rad_core PRIVATE "${_bc_serving}/bc_plan_check.cpp")
