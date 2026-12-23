@@ -220,9 +220,17 @@ public:
      * off-device or already has work outstanding. */
     bool plan_promote(const BlockHash& key, TierJob* out);           /* leader only */
 
-    /* ---------------- RADIANCE_DEBUG_TIER_VERIFY, the replicated window ----------------
+    /* BC_RSC26_TIER_VERIFY_API: --kv-tier-verify. 0 is off, 1 checks every entry, n checks the entries
+     * in host slots that are a multiple of n. Set after configure() and before the first transfer. Each rank
+     * sums the part of a host slot it wrote once the copy has landed, and checks it again before a restore
+     * reads the slot; an entry whose bytes changed fails on that rank, so the engine drops it (the request
+     * recomputes) and never serves it. The sum is a 64-bit hash: a check of the host copy, not of the
+     * transfer back into the pool. */
+    void set_verify(int every);
+
+    /* ---------------- --kv-tier-verify, the replicated window ----------------
      *
-     * A replicated group's bytes are the plugin's claim. Under the variable a follower gathers the
+     * A replicated group's bytes are the plugin's claim. While verifying a follower gathers the
      * replicated groups it would otherwise leave to the leader into a pinned scratch beside the
      * copy and hashes them once landed; the engine, once every rank has landed, takes each sum
      * and has the leader compare it with the window it wrote. Off, a follower moves nothing for
@@ -238,6 +246,7 @@ public:
     struct Stats {
         int64_t passes = 0, jobs = 0, bytes_out = 0, bytes_in = 0;
         int64_t rep_checked = 0, rep_mismatch = 0;   /* verify_replicated's tallies */
+        int64_t verify_checked = 0, verify_failed = 0;   /* BC_RSC26_TIER_VERIFY_STATS: this rank's restore checks */
     };
     const Stats& stats() const { return st_; }
 
@@ -354,13 +363,19 @@ private:
      * window, above. A copy out is hashed once landed (first seen by copy_state). */
     bool      verify_ = false;
     bool      verify_rep_ = false;    /* a follower gathering the replicated groups to verify */
-    std::unordered_map<BlockHash, uint64_t, BlockHashHash> out_sum_;
+    /* BC_RSC26_TIER_VERIFY_SLOTS: one sum per host slot (the arena's capacity), with the entry it was taken
+     * for, so the record is bounded and a slot reused by another entry is not compared. */
+    int       verify_every_ = 0;
+    int64_t   verify_seen_ = 0;       /* st_.verify_checked already passed to the policy */
+    struct SlotSum { BlockHash key; uint64_t sum = 0; bool set = false; };
+    std::vector<SlotSum> slot_sum_;
     std::unordered_map<BlockHash, uint64_t, BlockHashHash> rep_sum_;   /* follower */
     struct VerifyNote { BlockHash key; int32_t host_slot = -1; int64_t ord = -1; };
     std::vector<VerifyNote> verify_pending_;
     char*     vrep_ = nullptr;        /* pinned, max_copy_ * rep_bytes_: a follower's gather */
-    void      verify_note(const BlockHash& key, const char* slot);
-    void      verify_check(const BlockHash& key, const char* slot);
+    bool      verify_wants(int32_t host_slot) const;   /* BC_RSC26_TIER_VERIFY_DECL */
+    void      verify_note(const BlockHash& key, int32_t host_slot);
+    bool      verify_check(const BlockHash& key, int32_t host_slot);
 
     std::string report_;
     Stats     st_;
