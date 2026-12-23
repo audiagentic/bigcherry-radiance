@@ -108,6 +108,7 @@ int  r4d_attn_decode_h256_gqa6_i8kv   (const R4DArgs* a, hipStream_t stream);
 int  r4d_attn_decode_h256_gqa6_bf16kv (const R4DArgs* a, hipStream_t stream);
 // The DFlash2 drafter's geometry: head_dim 128, 4 queries per KV head, sliding window. Decode
 // only (q_len * gqa <= 64).
+int  r4d_attn_decode_h128_gqa4_fp8kv (const R4DArgs* a, hipStream_t stream);
 int  r4d_attn_decode_h128_gqa4_i8kv   (const R4DArgs* a, hipStream_t stream);
 int  r4d_attn_decode_h128_gqa4_bf16kv (const R4DArgs* a, hipStream_t stream);
 long r4d_attn_decode_h128_gqa4_scratch_bytes(const R4DArgs* a);

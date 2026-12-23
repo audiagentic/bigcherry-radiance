@@ -20,7 +20,7 @@
 #include "r4d_args.h"
 #include "r4d_chain.h"
 #include "r4d_emit.h"
-#include "r4d_common.h"
+#include "r4d_b16_kv.h"
 #include "r4d_kv_i4r.h"
 #include "rad_kv_i4r.h"   // rad_kv_i4r_rot_mask
 #include "rad_yarn.h"
@@ -60,7 +60,7 @@ struct QkKvStore {
 
 /* Backend-only tail for rotated int4/int6 paged caches (i4r/i6r). Neutral qk_norm_rope_gate,
  * bf16/i8 KV store, and rope_table live in libgeneric/gen_qk_norm_rope_gate.hip. */
-enum { QK_KV_I4R = 9, QK_KV_STREAMED_I4R = 10, QK_KV_I6R = 11, QK_KV_STREAMED_I6R = 12 };
+enum { QK_KV_NONE = 0, QK_KV_I4R = 9, QK_KV_STREAMED_I4R = 10, QK_KV_I6R = 11, QK_KV_STREAMED_I6R = 12 };
 
 /* KV folds kv_store in: a k head's block, holding the token's rotated k one element per lane, also
  * writes that element and the head's v element into the cache at the token's slot, as bf16 like
@@ -72,7 +72,7 @@ enum { QK_KV_I4R = 9, QK_KV_STREAMED_I4R = 10, QK_KV_I6R = 11, QK_KV_STREAMED_I6
     const void* __restrict__ WK, const void* __restrict__ CS, const void* __restrict__ POS,     \
     long cs_rows, int nq, int nkv, int rot, float eps, float wadd, int qg_pitch,                \
     int k_pitch, int cs_f32, int pos_i64, int w_f32, QkKvStore kvs
-template <int HD, int KV>
+template <int HD, int KV, RadKVLayout Layout = RAD_KVQ_NONE>
 __device__ __forceinline__ void r4d_qk_norm_rope_gate_body(R4D_QK_NORM_ROPE_GATE_PARAMS) {
   constexpr int THR = 256;
   __shared__ float lds[THR / 32];
@@ -203,15 +203,39 @@ __device__ __forceinline__ void r4d_qk_norm_rope_gate_body(R4D_QK_NORM_ROPE_GATE
         }
       }
     }
+  } else if constexpr (r4d_b16_layout(Layout)) {
+    if (isk && t < HD) {
+      using Format = R4dKvBytes<Layout>;
+      constexpr size_t row = HD / 16 * Format::row16;
+      constexpr size_t value = HD / 16 * Format::value16;
+      const int32_t sl = kvs.slot[tok];
+      const uint32_t page = (uint32_t)kvs.block_size;
+      if (sl >= 0 && (uint32_t)sl / page < (uint32_t)kvs.n_blocks) {
+        const uint32_t blk = (uint32_t)sl / page, off = (uint32_t)sl % page;
+        auto* dst = (uint8_t*)kvs.cache + (((size_t)blk * nkv + lh) * page + off) * row;
+        ((__hip_bfloat16*)dst)[t] = __float2bfloat16(res);
+        const float v = __bfloat162float(kvs.v[(size_t)tok * kvs.v_pitch + (size_t)lh * HD + t]);
+        if constexpr (Layout == RAD_KVQ_B16I8) {
+          constexpr int group = Format::group;
+          constexpr size_t scale = HD / 16 * Format::value_scale16;
+          float amax = fabsf(v);
+          for (int mask = group / 2; mask >= 1; mask >>= 1)
+            amax = fmaxf(amax, __shfl_xor(amax, mask, 32));
+          const uint32_t sb = r4d_b16_scale_bits(amax);
+          dst[value + t] = (uint8_t)r4d_b16_i8_code(v, (float)__builtin_bit_cast(_Float16, (uint16_t)sb));
+          if (t % group == 0) *(uint16_t*)(dst + scale + (t / group) * 2) = (uint16_t)sb;
+        }
+      }
+    }
   }
 }
 
 // The kernel around the body: CH `r4dchain` is the chained form (r4d_chain.h).
-template <int HD, int KV, class CH>
+template <int HD, int KV, class CH, RadKVLayout Layout = RAD_KVQ_NONE>
 __global__ __launch_bounds__(256)
 void r4d_qk_norm_rope_gate_kernel(R4D_QK_NORM_ROPE_GATE_PARAMS) {
   if (CH::on) r4d_chain_wait();
-  r4d_qk_norm_rope_gate_body<HD, KV>(QG, K, QO, KO, GO, WQ, WK, CS, POS, cs_rows, nq, nkv, rot, eps,
+  r4d_qk_norm_rope_gate_body<HD, KV, Layout>(QG, K, QO, KO, GO, WQ, WK, CS, POS, cs_rows, nq, nkv, rot, eps,
                                      wadd, qg_pitch, k_pitch, cs_f32, pos_i64, w_f32, kvs);
   if (CH::on) r4d_chain_done();
 }
@@ -221,7 +245,7 @@ enum { QK_QGATE = 0, QK_K, QK_COSSIN, QK_POS, QK_WQ, QK_WK, QK_QOUT, QK_KOUT, QK
        QK_V, QK_SLOT, QK_CACHE, QK_RES, QK_HOST, QK_SBLK };
 
 /* The body of both forms; KVF is the kv_store fold and `kvs` its cache, already checked. */
-template <int KVF>
+template <int KVF, RadKVLayout Layout = RAD_KVQ_NONE>
 static int qk_body(const RadArgs* args, RadStream stream, const QkKvStore& kvs) {
   const bool chain = r4d_geti_or(args, "chain", 0) != 0;   // the chained form (r4d_chain.h)
   const RadTensor* qg = r4d_opt(args, QK_QGATE);
@@ -277,7 +301,7 @@ static int qk_body(const RadArgs* args, RadStream stream, const QkKvStore& kvs) 
   const int nh = (int)(nq + nkv);
   // One block per (token, head), 256 threads, one element per lane. The width is fixed at 256, not
   // fitted to the head count, so the sum of squares matches r4d_rmsnorm_bf16 (see the kernel).
-#define R4D_QKG_E(H, CH_) emit_rc = R4D_EMIT(stream, (r4d_qk_norm_rope_gate_kernel<H, KVF, CH_>), \
+#define R4D_QKG_E(H, CH_) emit_rc = R4D_EMIT(stream, (r4d_qk_norm_rope_gate_kernel<H, KVF, CH_, Layout>), \
     dim3((int)M, nh), dim3(256), 0, (const __hip_bfloat16*)r4d_p(qg), \
     (const __hip_bfloat16*)r4d_p(k), (__hip_bfloat16*)r4d_wp(qo), (__hip_bfloat16*)r4d_wp(ko), \
     (__hip_bfloat16*)r4d_wp(go), r4d_p(wq), r4d_p(wk), r4d_p(cs), r4d_p(po), (long)cs_rows, \
@@ -307,9 +331,12 @@ static int qk_kv_store(const RadArgs* args, RadStream stream, bool streamed) {
   const RadTensor* sb  = streamed ? r4d_opt(args, QK_SBLK) : nullptr;
   if (!k || !v || !sm || !kv || (streamed && (!res || !ho))) return R4D_NO(RAD_E_INVAL);
   const char* kvd = r4d_gets(args, "kv_dtype");
-  const uint32_t want = kvd ? rad_dtype_parse(kvd) : (uint32_t)RAD_DT_INVALID;
+  const RadKVLayout layout = rad_kvq_from_name(kvd);
+  const bool b16 = r4d_b16_layout(layout);
+  if (b16 && streamed) return R4D_NO(RAD_E_UNSUPPORTED);
+  const uint32_t want = b16 ? (uint32_t)RAD_U8 : kvd ? rad_dtype_parse(kvd) : (uint32_t)RAD_DT_INVALID;
   if (v->dtype != RAD_BF16 || sm->dtype != RAD_I32 || kv->dtype != want ||
-      (kv->dtype != RAD_I4R && kv->dtype != RAD_I6R))
+      (!b16 && kv->dtype != RAD_I4R && kv->dtype != RAD_I6R))
     return R4D_NO(RAD_E_DTYPE);
   if (streamed && (res->dtype != RAD_I32 || ho->dtype != RAD_U8 || (sb && sb->dtype != RAD_I32)))
     return R4D_NO(RAD_E_DTYPE);
@@ -322,7 +349,8 @@ static int qk_kv_store(const RadArgs* args, RadStream stream, bool streamed) {
   const long long nkv = r4d_geti_or(args, "n_head_kv", 0);
   const long long bs  = r4d_geti_or(args, "block_size", 0);
   if (hd <= 0 || nkv <= 0 || bs <= 0) return R4D_NO(RAD_E_SHAPE);
-  const long long rowe = i4r ? hd + 4 : hd * 3 / 2 + 4;
+  if (b16 && (hd != 256 || (bs != 4 && bs != 16))) return R4D_NO(RAD_E_SHAPE);
+  const long long rowe = bc_kv_group_row_elems(layout, kv->dtype, hd);
   if (kv->rank != 4 || kv->shape[1] != nkv || kv->shape[2] != bs || kv->shape[3] != rowe)
     return R4D_NO(RAD_E_SHAPE);
   const long long M = qg ? qg->shape[0] : k->shape[0];
@@ -340,6 +368,7 @@ static int qk_kv_store(const RadArgs* args, RadStream stream, bool streamed) {
   kvs.n_blocks   = (int)kv->shape[0];
   kvs.nrm        = 1.0f / sqrtf((float)hd);
   kvs.rot        = rad_kv_i4r_rot_mask();
+  if (layout == RAD_KVQ_B16I8) return qk_body<QK_KV_NONE, RAD_KVQ_B16I8>(args, stream, kvs);
   if (!streamed)
     return i4r ? qk_body<QK_KV_I4R>(args, stream, kvs)
                : qk_body<QK_KV_I6R>(args, stream, kvs);
