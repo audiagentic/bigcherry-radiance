@@ -206,6 +206,32 @@ TEST(abi_mismatch_is_refused_by_name_with_both_versions) {
 
 /* The right version over another layout (a plugin built against another tree's headers at the same
  * number) is refused, with both fingerprints. */
+/* ABI49 migration gates: a real ABI44 plugin and an ABI49 plugin without the
+ * required layout export must both be refused by the loader. */
+TEST(an_abi44_plugin_is_refused_by_the_abi49_engine) {
+    const char* path = std::getenv("RADTEST_ABI44_PLUGIN");
+    if (!path || !*path) return; /* the dedicated migration gate supplies a retained ABI44 DSO */
+    Registry r;
+    const int st = r.load_plugin(path, 0);
+    CHECK_EQ(st, RAD_E_ABI);
+    CHECK_EQ(r.plugins().size(), (size_t)0);
+    const std::string e = errs(r);
+    CHECK(has(e, path));
+    CHECK(has(e, "ABI version 44"));
+    CHECK(has(e, "this engine is version 49"));
+}
+
+TEST(an_abi49_plugin_without_layout_export_is_refused) {
+    Registry r;
+    const std::string path = bad_dir() + "/radtest_nolayout.so";
+    const int st = r.load_plugin(path, 0);
+    CHECK_EQ(st, RAD_E_ABI);
+    CHECK_EQ(r.plugins().size(), (size_t)0);
+    const std::string e = errs(r);
+    CHECK(has(e, "radtest_nolayout.so"));
+    CHECK(has(e, "exports no rad_plugin_abi_layout"));
+}
+
 TEST(a_foreign_layout_under_the_right_version_is_refused) {
     Registry r;
     const int st = r.load_plugin(bad_dir() + "/radtest_badlayout.so", 0);

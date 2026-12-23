@@ -18,6 +18,9 @@ target_compile_definitions(radtest_badabi PRIVATE RADTEST_BADABI=1)
 rad_add_plugin(radtest_badlayout testkernels/bad SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/testplugin.cc)
 target_compile_definitions(radtest_badlayout PRIVATE RADTEST_BADLAYOUT=1)
 
+rad_add_plugin(radtest_nolayout testkernels/bad SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/testplugin.cc)
+target_compile_definitions(radtest_nolayout PRIVATE RADTEST_BASE=1 RADTEST_NOLAYOUT=1)
+
 # Two architecture plugins claiming one architecture id: the first is identified, the second
 # refused.
 rad_add_plugin(radtest_arch testarch SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/testplugin.cc)
