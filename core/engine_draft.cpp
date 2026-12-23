@@ -5,6 +5,7 @@
  * declares which (rad_declare_drafter); nothing here depends on the model.
  */
 #include "engine_priv.h"
+#include "bc_rank_choices.h"
 
 #include "sample/mtp_couple_evidence.h"
 #include "sched/mtp_couple_bind.h"
@@ -56,6 +57,7 @@ int Engine::step_state_init() {
     if (!ranks_.empty()) RAD_TRY(rad_dev_set(ranks_[0]->device));
     slots_host_ = static_cast<StepSlot*>(rad_dev_alloc(slot_bytes, RAD_MEM_HOST_PINNED));
     if (!slots_host_) return RAD_E_NOMEM;
+    if (ranks_.size() > 1) rank_choices_ = std::make_shared<RankChoices>();
 
     /* --draft-coupling: the head's two planes, found by name in the declared program, and the
      * pinned staging beside them. A program without them is refused rather than served
@@ -272,6 +274,7 @@ int Engine::step_state_init() {
 }
 
 void Engine::step_state_fini() {
+    rank_choices_.reset();
     for (auto& rk : ranks_) {
         (void)rad_dev_set(rk->device);
         if (rk->step_slots) rad_dev_free(rk->step_slots, RAD_MEM_DEVICE);
@@ -327,7 +330,7 @@ bool Engine::serial_drafting() const {
 
 /* One advance on every rank against the scheduler's latest build, over its first `rows` rows
  * when given, else all. */
-int Engine::advance_all(int mode, int round, bool from_proposal, int rows) {
+int Engine::advance_all(int mode, int round, bool from_proposal, int rows, int sampled) {
     for (size_t i = 0; i < ranks_.size(); ++i) {
         Rank& rk = *ranks_[i];
         AdvanceArgs a = sched_.advance_args((int)i);
@@ -364,7 +367,15 @@ int Engine::advance_all(int mode, int round, bool from_proposal, int rows) {
                     a.st ? "proposal buffer" : "step state");
             return RAD_E_STATE;
         }
+        if (rank_choices_) {
+            RAD_TRY(rad_dev_set(rk.device));
+            RAD_TRY(rank_choices_->before(a, sampled, i, ranks_.size(), cfg_.max_seqs, rk.ctx.stream()));
+        }
         RAD_TRY(step_advance(a, rk.ctx.stream()));
+        if (rank_choices_) {
+            RAD_TRY(rank_choices_->after(a, i, cfg_.max_seqs, rk.ctx.stream()));
+            RAD_TRY(rad_dev_set(ranks_[0]->device));
+        }
     }
     return RAD_OK;
 }
@@ -711,11 +722,11 @@ int Engine::issue_serial_drafter(int step, StepOut& so) {
     const bool history_only = drafter_.kind == RAD_DRAFT_HISTORY;
     /* A step issued ahead continues from the card's acceptance, so run it even without drafts. */
     if (!serial_drafting() && !history_only) {
-        if (pipelining_) RAD_TRY(advance_all(ADV_ACCEPT, 0, false));
+        if (pipelining_) RAD_TRY(advance_all(ADV_ACCEPT, 0, false, -1, so.n_rows));
         return RAD_OK;
     }
 
-    RAD_TRY(advance_all(ADV_ACCEPT, 0, false));
+    RAD_TRY(advance_all(ADV_ACCEPT, 0, false, -1, so.n_rows));
     RAD_TRY(collect_issue(so, /*fence=*/true));
 
     /* serial_begin needs a pass budget even for history alone. The scheduler's speculative
@@ -1200,7 +1211,7 @@ int Engine::issue_block_drafter(int step, StepOut& so) {
     block_rows_ = 0;
     if (!block_drafting()) return RAD_OK;
 
-    RAD_TRY(advance_all(ADV_ACCEPT, 0, false));
+    RAD_TRY(advance_all(ADV_ACCEPT, 0, false, -1, so.n_rows));
     /* A tree's accepted path into place in the trunk's cache, against the same build (the step
      * just accepted), before any later pass reads it. */
     if (tree_) RAD_TRY(tree_compact(-1));
