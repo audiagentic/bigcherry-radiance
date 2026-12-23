@@ -386,6 +386,7 @@ HttpResponse Server::handle_sessions(const HttpRequest& req) {
                    { "promoted", c.promoted }, { "host_drops", c.host_drops },
                    { "held_back", c.held_back },
                    { "restore_cuts", sm.prefix_restore_cuts },
+                   { "restored_tokens", sm.prefix_host_restored_tokens },   /* BC_RSC26_HOST_TOKENS_MOVED */
                    { "failures", c.failures },
                    { "rebind_lost", c.rebind_lost } };   /* BC_RSC26_REBIND_LOST_SESSIONS */
     /* Snapshot store on a hybrid model: bytes per snapshot and slot count. `bytes_each` is 0
@@ -690,6 +691,7 @@ HttpResponse Server::handle_stats(const HttpRequest& req) {
             j["prompt"]    = q.prompt_tokens;
             j["computed"]  = q.computed_tokens;
             j["cached"]    = q.cached_tokens;
+            j["cached_host"] = q.cached_host_tokens;   /* BC_RSC26_HOST_TOKENS_REQ_JSON */
             j["output"]    = q.output_tokens;
             j["max"]       = q.max_tokens;
             j["ctx"]       = q.ctx_tokens;

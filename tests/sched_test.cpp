@@ -2381,6 +2381,7 @@ TEST(a_hit_resuming_far_below_its_blocks_is_counted_as_cut) {
 
 /* A restore that came back cut is counted once, by the admission it served: a request refused
  * and asked again restores again, and only the attempt that admits it counts. */
+#include "tests/host_tokens_sched_test.inc"
 TEST(a_cut_restore_is_counted_once_per_admission) {
     Fixture f(/*blocks=*/12, /*states=*/64);
     CHECK_OK(f.start());
