@@ -3131,6 +3131,8 @@ TEST(the_cache_reports_the_context_it_is_holding) {
 
 /* ================================================================== the split lookup */
 
+#include "tests/early_publish_mem_test.inc"
+
 TEST(split_lookup_reuses_attention_between_checkpoints) {
     Fixture f(/*with_linear=*/true, /*ckpt_slots=*/4);
     CHECK_EQ(f.pc.checkpoint_interval(), 64ll);
