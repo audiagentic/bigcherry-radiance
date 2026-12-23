@@ -148,6 +148,25 @@ diag::RunFacts Engine::run_facts(bool failed) const {
     r.prefix_cache    = cfg_.prefix_cache;
     r.prefix_cache_off_why = prefix_off_why_;
     r.host_pool_mib   = cfg_.host_pool_mib;
+    r.max_model_len = cfg_.max_ctx > 0 ? cfg_.max_ctx : meta_.n_ctx_train;
+    r.checkpoint_slots = std::max<int64_t>(0, cfg_.checkpoint_slots);
+    if (!ranks_.empty() && ranks_[0]->tiers.host_on()) r.host_kv_mib = cfg_.prefix_cache_mib;
+    for (const auto& rk : ranks_) {
+        auto m = rk->bc_memory;
+        m.card = dev_pci_address(rk->device);
+        m.host_pool_bytes = rk->pools.host_pinned().bytes();
+        int64_t tokens = 0;
+        for (const auto& group : rk->kv.plans()) {
+            m.kv_bytes += rk->kv.pool_bytes_carved(group.index);
+            if (!group.paged() || (group.kind == RAD_KV_WINDOW && !group.runtime_win) ||
+                group.block_size <= 0) continue;
+            const int64_t t = group.n_blocks * group.block_size;
+            if (tokens == 0 || t < tokens) tokens = t;
+        }
+        if (tokens > 0 && (!r.kv_cache_tokens || tokens < r.kv_cache_tokens)) r.kv_cache_tokens = tokens;
+        r.rank_memory.push_back(m);
+    }
+    r.classify_spill();
     {
         int64_t pinned = 0, mapped = 0, n = 0;
         rad_dev_alloc_totals(RAD_MEM_HOST_PINNED, &pinned, &n);
