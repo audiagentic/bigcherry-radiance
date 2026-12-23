@@ -2714,6 +2714,10 @@ int table(const RadTensor* t, uint32_t dtype, int bits, long experts, long n, lo
     *row = (int)(t->stride[1] * bits / 8);
     return RAD_OK;
 }
+/* NCK06_DOT_INCLUDE */ 
+#ifdef BC_NCK_DOT
+#include "bc_nck_dot.h"
+#endif
 int body(const RadArgs* a, RadStream stream) {
     if (!a || a->n_t < 9) return RAD_E_INVAL;
     const auto *aq = rad_arg_in(a, 0), *as = rad_arg_in(a, 1), *sorted = rad_arg_in(a, 4),
@@ -2776,7 +2780,18 @@ int body(const RadArgs* a, RadStream stream) {
     m.out16 = (reinterpret_cast<uintptr_t>(y->data) & 15) == 0 && m.yr % 8 == 0;
     m.as16 = (reinterpret_cast<uintptr_t>(as->data) & 15) == 0 && m.asr % 4 == 0;
     m.no_zero_tail = r4d_geti_or(a, "no_zero_tail", 0) != 0 ? 1 : 0;
-    const bool chain = r4d_geti_or(a, "chain", 0) != 0;
+    /* NCK06_DOT_DOWN */ const bool chain = r4d_geti_or(a, "chain", 0) != 0;
+#ifdef BC_NCK_DOT
+    if (!chain && m.ag32 && m.T <= nck_limits::small_routes && m.topk == nck_limits::top_k && m.parts == 1 &&
+        m.sorted_a &&
+        m.k[0] == 4096 && m.k[1] == 4096 && m.n[0] == 768 && m.n[1] == 768) {
+        return R4D_EMIT(stream, (nck_dot::dot_decode<4096, 32, false>),
+                        dim3(96, m.T), dim3(256), 0,
+                        (const uint8_t*)aq->data, (const float*)as->data,
+                        w[0]->data, s[0]->data, w[1]->data, s[1]->data,
+                        (const int*)sorted->data, (const int*)off->data, y->data, nullptr, m);
+    }
+#endif
     /* Decode steps of one or two token rows use a compact live-expert grid on the expert-major
      * form and allow chaining when the grid fits the AQL unbarred occupancy budget (chain_room).
      * Larger verify steps stay plain so chaining overhead does not regress multi-token runs. */
@@ -3084,7 +3099,25 @@ int body_relu2_fp8(const RadArgs* a, RadStream stream) {
     m.out16 = (reinterpret_cast<uintptr_t>(q->data) & 7u) == 0 && (m.yr & 7) == 0;
     m.as16 = (reinterpret_cast<uintptr_t>(as->data) & 15u) == 0 && (m.asr & 3) == 0;
     m.no_zero_tail = r4d_geti_or(a, "no_zero_tail", 0) != 0 ? 1 : 0;
-    const bool chain = r4d_geti_or(a, "chain", 0) != 0;
+    /* NCK06_DOT_UP */ const bool chain = r4d_geti_or(a, "chain", 0) != 0;
+#ifdef BC_NCK_DOT
+    if (!chain && m.ag32 && m.T <= nck_limits::small_routes && m.topk == nck_limits::top_k && m.parts == 1 &&
+        !m.sorted_a && m.ue8m0 && m.out16 &&
+        m.k[0] == 768 && m.k[1] == 768 && m.n[0] == 4096 && m.n[1] == 4096) {
+        if (nck_dot::use_wide(m.T, m.experts, r4d_geti_or(a, "experts_total", 0))) {
+            return R4D_EMIT(stream, (nck_dot::dot_decode_wide<768, 8>),
+                            dim3(m.N / (32 * nck_dot::up_outputs), m.T), dim3(256), 0,
+                            (const uint8_t*)aq->data, (const float*)as->data,
+                            w[0]->data, s[0]->data, w[1]->data, s[1]->data,
+                            (const int*)sorted->data, (const int*)off->data, q->data, (float*)qs->data, m);
+        }
+        return R4D_EMIT(stream, (nck_dot::dot_decode<768, 8, true>),
+                        dim3(128, m.T), dim3(256), 0,
+                        (const uint8_t*)aq->data, (const float*)as->data,
+                        w[0]->data, s[0]->data, w[1]->data, s[1]->data,
+                        (const int*)sorted->data, (const int*)off->data, q->data, (float*)qs->data, m);
+    }
+#endif
     const bool decode = m.T / m.topk <= 2;
     const bool compact = decode && m.experts < 5 * 128;
     const bool decode_chain = decode && chain;
