@@ -445,6 +445,7 @@ int  r4d_cfg_ar_ts_pieces(const RadArgs*);
 long r4d_cfg_ar_ts_pieces_min(const RadArgs*);
 int  r4d_cfg_ar_ts_fuse(const RadArgs*);
 int  r4d_cfg_ar_ts_duplex(const RadArgs*);
+int  r4d_cfg_ar_ts_once(const RadArgs*);   /* BC_VTP36_TS3O_ARGDECL (rad0033): the `ts_once` axis */
 /* The prefetch's workgroup count (the row's `nb` axis). */
 int  r4d_cfg_prefetch_nb(const RadArgs*);
 void r4d_cfg_topk   (const RadArgs*, struct R4dTopkCfg*);
