@@ -4,6 +4,9 @@
  * slots, handed to every consumer the engine builds, and closed (then destroyed) before the plugin library unloads. */
 #pragma once
 #include "bc_moe_remote.h"
+/* BC_RSC61: whether a helper computes this rank's expert at decode, and a key that changes when that answer can. */
+extern "C" int bc_moe_remote_unit_elsewhere(const BcMoeRemoteGeneration* g, int rank, int layer, int expert);
+extern "C" uint64_t bc_moe_remote_elsewhere_key(const BcMoeRemoteGeneration* g);
 #include "device/device.h"
 #include <atomic>
 #include <chrono>

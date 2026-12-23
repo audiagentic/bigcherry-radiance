@@ -46,7 +46,7 @@ constexpr int64_t kXpMarkHold = 4096;
 /* Payoff, on one rank (the engine opens no prefetch over several: engine_bringup.cpp). A used copy
  * saves link time under the GEMM; an unused one costs link time the GEMMs wanted, and the
  * prediction always costs a little. On Qwen3.8-Flash-Next at --tp 1 break-even is near a quarter
- * of copies used (half were, and decode was 3.6% faster). Every kXpWindow predictions the share
+ * of copies used (half were, and decode was 3.6% faster). Every kXpWindow routed layers (BC_RSC61) the share
  * used over the last window is judged; below kXpMinUse the prefetch rests for kXpRest passes. A
  * window with fewer than kXpMinJudged copies is not judged on its share, which one sequence with
  * few misses never reaches.
@@ -62,12 +62,7 @@ constexpr int64_t kXpMarkHold = 4096;
  * time a used copy saves, that many pays for a window of passes on separate pipes. A window that
  * passes the share test has used at least kXpMinUse * kXpMinJudged (154), so this rests only
  * windows the share test never judged. */
-constexpr int64_t  kXpWindow    = 2048;
-constexpr double   kXpMinUse    = 0.30;
-constexpr uint32_t kXpMinJudged = 512;
-constexpr uint32_t kXpMinUsed   = 128;
-static_assert(kXpMinUsed <= (uint32_t)(kXpMinUse * kXpMinJudged), "would rest a window the share test passes");
-constexpr int64_t  kXpRest      = 8192;
+/* The window, shares and rest: xprefetch.h, with XpPayoff (BC_RSC61). */
 /* The serving thread's waits read the clock once every this many pauses (plus one, a mask): a
  * clock read is a system call on a host whose clocksource is not the TSC (HPET, ~1-2 us), which
  * read on every pause kept two cores in the kernel through every wait, while a timeout of 100 ms
@@ -190,6 +185,7 @@ void Ctx::xp_open(const uint64_t* lo, const uint64_t* hi, const uint64_t* stride
         xp_free(*x);
         return;
     }
+    std::memset(x->stats_h, 0, sizeof(XpStats));   /* BC_RSC61: judged before the first copy */
     std::memset((void*)x->box, 0, sizeof(XpBox) * kXpGroups);
     std::memset(x->done, 0, 4 * kXpGroups);
     x->layers.resize((size_t)nl);
@@ -258,6 +254,9 @@ void Ctx::xp_close() {
                  "requests dropped behind a slow queue, %lld rests", rank_, x.stats_h->planned, x.stats_h->routed,
                  x.stats_h->copied, x.stats_h->copied ? 100.0 * x.stats_h->routed / x.stats_h->copied : 0.0,
                  (long long)x.dropped.load(), (long long)x.rests);
+    RAD_INFO("rank %d: expert prefetch: idle %lld times (%lld right after a pass that predicted, %lld of them checked on the next pass), %lld passes with "
+             "work pending while idle", rank_, (long long)x.closings, (long long)x.closings_after_predict,
+             (long long)x.checked, (long long)x.pending_violations);
     xp_free(x);
     xp_.reset();
 }
@@ -367,30 +366,22 @@ bool Ctx::xp_bind(XpLayer& L, int layer) {
 void Ctx::xp_judge(XpState& x) {
     if (x.have_snap) {
         const volatile XpStats* h = x.stats_h;
-        const uint32_t copied = h->copied, routed = h->routed;
-        const uint32_t dc = copied - x.snap_copied, dr = routed - x.snap_routed;
-        x.snap_copied = copied;
-        x.snap_routed = routed;
-        const bool low_share = dc >= kXpMinJudged && (double)dr < kXpMinUse * (double)dc;
-        const bool few_used = dr < kXpMinUsed;
-        if (x.judge && (low_share || few_used)) {
-            x.rest_until = x.passes + kXpRest;
-            x.judge = false;
-            if (x.rests++ == 0) {
-                if (low_share)
-                    RAD_INFO("rank %d: expert prefetch resting: the steps used %.0f%% of its last %u copies, under "
-                             "the %.0f%% that pays for them; it measures again every %lld passes", rank_,
-                             100.0 * dr / dc, dc, 100.0 * kXpMinUse, (long long)kXpRest);
-                else
-                    RAD_INFO("rank %d: expert prefetch resting: the steps used %u of its copies in the last %lld "
-                             "predictions, under the %u that pay for its stream; it measures again every %lld "
-                             "passes", rank_, dr, (long long)kXpWindow, kXpMinUsed, (long long)kXpRest);
-            }
-        } else {
-            x.judge = true;
+        uint32_t dc = 0, dr = 0;
+        const XpVerdict v = x.judge_window(h->copied, h->routed, &dc, &dr);
+        if (v != XpVerdict::Keep && x.rests == 1) {
+            if (v == XpVerdict::LowShare)
+                RAD_INFO("rank %d: expert prefetch resting: the steps used %.0f%% of its last %u copies, under "
+                         "the %.0f%% that pays for them; it measures again every %lld passes", rank_,
+                         100.0 * dr / dc, dc, 100.0 * kXpMinUse, (long long)kXpRest);
+            else
+                RAD_INFO("rank %d: expert prefetch resting: the steps used %u of its copies in the last %lld "
+                         "routed layers, under the %u that pay for its stream; it measures again every %lld "
+                         "passes", rank_, dr, (long long)kXpWindow, kXpMinUsed, (long long)kXpRest);
         }
     }
-    if (rad_memcpy_async(x.stats_h, x.stats, sizeof(XpStats), x.stream) >= 0) x.have_snap = true;
+    /* BC_RSC61: a window without predictions puts nothing on the queue; stats_h starts at zero. */
+    if (!x.take_copy()) x.have_snap = true;
+    else if (rad_memcpy_async(x.stats_h, x.stats, sizeof(XpStats), x.stream) >= 0) x.have_snap = true;
 }
 
 /* When recording, each of the three calls becomes its own tape step and is re-run at every play:
@@ -429,6 +420,16 @@ int Ctx::xp_step(int layer) {
     return tape_host(st, [&] { return xp_step_run(layer); });
 }
 
+/* BC_RSC61. */
+void Ctx::xp_set_off_card(bool any) {
+    if (!xp_ || xp_->any_off == any) return;
+    xp_->any_off = any;
+    if (xp_->switches++ < 8)
+        RAD_INFO("rank %d: expert prefetch %s", rank_,
+                 any ? "awake: an expert this rank computes is off the card"
+                     : "idle: every expert this rank computes is on the card");
+}
+
 int Ctx::xp_predict_run(const RadPrefetchNext& nx, rad_buf h, int64_t r0, int64_t rows, int64_t n_embd) {
     XpState& x = *xp_;
     const int layer = nx.layer;
@@ -447,16 +448,20 @@ int Ctx::xp_predict_run(const RadPrefetchNext& nx, rad_buf h, int64_t r0, int64_
     const RadStream cs = cur_stream();
     /* A new pass waits for the prefetch stream's work from the last pass, so that stream is never a
      * pass behind: the records and mailboxes a request reuses are three layers old. */
-    if (layer <= x.last_layer) {
+    const bool new_pass = layer <= x.last_layer;
+    if (new_pass) {
         if (x.tail_live) {
             RAD_TRY(rad_event_record(x.tail, x.stream));
             RAD_TRY(rad_event_wait(cs, x.tail));
             x.tail_live = false;
         }
-        ++x.passes;
     }
-    x.last_layer = layer;
-    if (x.passes < x.rest_until) return RAD_OK;
+    /* BC_RSC61: no prediction while the prefetch rests or nothing is off the card. xp_mark_run and xp_step_run go
+     * on, so a pending request is still sent and a patched entry restored. */
+    if (!x.gate(layer, new_pass, x.restore_g >= 0 || x.pend.valid)) {
+        if (x.passes >= x.rest_until && x.asked(false)) xp_judge(x);
+        return RAD_OK;
+    }
     /* The router input is read in place, riding behind the next compute dispatch (the router, which
      * reads it) rather than via a barrier packet between two kernels. */
     void* rt = nullptr;
@@ -499,7 +504,7 @@ int Ctx::xp_predict_run(const RadPrefetchNext& nx, rad_buf h, int64_t r0, int64_
                            (XpBox*)rad_dev_device_ptr(x.box + g), seq, x.stats, nx.sigmoid, bias, (void*)x.stream))
         return RAD_E_DEVICE;
     x.tail_live = true;
-    if (++x.calls % kXpWindow == 0) xp_judge(x);
+    if (x.asked(true)) xp_judge(x);
     x.pend.g = g;
     x.pend.seq = seq;
     x.pend.mark = nullptr;

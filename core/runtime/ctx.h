@@ -396,6 +396,9 @@ public:
     void xp_update_pools(const uint64_t* lo, const uint64_t* hi, const uint64_t* stride, int n);
     void xp_close();
     bool xp_on() const { return xp_ != nullptr; }
+    /* BC_RSC61: before a pass, whether any expert this rank computes is off the card; without one the
+     * prefetch predicts nothing. */
+    void xp_set_off_card(bool any);
     /* The CPU tail (cputail.h): host-pool experts computed on the CPU at decode. ct_open at
      * bringup under RADIANCE_CPU_TAIL=1, after placement has made its pinned pools. ct_post
      * returns 1 when it issued its kernel, and the block must then issue ct_merge. */
