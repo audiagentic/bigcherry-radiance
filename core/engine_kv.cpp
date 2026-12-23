@@ -376,6 +376,7 @@ int Engine::configure_kv() {
                         all = false;
                         break;
                     }
+                    r->tierx.set_verify(cfg_.kv_tier_verify);   /* BC_RSC26_TIER_VERIFY_BRINGUP */
                 }
                 RAD_TRY(rad_dev_set(ranks_[0]->device));
                 if (!all) {

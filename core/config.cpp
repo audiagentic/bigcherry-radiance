@@ -978,6 +978,24 @@ const std::vector<ConfigOpt>& config_opts() {
                 "                                    or host memory (default 3600). 0 keeps it until the memory\n"
                 "                                    is wanted",
                 &Config::prefix_cache_ttl, 0, INT32_MAX, "0 (never)"),
+        opt_custom("--kv-tier-verify", "MODE",
+                "off (default), sample or all: sum each host-tier entry when its\n"
+                "                                    copy lands and check it before a restore; a changed entry is\n"
+                "                                    dropped and recomputed. sample checks one host slot in 16", /* BC_RSC26_TIER_VERIFY_HELP */
+                [](const char*, const char* v, Config* c, ParseCtx*) {   /* BC_RSC26_TIER_VERIFY_PARSE */
+                    const std::string m = v;
+                    if (m == "off") c->kv_tier_verify = 0;
+                    else if (m == "all") c->kv_tier_verify = 1;
+                    else if (m == "sample") c->kv_tier_verify = 16;
+                    else {
+                        RAD_ERR("--kv-tier-verify takes off, sample or all, not '%s'", v);
+                        return false;
+                    }
+                    return true;
+                },
+                [](const Config& c) {   /* BC_RSC26_TIER_VERIFY_EXPLAIN */
+                    return std::string(c.kv_tier_verify == 0 ? "off" : c.kv_tier_verify == 1 ? "all" : "sample");
+                }),
         opt_bool("--prefix-cache-ttl-stop", "BOOL",
                 "true: when the last cached conversation would expire under\n"
                 "                                    --prefix-cache-ttl, unload the idle model gracefully\n"
