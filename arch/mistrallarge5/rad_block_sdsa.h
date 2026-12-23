@@ -144,7 +144,7 @@ struct Sdsa {
     LinearQ    qkv{}, idx_wq_b{}, idx_wkw{}, wo{};
     QuantAct   qin_quant{}, attn_quant{};
     rad_weight w_qn_w = 0, w_qn_b = 0, w_kn_w = 0, w_kn_b = 0;
-    rad_op op_kv_store = 0, op_qnorm = 0, op_iqq = 0, op_idx_store = 0;
+    /* NCK06_EMPTY_OP */ rad_op zero = 0, op_kv_store = 0, op_qnorm = 0, op_iqq = 0, op_idx_store = 0;
     rad_op op_gate = 0, op_score = 0, op_select = 0, op_attn = 0, op_ar = 0;
     rad_op op_cu_fill = 0, op_cu_add0 = 0, op_cu_add = 0;
     /* The streamed core path: the store into the host mirror and the ring, and the resolve that
@@ -197,10 +197,11 @@ struct Sdsa {
         const int64_t hdim = g.head_dim > 0 ? g.head_dim : kHeadDim;
         if (!b || !w || g.n_embd < 1 || g.n_embd % RAD_MX_GROUP || hdim != kHeadDim ||
             heads_all < 1 || idx_heads < 1 || idx_heads > 64 || g.max_tok < 1 || g.max_ctx < 1 ||
-            g.max_seqs < 1 || g.world < 1 || heads_all % g.world)
+            g.max_seqs < 1 || /* NCK06_WIRE */ g.world < 1 || (!g.tp_owned && heads_all % g.world))
             return RAD_E_INVAL;
         if (!w->in.x || !w->out) return RAD_E_INVAL;
-        const int64_t T = g.max_tok, q_dim = heads_all * kHeadDim, lq = q_dim / g.world;
+        /* NCK06_LOCAL */ if (g.attn_zero) return RAD_OK;
+        const int64_t T = g.max_tok, q_dim = heads_all * kHeadDim, lq = g.tp_owned ? q_dim : q_dim / g.world;
         const int64_t idx_kw = kIdxDim + idx_heads;
         int64_t sc_cols = 0, sc_rows = 0;
         score_bounds(g, &sc_cols, &sc_rows);
@@ -244,7 +245,30 @@ struct Sdsa {
             hdim != kHeadDim || heads_all < 1 || idx_heads < 1 || idx_heads > 64 ||
             g.max_tok < 1 || g.max_ctx < 1 || g.max_seqs < 1)
             return RAD_E_INVAL;
-        if (heads_all % g.world || g.attn_world != g.world || g.attn_zero) {
+        /* NCK06_EMPTY */ if (g.tp_owned && g.attn_zero) {
+            // Keep group and layer numbering identical on every rank, with no paged storage.
+            if (!out_caches->core) {
+                RadKVGroupDecl d{};
+                d.kind = RAD_KV_FULL;
+                d.dtype = RAD_BF16;
+                d.n_head_kv = 1;
+                d.head_dim = kHeadDim;
+                out_caches->core = rad_decl_kv_group(b, nm.f("kv_sdsa_core"), &d);
+                RAD_ARCH_TRY(rad_kv_group_zero(b, out_caches->core));
+                d.dtype = RAD_U8;
+                d.head_dim = kIdxBytes / 2;
+                out_caches->index = rad_decl_kv_group(b, nm.f("kv_sdsa_index"), &d);
+                RAD_ARCH_TRY(rad_kv_group_dense_read(b, out_caches->index));
+                RAD_ARCH_TRY(rad_kv_group_zero(b, out_caches->index));
+            }
+            RAD_ARCH_TRY(rad_bind_layer_kv(b, l, out_caches->core));
+            RAD_ARCH_TRY(rad_bind_layer_kv(b, l, out_caches->index));
+            zero = rw(b, RAD_OP(b, "fill", RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok),
+                      RAD_INT("n", kEmbd), RAD_STR("dtype", g.dtype)), RAD_NOWEIGHTS), {}, {w.out});
+            if (cfg.reduce_out) op_ar = decl_all_reduce(b, g, w.out);
+            return zero && (!cfg.reduce_out || op_ar) ? RAD_OK : RAD_E_INVAL;
+        }
+        if (!g.tp_owned && (heads_all % g.world || g.attn_world != g.world || g.attn_zero)) {
             fprintf(stderr, "radiance: mistrallarge5's sparse attention splits its %lld query heads "
                             "evenly and replicates its one K/V head; world_size %d (attention "
                             "world %d) does not divide %lld\n",
@@ -257,11 +281,11 @@ struct Sdsa {
         const int64_t T = g.max_tok, embd = g.n_embd, q_dim = heads_all * kHeadDim;
         const int64_t idx_kw = kIdxDim + idx_heads;
         const auto wg = grp_layer(l);
-        local_q = q_dim / g.world;
+        /* NCK06_LOCAL_Q */ local_q = g.tp_owned ? q_dim : q_dim / g.world;
         score_bounds(g, &score_cols, &score_rows);
         multi_chunk = g.max_seqs > 1;
         if (multi_chunk && (!w.cu_step || !w.cu_part)) return RAD_E_INVAL;
-        const bool rep = g.world > 1;
+        /* NCK06_UNIQUE */ const bool rep = !g.tp_owned && g.world > 1;
         const bool prune = cfg.prune_history && multi_chunk;
         pos_pruned = q_pruned = kw_pruned = 0;
         op_cu_iota = op_pos_sub = op_sel_in = op_sel_kw = op_sel_q = 0;
@@ -291,7 +315,7 @@ struct Sdsa {
                                    nm.ckpt("%s.wv.weight", ckpt) },
                                  w.in, w.qkv, 0, { local_q, kHeadDim, kHeadDim }));
         if (g.world > 1) {
-            const int64_t lo[3] = { (int64_t)g.rank * local_q, 0, 0 };
+            const int64_t lo[3] = { /* NCK06_Q_SPAN */ g.tp_owned ? 0 : (int64_t)g.rank * local_q, 0, 0 };
             const int64_t hi[3] = { lo[0] + local_q, kHeadDim, kHeadDim };
             const int64_t tot[3] = { q_dim, kHeadDim, kHeadDim };
             RAD_ARCH_TRY(qkv.span_parts(b, lo, hi, tot, 3));
@@ -510,7 +534,7 @@ struct Sdsa {
                       w.attn.cq() && w.attn.cs() &&
                       (w.attn.cg() == RAD_SCALE_GROUP || w.attn.cg() == RAD_I8_GROUP_WIDE);
         op_attn = rw(b, RAD_OP(b, "mqa_attn_sparse",
-                               RAD_PARAMS(RAD_RANGE("M", 1, T), RAD_INT("heads", heads_all / g.world),
+                               RAD_PARAMS(RAD_RANGE("M", 1, T), /* NCK06_HEADS_COUNT */ RAD_INT("heads", g.tp_owned ? heads_all : heads_all / g.world),
                                           RAD_INT("head_dim", kHeadDim),
                                           RAD_INT("block_size", core_bs), RAD_F64("scale", kScale),
                                           RAD_STR("dtype", "bf16"),
@@ -525,8 +549,8 @@ struct Sdsa {
         if (multi_chunk) RAD_ARCH_TRY(rad_op_reads(b, op_attn, RAD_BUFS(w.cu_step, w.cu_part)));
         if (!fuse_attn_q && w.attn.cq()) RAD_ARCH_TRY(attn_quant.declare(b, g, w.attn, local_q));
         RAD_ARCH_TRY(wo.declare(b, nm, g, wo_stem, embd, local_q,
-                                RAD_SHARD_COL, wg, { nm.ckpt("%s.wo.weight", ckpt) }, w.attn,
-                                w.out));
+                                RAD_SHARD_COL, wg, /* NCK06_WO */ { nm.ckpt("%s.wo.weight", ckpt) }, w.attn,
+                                w.out, 0, {}, 0, g.tp_owned ? local_q : 0));
         if (g.world > 1 && cfg.reduce_out) {
             op_ar = decl_all_reduce(b, g, w.out);
             if (!op_ar) return RAD_E_INVAL;
@@ -595,8 +619,14 @@ struct Sdsa {
         return true;
     }
 
-    void step(RadCtx* ctx, const RadBatch* batch) const {
+    /* NCK06_ZERO_ISSUE */ void step(RadCtx* ctx, const RadBatch* batch) const {
         if (!ctx || !batch || batch->n_tok < 1) return;
+        if (zero) {
+            const int64_t rows = batch->n_tok;
+            RAD_ISSUE_N(ctx, zero, rows, brows(w.out, rows));
+            if (op_ar) RAD_ISSUE_N(ctx, op_ar, rows*kEmbd, brows(w.out, rows), RAD_NONE);
+            return;
+        }
         const int64_t T = batch->n_tok, S = batch->n_seq;
         const RadKVGroupBatch* cb = kv_batch(batch, caches.core);
         const RadKVGroupBatch* ib = kv_batch(batch, caches.index);
