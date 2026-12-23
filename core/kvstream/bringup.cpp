@@ -73,6 +73,12 @@ int kvstream_configure(const Config& cfg, int64_t ctx, const std::vector<KVGroup
      * The gated attention (rad_block_attn_gated_q.h) and GLM-5.3's MLA block
      * (rad_block_glm_mla.h) declare both. Without them the flag is ignored and the configuration is
      * exactly the one without it. */
+    if (gi.decl.kv_layout != RAD_KVQ_NONE) {
+        RAD_WARN("--kv-resident ignored: group '%s' has no packed KV stream writer and stays resident",
+                 gi.name.c_str());
+        *out = KVStreamSetup{};
+        return RAD_OK;
+    }
     const KVStreamOps ops = kvstream_ops(prog, &gi);
     if (!ops.streams()) {
         RAD_WARN("--kv-resident %lld ignored: architecture '%s' declares no %s for group '%s', "
