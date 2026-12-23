@@ -121,6 +121,8 @@ using namespace rad;
  * prefix-cache block stays out of the pool while the cache names it), and per-sequence state slots
  * for the linear and conv groups. Shaped like core/mem/kv.h (sequence-keyed, owns the tables). */
 struct FakeKV : IKVManager {
+    int prereclaims = 0;   /* BC_RUM76 */
+    int prereclaim(uint64_t, int64_t) override { ++prereclaims; return RAD_OK; }
     std::vector<KVGroupInfo> gs;
     KVGeom geom;
     int64_t max_ctx = 0;
