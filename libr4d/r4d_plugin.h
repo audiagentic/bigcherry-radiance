@@ -418,6 +418,30 @@ int     r4d_rad_attn_decode_ghq_h256_gqa6_bf16(const RadArgs*, RadStream);
 /* The i8 cache on the same two (gqa 12, and gqa 6 at 4-token pages) and at gqa 8 with 16-token
  * pages (Qwen3.6-35B-A3B): prefill, decode, and decode with the gate and quantiser in the merge
  * (`_gq`: gate_quant_fp8's codes, `_ghq`: gate_had_quant_i8g's). */
+int     r4d_rad_attn_prefill_h256_gqa6_b16i8(const RadArgs*, RadStream);
+int64_t r4d_rad_attn_prefill_h256_gqa6_b16i8_scratch(const RadArgs*);
+int     r4d_rad_attn_decode_h256_gqa6_b16i8(const RadArgs*, RadStream);
+int64_t r4d_rad_attn_decode_h256_gqa6_b16i8_scratch(const RadArgs*);
+int     r4d_rad_attn_prefill_h256_gqa6_page16_b16i8(const RadArgs*, RadStream);
+int64_t r4d_rad_attn_prefill_h256_gqa6_page16_b16i8_scratch(const RadArgs*);
+int     r4d_rad_attn_decode_h256_gqa6_page16_b16i8(const RadArgs*, RadStream);
+int64_t r4d_rad_attn_decode_h256_gqa6_page16_b16i8_scratch(const RadArgs*);
+int     r4d_rad_attn_decode_gq_h256_gqa6_b16i8(const RadArgs*, RadStream);
+int     r4d_rad_attn_decode_ghq_h256_gqa6_b16i8(const RadArgs*, RadStream);
+int     r4d_rad_attn_decode_h128_gqa4_fp8(const RadArgs*, RadStream);
+int     r4d_rad_attn_prefill_h256_gqa8_bs4_b16i8(const RadArgs*, RadStream);
+int64_t r4d_rad_attn_prefill_h256_gqa8_bs4_b16i8_scratch(const RadArgs*);
+int     r4d_rad_attn_decode_h256_gqa8_bs4_b16i8(const RadArgs*, RadStream);
+int     r4d_rad_attn_decode_ghq_h256_gqa8_bs4_b16i8(const RadArgs*, RadStream);
+int64_t r4d_rad_attn_decode_h256_gqa8_bs4_b16i8_scratch(const RadArgs*);
+
+int     r4d_rad_attn_prefill_h256_gqa12_b16i8(const RadArgs*, RadStream);
+int64_t r4d_rad_attn_prefill_h256_gqa12_b16i8_scratch(const RadArgs*);
+int     r4d_rad_attn_decode_h256_gqa12_b16i8(const RadArgs*, RadStream);
+int     r4d_rad_attn_decode_gq_h256_gqa12_b16i8(const RadArgs*, RadStream);
+int     r4d_rad_attn_decode_ghq_h256_gqa12_b16i8(const RadArgs*, RadStream);
+int64_t r4d_rad_attn_decode_h256_gqa12_b16i8_scratch(const RadArgs*);
+int     r4d_rad_kv_store_b16i8(const RadArgs*, RadStream);
 int     r4d_rad_attn_prefill_h256_gqa12_i8(const RadArgs*, RadStream);
 int64_t r4d_rad_attn_prefill_h256_gqa12_i8_scratch(const RadArgs*);
 int     r4d_rad_attn_decode_h256_gqa12_i8(const RadArgs*, RadStream);
