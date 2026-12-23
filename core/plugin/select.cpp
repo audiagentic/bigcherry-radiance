@@ -68,7 +68,8 @@ const KernelRow* scan_rows(const Registry& reg, const std::vector<const KernelRo
                            const Geometry& g, int domain, const Geometry& facts,
                            const std::vector<std::string>& derived_keys,
                            const Registry::RowFilter* accept, std::string_view only,
-                           SelectionTrace& t, std::vector<std::string>* misses);
+                           SelectionTrace& t, std::vector<std::string>* misses,
+                           uint32_t need = 0); /* BC_VTP14_N1_SCAN_DECL */
 
 /* The question, normalised so two spellings of it fold together in the table. Only the fold key
  * is sorted; the geometry is displayed as asked. */
@@ -113,7 +114,8 @@ static void record_winner(const KernelRow& best, const std::vector<std::string>&
 }
 
 const KernelRow* Registry::select(std::string_view op, const Geometry& g, int domain,
-                                  SelectionTrace* why, bool record, const RowFilter* accept) {
+                                  SelectionTrace* why, bool record, const RowFilter* accept,
+                                  int rank) { /* BC_VTP14_N1_SELECT_IMPL */
     SelectionTrace local;
     SelectionTrace& t = why ? *why : local;
     t = SelectionTrace{};
@@ -125,7 +127,7 @@ const KernelRow* Registry::select(std::string_view op, const Geometry& g, int do
     const std::vector<const KernelRow*>* rows = rows_for(op);
     std::vector<std::string> misses;
     const KernelRow* best = scan_rows(*this, rows, g, domain, device_facts_, derived_keys, accept,
-                                      {}, t, &misses);
+                                      {}, t, &misses, rank_bits(rank)); /* BC_VTP14_N1_SELECT_SCAN */
 
     if (best) {
         record_winner(*best, derived_keys, t);
@@ -160,7 +162,8 @@ const KernelRow* Registry::select_in(std::string_view plugin, std::string_view o
     const std::vector<std::string> derived_keys = unsupplied_derived(schema(op), g);
     std::vector<std::string> misses;
     const KernelRow* best = scan_rows(*this, rows_for(op), g, domain, device_facts_, derived_keys,
-                                      accept, plugin, t, &misses);
+                                      accept, plugin, t, &misses,
+                                      rank_bits(-1)); /* BC_VTP14_N1_SELECT_IN_SCAN */
     if (best) {
         record_winner(*best, derived_keys, t);
     } else {
@@ -178,7 +181,8 @@ const KernelRow* scan_rows(const Registry& reg, const std::vector<const KernelRo
                            const Geometry& g, int domain, const Geometry& facts,
                            const std::vector<std::string>& derived_keys,
                            const Registry::RowFilter* accept, std::string_view only,
-                           SelectionTrace& t, std::vector<std::string>* misses) {
+                           SelectionTrace& t, std::vector<std::string>* misses,
+                           uint32_t need) { /* BC_VTP14_N1_SCAN_DEF */
     const KernelRow* best = nullptr;
     if (!rows) return best;
     bool in_group = false;
@@ -201,6 +205,20 @@ const KernelRow* scan_rows(const Registry& reg, const std::vector<const KernelRo
             in_group  = true;
         }
 
+        /* BC_VTP14_N1_SCAN_GUARD: a device row whose code the asking rank's card (or, for a question
+         * asked for no rank, every rank's card) does not run is refused by name, and the next
+         * library answers. Host rows carry every bit. */
+        if (need && (reg.row_rank_mask(*r) & need) != need) {
+            const std::string whynot =
+                (need & (need - 1u)) == 0u
+                    ? fmt("plugin '%s' has no device code for rank %d's card", r->plugin.c_str(),
+                          __builtin_ctz(need))
+                    : fmt("plugin '%s' has no device code for every rank's card", r->plugin.c_str());
+            t.candidates.push_back({ r->plugin, r->info->name, r->info->priority, false, whynot });
+            if (std::find(misses->begin(), misses->end(), whynot) == misses->end())
+                misses->push_back(whynot);
+            continue;
+        }
         std::string whynot;
         bool ok = row_matches(*r, g, facts, derived_keys, &whynot);
         if (ok && accept && *accept) {
@@ -310,12 +328,12 @@ static bool choice_valid(const RadKernelInfo* k, const Geometry& g,
 }
 
 Resolved Registry::resolve(std::string_view op, const Geometry& g, int domain, SelectionTrace* why,
-                           const RowFilter* accept) {
+                           const RowFilter* accept, int rank) { /* BC_VTP14_N1_RESOLVE_IMPL */
     SelectionTrace local;
     SelectionTrace& t = why ? *why : local;
 
     Resolved r;
-    r.row = select(op, g, domain, &t, true, accept);
+    r.row = select(op, g, domain, &t, true, accept, rank); /* BC_VTP14_N1_RESOLVE_FORWARD */
     if (!r.row) return r;
 
     /* The frozen geometry is the query plus the kernel's derived values, so rad_kv_block_size()
