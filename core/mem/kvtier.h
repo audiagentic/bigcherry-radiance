@@ -16,6 +16,7 @@
  *                                        ^                                  |
  *                                        +------------(a hit restores)------+
  *
+ * With BigCherry the cache method decides which copies to keep (components/kv-cache).
  * Host memory is the last tier. When a copy needs a slot and the arena is full, the least
  * valuable host-only entries are dropped, one per copy refused, and only ones less valuable than
  * that copy: older, or as old and deeper in their chain. A copy nothing can make room for is not
@@ -48,11 +49,13 @@
  * be planned again or be erased until the engine reports the job.
  */
 #pragma once
+#include "cache_method.h"
 #include "mem/hostarena.h"
 #include "mem/kv.h"
 #include "mem/prefix.h"
 #include "rad_core.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -111,6 +114,8 @@ public:
         /* True when host_cap_bytes was zeroed specifically because the device has unified memory
          * and neither --prefix-cache-save nor --handoff-pool-mib requested a host arena. */
         bool    unified_off     = false;
+        /* The cache method's name; empty is the default one. */
+        std::string method;
     };
 
     int  configure(const Config& c);
@@ -141,13 +146,13 @@ public:
 
     /* ---------------- copy on idle ----------------
      *
-     * Up to `max_entries` records waiting for a host copy, oldest first, as WriteBack jobs with
-     * host slots allocated. Blocks only: snapshots are already in host memory.
+     * Records waiting for a host copy, oldest first, are put to the cache method, at most
+     * `max_entries` of them; the ones it copies become WriteBack jobs with host slots allocated.
+     * Blocks only: snapshots are already in host memory.
      *
-     * Each returned record is `pending` until report(). A job the full arena cannot take stays
-     * queued when a host-only entry is worth less than it, and the next plan() drops one such
-     * entry for it; otherwise it leaves the queue and its entry stays in VRAM only (Stats::
-     * held_back, and a warning naming --prefix-cache-mib). */
+     * Each returned record is `pending` until report(). One the method retries stays queued and
+     * the next plan() asks it for a victim; one it holds back leaves the queue and its entry stays
+     * in VRAM only (Stats::held_back, and a warning naming --prefix-cache-mib). */
     void plan_writeback(int64_t max_entries, std::vector<TierJob>* out);
     bool writeback_waiting() const;
     /* The arena refused a copy since the last plan(), so a plan is due now. */
@@ -169,9 +174,8 @@ public:
 
     /* ---------------- capacity ----------------
      *
-     * Make room for the copies refused since the last plan, one DropHost job each, taking the
-     * least valuable host-only entries and only ones worth less than the copy they make room
-     * for; `budget` bounds one plan. */
+     * Make room for the copies retried since the last plan: DropHost jobs for the host-only
+     * entries the method gives up; `budget` bounds one plan. */
     void plan(int budget, std::vector<TierJob>* out);
 
     /* ---------------- expiry ----------------
@@ -309,6 +313,15 @@ public:
         /* Step-thread host time under the scheduler's lock: restores issued at admission, and
          * copies landed synchronously under pressure. Not link time. */
         int64_t restores = 0, restore_ns = 0, flushes = 0, flush_ns = 0;
+        /* Copy batches from issue to landed on every rank: how long the link had tier copies on it. */
+        int64_t copy_batches = 0, copy_ns = 0, copy_ns_max = 0, copy_bytes = 0;
+        /* Tier ticks that planned no copy the front did not need, because the step beside them was decode-only. */
+        int64_t paced = 0;                     /* ticks capped, not entries or bytes held back */
+        /* Entries sent to be copied, by what the step beside them was to carry (NextStep: idle, prefill, decode,
+         * unknown) and, last, by a synchronous flush. Under decode and unknown only copies the front needs. */
+        std::array<int64_t, 5> issued{};
+        /* Reclaims, by whether the entry next to leave VRAM had its host copy (exclusive methods). */
+        int64_t front_clean = 0, front_unclean = 0;
     };
     /* The step thread's own time on the tiers (see Stats). */
     void note_restore(int64_t ns) { std::lock_guard lk(mu_); ++stats_.restores; stats_.restore_ns += ns; }
@@ -349,6 +362,7 @@ private:
         /* Host copy: on a device record it makes the record clean; on a host record it is the
          * only copy. */
         int32_t  host_slot = -1;
+        uint64_t left = 0;          /* when it last left VRAM, counted: an exclusive method's host order */
         bool     pending = false;
         bool     doomed  = false;   /* forget() arrived while pending */
         bool     reborn  = false;   /* note_used() arrived while pending && doomed */
@@ -457,6 +471,7 @@ private:
     std::function<void(const BlockHash&)> on_drop_;
     Stats    stats_;
     std::string report_;
+#include "engine/tier_members.inc"     // BigCherry: the kv-cache component's members
 };
 
 }  /* namespace rad */

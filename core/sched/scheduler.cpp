@@ -1059,6 +1059,7 @@ void Scheduler::trim_prefix_cache(const Request* spare, int64_t spare_tokens) {
         const int64_t total = kv_->total_blocks(g), bs = kvgeom_.g[(size_t)g].block_size;
         if (total <= 0 || bs <= 0) continue;
         const int64_t reserve = total / 4;          /* a quarter of the pool stays free */
+        pc_->note_reserve(g, reserve);
         /* Free against the carve, not free_blocks(): on an elastic pool free_blocks() is bounded
          * by the live mark, so a pool that returned its unused top would read as nearly full and
          * the trim would drain the cache for room the pool can grow back into. */
@@ -1112,6 +1113,7 @@ bool Scheduler::publish_prefix(SchedReq& s) {
                 if (n_pub <= 0) return false;
             }
             const int rc = pc_->insert(*s.req, pub_blocks_, n_pub);
+            if (rc >= 0) s.req->cache_counted = std::max(s.req->cache_counted, s.req->n_computed);
             if (rc < 0)
                 RAD_DEBUG("prefix cache: request %llu not published: %s",
                           (unsigned long long)s.req->id, rad_strerror(rc));
@@ -2713,6 +2715,12 @@ int Scheduler::admit_one(SchedReq& s, int64_t budget, int64_t reserve,
             }
         }
         s.hit_owed = false;
+    }
+
+    /* What this admission adopted counts as reused here, where no refusal can give the hit back. */
+    if (cfg_.prefix_cache && pc_ && r.n_cached > r.cache_counted) {
+        pc_->note_adopted(r);
+        r.cache_counted = r.n_cached;
     }
 
     if (s.card < 0) { s.card = free_cards_.back(); free_cards_.pop_back(); }

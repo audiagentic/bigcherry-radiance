@@ -205,6 +205,8 @@ int64_t host_reserve_for_floor(int64_t need_bytes, int64_t room_bytes, int64_t m
 /* ------------------------------------------------------------------ configure */
 
 int PrefixCache::configure(const Config& cfg, KVManager* kv, int64_t checkpoint_interval) {
+    cursor_ = lru_.end();
+    clean_front_ = 0;
     kv_ = kv;
     enabled_ = false;
     has_linear_ = false;
@@ -214,6 +216,7 @@ int PrefixCache::configure(const Config& cfg, KVManager* kv, int64_t checkpoint_
     per_.clear();
     entry_groups_.clear();
     map_.clear(); lru_.clear();
+    surplus_.clear();
     ck_by_prefix_.clear(); ck_by_session_.clear(); ck_positions_.clear();
     /* set_policy() may override this afterwards. */
     policy_ = make_checkpoint_policy(cfg.checkpoint_policy, checkpoint_interval);
@@ -369,7 +372,7 @@ PrefixCache::deepest_ckpt(const std::vector<BlockHash>& hs, int64_t limit) const
 
 void PrefixCache::touch(Entry& e, uint64_t now_ns) const {
     if (!e.in_lru) return;
-    lru_.splice(lru_.end(), lru_, e.lru);
+    lru_to_back(e);
     e.used_ns = now_ns;
 }
 
@@ -555,7 +558,8 @@ int PrefixCache::insert(uint64_t session,
                         const std::vector<int32_t>& tokens,
                         const std::vector<MMContentKey>& mm,
                         const std::vector<std::vector<int32_t>>& blocks,
-                        int64_t n_tokens, const std::string& label, int32_t lora_slot) {
+                        int64_t n_tokens, const std::string& label, int32_t lora_slot,
+                        int64_t counted_tokens) {
     if (!enabled_) return RAD_OK;
     if (blocks.size() != groups_.size()) return RAD_E_INVAL;
     if (n_tokens > (int64_t)tokens.size()) return RAD_E_INVAL;
@@ -595,9 +599,7 @@ int PrefixCache::insert(uint64_t session,
             Entry& e = it->second;
             e.blocks = std::move(mine);
             e.used_ns = now;
-            lru_.push_back(h);
-            e.lru = std::prev(lru_.end());
-            e.in_lru = true;
+            lru_push(h, e);
             tiers_->rebound(h, e.blocks, now, b);
             continue;
         }
@@ -607,15 +609,7 @@ int PrefixCache::insert(uint64_t session,
         e.tokens.assign(tokens.begin() + b * block_size_,
                         tokens.begin() + (b + 1) * block_size_);
         e.used_ns = now;
-        lru_.push_back(h);
-        e.lru = std::prev(lru_.end());
-        e.in_lru = true;
-        auto ins = map_.emplace(h, std::move(e));
-        entries.push_back(&ins.first->second);
-        if (b > 0) {
-            Entry* p = entries[(size_t)b - 1];
-            if (p->n_children < 255) ++p->n_children;
-        }
+        entries.push_back(&bc_new_entry(hs, b, std::move(e), counted_tokens));
     }
     /* Deepest first, as in lookup: the first block ends most recent. */
     for (int64_t b = n_full - 1; b >= 0; --b) touch(*entries[(size_t)b], now);
@@ -681,13 +675,21 @@ int64_t PrefixCache::import_entries(const std::vector<int32_t>& tokens,
     int64_t took = 0;
     std::vector<Entry*> made;
     made.reserve(at.size());
-    for (size_t i = 0; i < at.size(); ++i) {
+    /* By rising block index, so a parent is indexed before its child, however the transfer ordered them. */
+    std::vector<size_t> order(at.size());
+    std::iota(order.begin(), order.end(), size_t{ 0 });
+    std::sort(order.begin(), order.end(), [&](size_t x, size_t y) { return at[x] < at[y]; });
+    for (const size_t i : order) {
         const int64_t b = at[i];
         const std::vector<int32_t>& ids = blocks[i];
         if (ids.empty()) continue;                      /* a job the transfer did not finish */
         bool whole = b >= 0 && b < n_chain && ids.size() == entry_groups_.size();
         for (size_t k = 0; whole && k < ids.size(); ++k) whole = ids[k] >= 0;
-        if (!whole || map_.find(hs[(size_t)b]) != map_.end()) { give_back(ids); continue; }
+        /* Without its parent no lookup could reach it (prefix closure). */
+        if (!whole || map_.find(hs[(size_t)b]) != map_.end() || (b > 0 && map_.find(hs[(size_t)b - 1]) == map_.end())) {
+            give_back(ids);
+            continue;
+        }
         Entry e;
         e.blocks = ids;
         /* The reservation's reference becomes the cache's, as in rebind(). */
@@ -695,15 +697,8 @@ int64_t PrefixCache::import_entries(const std::vector<int32_t>& tokens,
             kv_->cache_reserved_block(entry_groups_[k], ids[k]);
         e.tokens.assign(tokens.begin() + b * block_size_, tokens.begin() + (b + 1) * block_size_);
         e.used_ns = now;
-        lru_.push_back(hs[(size_t)b]);
-        e.lru = std::prev(lru_.end());
-        e.in_lru = true;
-        auto ins = map_.emplace(hs[(size_t)b], std::move(e));
-        made.push_back(&ins.first->second);
-        if (b > 0) {
-            auto p = map_.find(hs[(size_t)b - 1]);
-            if (p != map_.end() && p->second.n_children < 255) ++p->second.n_children;
-        }
+        /* An import is not a reuse. */
+        made.push_back(&bc_new_entry(hs, b, std::move(e), (int64_t)tokens.size()));
         ++took;
     }
     /* Deepest first, as a publish leaves a chain: its first block ends most recent. */
@@ -860,6 +855,7 @@ int64_t PrefixCache::trim_for(const std::vector<int32_t>& tokens,
 }
 
 void PrefixCache::drop_offdevice(const BlockHash& key) {
+    return bc_drop_offdevice(key);   // BigCherry (RUM74): upstream's body below is not used; origins.toml watches it
     auto it = map_.find(key);
     if (it == map_.end()) return;
     /* No release_block: the ids name blocks the pool has reassigned (see the declaration). */
@@ -876,6 +872,17 @@ void PrefixCache::drop_offdevice(const BlockHash& key) {
 void PrefixCache::begin_step() {
     handed_.clear();
     reserved_.clear();
+    /* Snapshots whose prefix entry was removed while a pass read or wrote them: free to retire now, unless the key
+     * was published again (its snapshot belongs to the new entry). */
+    for (const BlockHash& k : ck_orphans_) {
+        auto ck = ck_by_prefix_.find(k);
+        if (ck == ck_by_prefix_.end() || !ck->second.dead) continue;
+        const uint64_t session = ck->second.session;
+        retire_ckpt(ck);
+        unindex_ckpt(session, k);
+        ++stats_.ckpt_dead;
+    }
+    ck_orphans_.clear();
     retire_doomed();
     if (!enabled_ || !has_linear_ || !tiers_ || block_size_ <= 0) return;
     /* Continue an in-flight incremental sweep with a bounded per-step hash budget so the step
@@ -995,10 +1002,12 @@ int64_t PrefixCache::sweep_root(const BlockHash& root, int64_t* hashes_done, boo
 
     /* owners[h] states: 0 = unowned, 1 = needed by a session's retained prefix [0, need),
      * 2 = protected only by a damaged row's in-reach pin or past-reach deferral anchor. */
+    /* BigCherry RSC30: removing an entry would take its subtree, so one with something in use below it stays. */
+    ++prot_epoch_;
     auto entry_pinned = [&](const BlockHash& h, const Entry& e) -> bool {
         return held_.count(h) > 0 || handed(h) || reserved(h) ||
                (e.in_lru && shared_with_live(e)) ||
-               (!e.in_lru && !tiers_->resident_off_device(h));
+               (!e.in_lru && !tiers_->resident_off_device(h)) || descendant_protected(h);
     };
     auto mark_prefix = [&](const std::vector<BlockHash>& chain, int64_t last_idx) {
         for (int64_t i = last_idx; i >= static_cast<int64_t>(min_resume); --i) {
@@ -1046,14 +1055,10 @@ int64_t PrefixCache::sweep_root(const BlockHash& root, int64_t* hashes_done, boo
             }
             Entry& e = it->second;
             ++stats_.drop[e.in_lru ? kDropVram : kDropHost][kDropDead];
-            if (e.in_lru) {
-                lru_.erase(e.lru);
-                e.in_lru = false;
-                release_blocks(e);
-            }
-            tiers_->forget(h);
-            map_.erase(it);
-            ++gone;
+            /* BigCherry RSC30: removing an entry takes its subtree (prefix closure). */
+            int64_t ck = 0;
+            gone += remove_subtree(h, nullptr, &ck);
+            ck_gone += ck;
         }
         if (row.deferred_past_reach && reach > 0 && resume == 0) mark_prefix(row.chain, 0);
         for (int64_t b = reach; b > resume;) {
@@ -1089,14 +1094,10 @@ int64_t PrefixCache::sweep_root(const BlockHash& root, int64_t* hashes_done, boo
             }
             if (oit != owners.end() && oit->second > 0) break;
             ++stats_.drop[e.in_lru ? kDropVram : kDropHost][kDropDead];
-            if (e.in_lru) {
-                lru_.erase(e.lru);
-                e.in_lru = false;
-                release_blocks(e);
-            }
-            tiers_->forget(h);
-            map_.erase(it);
-            ++gone;
+            /* BigCherry RSC30: removing an entry takes its subtree (prefix closure). */
+            int64_t ck = 0;
+            gone += remove_subtree(h, nullptr, &ck);
+            ck_gone += ck;
         }
         if (row.deferred_past_reach || deferred_in_reach) {
             if (deferred) *deferred = true;
@@ -1130,9 +1131,7 @@ int PrefixCache::rebind(const BlockHash& key, const std::vector<int32_t>& blocks
     if (!e.in_lru) {
         /* A restore is a use: a request is about to hit it. */
         e.used_ns = rad_mono_ns();
-        lru_.push_back(key);
-        e.lru = std::prev(lru_.end());
-        e.in_lru = true;
+        lru_push(key, e);
     }
     return RAD_OK;
 }
@@ -1156,6 +1155,7 @@ void PrefixCache::release_blocks(const Entry& e) {
 }
 
 int64_t PrefixCache::evict_lru(int64_t n) {
+    return bc_evict_lru(n);   // BigCherry (RUM74): upstream's body below is not used; origins.toml watches it
     int64_t done = 0;
     /* One pass over the list as it was on entry. An entry a live sequence also holds is in use:
      * it moves to the back, stamped, so the list stays in clock order and the next call does not
@@ -1215,6 +1215,8 @@ int64_t PrefixCache::trim_sparing(const std::vector<int32_t>& tokens,
 int64_t PrefixCache::trim_sparing(int64_t n_entries,
                                   const std::unordered_set<BlockHash, BlockHashHash>* spare,
                                   bool lossless) {
+    return bc_trim_sparing(n_entries, spare, lossless ? bc::kv_cache::ReclaimReason::Restore
+                                                      : bc::kv_cache::ReclaimReason::Allocation);   // BigCherry (RUM74): upstream's body below is not used; origins.toml watches it
     /* Tiers attached but off count as no tiers: no copy will ever land, so do not wait for one. */
     const bool keep = tiers_ && tiers_->host_on();
     const uint64_t now = rad_mono_ns();
@@ -1265,6 +1267,7 @@ int64_t PrefixCache::trim_sparing(int64_t n_entries,
 }
 
 int64_t PrefixCache::drop_clean(int64_t loan_goal) {
+    return bc_drop_clean(loan_goal);   // BigCherry (RUM74): upstream's body below is not used; origins.toml watches it
     if (!tiers_ || !kv_) return 0;
     drop_scratch_.clear();
     tiers_->take_clean(&drop_scratch_);
@@ -1308,6 +1311,7 @@ int64_t PrefixCache::drop_clean(int64_t loan_goal) {
  * above a group's mark, and then when a sequence has freed blocks (`recheck`) or the marks have
  * moved since the last walk, a second or more ago. */
 int64_t PrefixCache::drop_stragglers(int64_t loan_goal, bool recheck) {
+    return bc_drop_stragglers(loan_goal, recheck);   // BigCherry (RUM74): upstream's body below is not used; origins.toml watches it
     if (loan_goal <= 0 || !tiers_->host_on()) return 0;
     const size_t ng = entry_groups_.size();
     strag_mark_.assign(2 * ng, 0);
@@ -1361,6 +1365,7 @@ int64_t PrefixCache::unshared_tokens() const {
 }
 
 void PrefixCache::clear() {
+    return bc_clear();   // BigCherry (RUM74): upstream's body below is not used; origins.toml watches it
     for (auto& kv : map_) {
         if (kv.second.in_lru) release_blocks(kv.second);
         if (tiers_) tiers_->forget(kv.first);
@@ -1554,6 +1559,11 @@ int PrefixCache::reserve_checkpoint(uint64_t session, int64_t pos, const BlockHa
         return RAD_E_INVAL;
     }
     auto existing = ck_by_prefix_.find(prefix);
+    /* A dead one still has its slot until the step ends; the key gets no snapshot until then. */
+    if (existing != ck_by_prefix_.end() && existing->second.dead) {
+        ++stats_.ckpt_refused;
+        return RAD_E_FULL;
+    }
     if (existing != ck_by_prefix_.end()) {
         /* Another entry in this step already reserved this prefix, or a reset doomed it while a
          * live step still holds its slot: do not alias or revive the slot until it retires. */
@@ -1646,8 +1656,9 @@ void PrefixCache::commit_checkpoint(const BlockHash& prefix) {
         }
         return;
     }
-    /* One that lost its slot since the reservation holds nothing to serve. */
-    if (it->second.slot < 0) return;
+    /* One that lost its slot since the reservation holds nothing to serve, and one whose prefix left the index
+     * since holds state for an entry no lookup can reach. */
+    if (it->second.slot < 0 || it->second.dead) return;
     it->second.valid = true;
     /* Tell the tiers (for the session view) only now that the slot holds this state. */
     if (tiers_) tiers_->note_snapshot(prefix, it->second.slot, it->second.pos);
@@ -1773,7 +1784,11 @@ int64_t PrefixCache::expire(uint64_t now_ns, uint64_t ttl_ns, bool keep_last, bo
     while (!lru_.empty()) {
         const BlockHash h = lru_.front();
         auto it = map_.find(h);
-        if (it == map_.end()) { lru_.pop_front(); continue; }
+        if (it == map_.end()) {
+            if (cursor_ == lru_.begin()) ++cursor_;
+            lru_.pop_front();
+            continue;
+        }
         Entry& e = it->second;
         if (e.used_ns >= cutoff) break;
         if (keep_last_cache(h)) {
@@ -1782,14 +1797,11 @@ int64_t PrefixCache::expire(uint64_t now_ns, uint64_t ttl_ns, bool keep_last, bo
             if (n > 0) dead_pending_ = true;
             return n;
         }
-        lru_.pop_front();
-        e.in_lru = false;
-        release_blocks(e);
-        /* The host copy goes with it: an expired entry is not demoted. */
-        if (tiers_) tiers_->forget(h);
-        map_.erase(it);
+        /* The host copy goes with it, and its subtree: an expired entry is not demoted. */
+        int64_t ck = 0;
+        n += remove_subtree(h, nullptr, &ck);
         ++stats_.drop[kDropVram][kDropTtl];
-        ++n;
+        stats_.ckpt_expired += ck;
     }
 
     /* ---- only in host memory: the tiers keep these in clock order too. */
@@ -1798,17 +1810,24 @@ int64_t PrefixCache::expire(uint64_t now_ns, uint64_t ttl_ns, bool keep_last, bo
         tiers_->expired(cutoff, (size_t)-1, &keys);
         for (const BlockHash& h : keys) {
             auto it = map_.find(h);
-            if (it == map_.end() || it->second.in_lru) { tiers_->forget(h); continue; }
+            if (it == map_.end()) {
+                tiers_->forget(h);
+                continue;
+            }
+            if (it->second.in_lru) {
+                tiers_->forget(h);
+                continue;
+            }
             if (keep_last_cache(h)) {
                 if (stopped) *stopped = true;
                 stats_.expired += n;
                 if (n > 0) dead_pending_ = true;
                 return n;
             }
-            tiers_->forget(h);
-            map_.erase(it);
+            int64_t ck = 0;
+            n += remove_subtree(h, nullptr, &ck);
             ++stats_.drop[kDropHost][kDropTtl];
-            ++n;
+            stats_.ckpt_expired += ck;
         }
     }
 
@@ -1870,6 +1889,7 @@ int PrefixCache::release_session(const std::string& label, uint64_t id, int64_t 
          * prefix a lookup reaches. `live_upto` is one past the deepest block a request kept:
          * the row is cut there, not at the kept prefix, so a later release reaches it. */
         int64_t live_upto = 0;
+        ++prot_epoch_;
         for (int64_t b = n - 1; b >= floor; --b) {
             const BlockHash& h = row.chain[(size_t)b];
             auto it = map_.find(h);
@@ -1877,25 +1897,20 @@ int PrefixCache::release_session(const std::string& label, uint64_t id, int64_t 
                 Entry& e = it->second;
                 /* A sequence reads it, or a waiting request restored it and holds it against
                  * drop_clean: releasing would free nothing and lose the entry under them. Its
-                 * snapshot stays with it; that request most likely resumes from it. */
-                if ((e.in_lru && shared_with_live(e)) || held_.count(h) > 0) {
+                 * snapshot stays with it; that request most likely resumes from it. Removing an
+                 * ancestor would take it along (prefix closure), so the rest of the chain stays
+                 * too, as it does for a branch hanging from here that something protects. */
+                if (held_.count(h) > 0 || (e.in_lru && shared_with_live(e)) || descendant_protected(h)) {
                     ++out->kept_live;
-                    if (live_upto == 0) live_upto = b + 1;
-                    continue;
+                    live_upto = b + 1;
+                    break;
                 }
                 ++stats_.drop[e.in_lru ? kDropVram : kDropHost][kDropRelease];
-                if (e.in_lru) {
-                    lru_.erase(e.lru);
-                    e.in_lru = false;
-                    release_blocks(e);
-                    out->device_bytes += entry_bytes;
-                }
-                /* The host copy goes with the entry (forget), so count it before. */
-                if (tiers_->resident_off_device(h) || tiers_->droppable(h))
-                    out->host_bytes += tiers_->entry_bytes();
-                tiers_->forget(h);
-                map_.erase(it);
-                ++out->entries;
+                int64_t freed = 0, ck = 0, host = 0;
+                out->entries += remove_subtree(h, &freed, &ck, &host);
+                out->device_bytes += freed * entry_bytes;
+                out->host_bytes += host * tiers_->entry_bytes();
+                out->snapshots += ck;
             }
             auto ck = ck_by_prefix_.find(h);
             if (ck != ck_by_prefix_.end() && ck->second.valid && !handed(h) && !reserved(h)) {
