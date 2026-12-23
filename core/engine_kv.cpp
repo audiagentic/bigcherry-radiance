@@ -408,6 +408,7 @@ int Engine::configure_kv() {
                     /* The tiers' own copies stay four batches whatever a handoff's may be. */
                     pump_->max_copy = std::min<int64_t>(
                         max_copy, TierExec::kBatchesPerCopy * (int64_t)max_batch);
+                    pump_->max_beside = pump_->max_copy;   /* BC_RSC61 */
                     pump_->slow_budget = (int)std::min<int64_t>(
                         1 << 20, std::max<int64_t>(64, (512ll << 20) / std::max<int64_t>(1, slot_bytes)));
                     RAD_INFO("%s", ranks_[0]->tierx.report().c_str());
