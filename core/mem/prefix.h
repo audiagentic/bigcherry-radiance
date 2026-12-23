@@ -337,7 +337,7 @@ public:
     int64_t drop_clean(int64_t loan_goal = 0);
     int64_t size() const { return (int64_t)map_.size(); }
     /* Entries holding blocks in the pool, as opposed to only a copy off the card. */
-    int64_t resident() const { return (int64_t)lru_.size(); }
+    int64_t resident() const { return (int64_t)lru_.size() + unlisted_; }
     /* Pool held by the cache alone, in tokens: blocks nothing else references, i.e. what an
      * eviction would actually free. The entry count overstates this, because entries share blocks
      * with every live sequence that hit them. */
@@ -630,6 +630,9 @@ public:
         /* Entries removed with an ancestor (prefix closure), and evictions refused because a descendant is held
          * or read by a live sequence. */
         int64_t subtree = 0, evict_blocked = 0;
+        /* Early publication: entries made by append_prompt; admissions that adopted at least one
+         * entry whose publisher was still running, and the tokens of those entries. */
+        int64_t early_published = 0, early_admissions = 0, early_adopted_tokens = 0;
     };
     const Stats& stats() const { return stats_; }
 
