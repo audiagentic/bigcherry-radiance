@@ -277,6 +277,9 @@ public:
     /* A read the dashboard polls. It reports on a model and is no reason to bring one back, so it
      * is refused while that model is not open, where a request for work would wait for it. */
     static bool dashboard_read(const HttpRequest& q);
+    /* BC_RSC26_SESSIONS_FRESH_DECL: whether a /sessions answer read at `read_ns` may answer `q` at `now_ns`: within
+     * kSessionsKeepNs, unless the request asks for a fresh read (?fresh=1), as a client measuring the tiers must. */
+    static bool sessions_reusable(uint64_t read_ns, uint64_t now_ns, const HttpRequest& q);
     /* GET /v1/loras for a generator that is not open, from its adapter files; none when the
      * model is open, takes no adapters, or is not yet known to be a generator. */
     std::optional<HttpResponse> cold_loras(const std::string& model);
