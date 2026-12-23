@@ -984,6 +984,10 @@ struct Geom {
      * check (bc_own_linear_heads). own_kv_split / own_ff_split are every rank's KV heads and rows,
      * for a drafter that follows the target's split. */
     bool    tp_owned_ok  = false;
+    /* NCK05_FIELDS */
+    bool nck_owned_ok = false;
+    int64_t own_shared = 0, own_shared_lo = 0, own_shared_all = 0;
+    /* NCK05_END */
     bool    tp_owned     = false;
     int64_t own_q_lo = 0, own_kv_lo = 0, own_ff_lo = 0;
     int64_t own_gdn_k_lo = 0, own_gdn_v_lo = 0, own_gdn_k = 0, own_gdn_v = 0;
@@ -1459,7 +1463,7 @@ inline int64_t remainder_place(const Geom& g, int rank, int parity) {
  * non-numeric count, or more than MAX_RANKS counts is refused. `n` is the count read, -1 when the key
  * is absent. */
 inline bool bc_own_spec_ok(const char* s) {
-    static const char* const keys[] = { "q", "kv", "ffn", "lk", "lv", "kvfirst" }; /* BC_GLM03_KEY */
+    static const char* const keys[] = { "q", "kv", "ffn", "lk", "lv", "kvfirst", "shx" }; /* BC_GLM03_KEY */
     for (const char* p = s; p; ) {
         const char* e = std::strchr(p, ';');
         const size_t len = e ? (size_t)(e - p) : std::strlen(p);
@@ -1630,13 +1634,35 @@ inline int geom_from(Geom& g, const RadModelMeta* m, const RadBuildCtx* c,
             why = "kvfirst is not a list of whole head numbers";
         else if (!why && nkvf >= 0 && (nkvf != W || nq != W))
             why = "kvfirst needs one first KV head a rank, and q beside it";
+        int64_t shx[MAX_RANKS] = {};
+        int ns = -1;
+        if (!why && (!bc_own_spec_get(spec, "shx", shx, &ns) ||
+                     (g.nck_owned_ok ? (ns != W || nkvf != W || nlk != W) : ns >= 0)))
+            why = "shx requires explicit support, q, kvfirst and both linear head lists";
         if (!why) {
             const int64_t grp = g.n_head_all / g.n_head_kv_all;
             int64_t sq = 0, skv = 0, sff = 0;
             for (int i = 0; i < W && !why; ++i) {
+                if (g.nck_owned_ok) {
+                    // Bound before sums and products. This plugin quantizes in groups of 128.
+                    if (kv[i] > g.n_head_kv_all || kvf[i] > g.n_head_kv_all - kv[i] ||
+                        q[i] > g.n_head_all || ff[i] > g.n_ff_all || ff[i] % 128 ||
+                        shx[i] > g.n_ff_all || shx[i] % 128 || lk[i] != lv[i] ||
+                        lk[i] < 0 || lk[i] > g.n_ff_all || lk[i] % 2) {
+                        why = "invalid or unaligned Nano share";
+                        break;
+                    }
+                    sff += ff[i];
+                    g.own_shared_all += shx[i];
+                    if (!kv[i] && !q[i] && !kvf[i]) continue;
+                    if (!kv[i] || !q[i]) {
+                        why = "empty attention needs empty q, kv and kvfirst";
+                        break;
+                    }
+                }
                 if (nq < 0) q[i] = kv[i] * grp;
                 if (nkvf < 0) kvf[i] = skv;
-                if (q[i] <= 0 || kv[i] <= 0 || ff[i] <= 0 || (nlk >= 0 && (lk[i] <= 0 || lv[i] <= 0)))
+                if (q[i] <= 0 || kv[i] <= 0 || (!g.nck_owned_ok && ff[i] <= 0) || (!g.nck_owned_ok && nlk >= 0 && (lk[i] <= 0 || lv[i] <= 0)))
                     why = "every share must be positive";
                 else if (nkvf < 0 && q[i] != kv[i] * grp)
                     why = "each rank's query heads must be whole groups of its own KV heads";
@@ -1646,7 +1672,7 @@ inline int geom_from(Geom& g, const RadModelMeta* m, const RadBuildCtx* c,
                     why = "a rank's query heads lie outside the query groups of its KV heads";
                 else if (nkvf >= 0 && (sq >= (kvf[i] + 1) * grp || sq + q[i] <= (kvf[i] + kv[i] - 1) * grp))
                     why = "a rank holds a KV head that none of its query heads reads";
-                sq += q[i]; skv += kv[i]; sff += ff[i];
+                sq += q[i]; skv += kv[i]; if (!g.nck_owned_ok) sff += ff[i];
             }
             if (!why && (sq != g.n_head_all || (nkvf < 0 && skv != g.n_head_kv_all) || sff != g.n_ff_all))
                 why = "the shares must sum to this model's query heads, KV heads and feed-forward rows";
@@ -1666,7 +1692,9 @@ inline int geom_from(Geom& g, const RadModelMeta* m, const RadBuildCtx* c,
         g.tp_owned   = true;
         g.attn_world = g.world;
         g.attn_rank  = r;
-        g.attn_zero  = false;
+        g.attn_zero  = !q[r];
+        g.own_shared = shx[r];
+        g.own_shared_lo = first(shx);
         g.n_head     = q[r];
         g.n_head_kv  = kv[r];
         g.kv_off     = kvf[r] * g.head_dim; /* BC_GLM03_KV_OFF */
