@@ -1121,6 +1121,12 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
          * pipelined (prefill rows have phase < 2, where hc_token_gate_pid is a no-op). */
         m.cvec_has_pid = (ctx->cvec && ctx->cvec->tgate_has_pid != 0);
         m.pipe_on = m.span_on && g.world > 1 && ar_exact_write_rows(g) < g.max_tok;
+
+        if (ctx->pipelined_prefill == BC_PIPE_ON && g.rank == 0) {
+            const char* state = m.pipe_on ? "ready" : g.world <= 1 ? "single"
+                : ar_exact_write_rows(g) >= g.max_tok ? "fused" : "no-span";
+            std::fprintf(stderr, "bc: pipelined-prefill requested: %s\n", state);
+        }
         /* --prefill-span-pass step, where a spanned step runs serially: nothing there needs the
          * routed pass to be a piece (the pipelined step overlaps a piece's pass with the other
          * piece's all-reduce, and keeps them), and a pass over the whole step reads each expert's
