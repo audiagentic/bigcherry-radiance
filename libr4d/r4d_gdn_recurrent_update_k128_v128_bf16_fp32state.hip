@@ -299,7 +299,12 @@ __device__ __forceinline__ void ru_update_body(RU_PARAMS)
   const int nacc = naccept ? naccept[n] : 1;
   // Bound T and nacc before touching conv LDS (CVT) or anchor factor slots (RU_TMAX = 16).
   if (CV && !empty && T > (TREE ? RU_TMAX : RU_CVT)) return;
-  if (ANC && ((!empty && T > RU_TMAX) || nacc < 0 || nacc > RU_TMAX)) return;
+  /* norm or conv not fused: the variant does not spill, the vector bound is cheaper than the scalar copies */
+  if (ANC && !(NORM && CV) && ((!empty && T > RU_TMAX) || nacc < 0 || nacc > RU_TMAX)) return;
+  if (ANC && NORM && CV) {   /* wave-uniform (the workgroup's sequence): the scalar path, not live vector registers */
+    const int nacc_u = __builtin_amdgcn_readfirstlane(nacc), T_u = __builtin_amdgcn_readfirstlane(T);
+    if ((!empty && T_u > RU_TMAX) || (unsigned)nacc_u > (unsigned)RU_TMAX) return;
+  }
   // Staged L2-norm LDS (spart[64], sscl[32]) holds at most RU_TMAX tokens; fall back inline above.
   const bool use_stg = STG && T <= RU_TMAX;
 
