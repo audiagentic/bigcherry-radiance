@@ -149,6 +149,7 @@ Run `radiance --help` for the complete schema. Most commonly used keys:
 | `draft-depth-lawless` | `0` (off) | Cap per-row verify depth on a coupled block drafter with no draft tree (`1..16`) |
 | `spec-ngram` / `spec-ngram-max` | `0` | Prompt-lookup n-gram drafting |
 | `prefix-cache-mib` | auto | Host RAM budget for evicted prefix-cache blocks & checkpoints |
+| `kv-tier-verify` | `off` | `sample` checks one host slot in 16; `all` checks every slot before restore. Changed entries are dropped and recomputed; /sessions counts moved.verify_checked and moved.verify_failed. Checks host bytes, not the transfer back into the pool; a 64-bit sum can miss changes. |
 | `prefix-cache-ttl` | `3600` | Seconds a cached conversation no request uses is kept, in VRAM or host memory (`0` keeps it until the memory is wanted) |
 | `prefix-cache-save` | off | File the host tier and checkpoints are written to on a graceful stop and loaded from (then deleted) at the next start; raise the stop timeout to cover the write |
 | `prefix-cache-ttl-stop` | off | With `prefix-cache-save`: unload an idle model gracefully at `prefix-cache-ttl` (drain, then save the cache) instead of expiring its cached conversations; the next request loads it again. A one-model process exits after the unload; a pinned or held model is not unloaded |
