@@ -230,11 +230,16 @@ public:
         int64_t held_back = 0;
         int64_t host_bytes = 0;
         int64_t rebind_lost = 0;   /* BC_RSC26_REBIND_LOST_IFACE: IdleTiers::Stats::rebind_lost */
+        std::string cache_method;  /* the tier's cache method (--kv-cache-method); empty with no tier */
         int64_t verify_checked = 0, verify_failed = 0;   /* BC_RSC26_TIER_VERIFY_IFACE: --kv-tier-verify */
         /* The snapshot store, in host memory; it moves nothing. */
         int64_t ck_bytes = 0;      /* one snapshot; 0 on a model with no recurrent state */
         int64_t ck_slots = 0;
         int64_t restores = 0, restore_ns = 0, flushes = 0, flush_ns = 0;   /* IdleTiers::Stats */
+        int64_t copy_batches = 0, copy_ns = 0, copy_ns_max = 0, copy_bytes = 0;   /* IdleTiers::Stats */
+        int64_t paced = 0;                                                         /* IdleTiers::Stats */
+        int64_t issued_idle = 0, issued_prefill = 0, issued_decode = 0, issued_unknown = 0, issued_flush = 0;
+        int64_t front_clean = 0, front_unclean = 0;
         /* Whether a host tier exists; an idle tier and an unconfigured one have equal counters. */
         bool host_on = false;
     };
