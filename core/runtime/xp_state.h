@@ -38,7 +38,7 @@ struct XpReq {
     bool      valid = false;
 };
 
-struct XpState {
+struct XpState : XpPayoff {   /* BC_RSC61 */
     int          device = 0;
     RadStream    stream = nullptr;     /* logits and plan, behind rides on the compute stream */
     RadEvent     tail   = nullptr;     /* the pass start waits for the stream's work of the last */
@@ -58,13 +58,8 @@ struct XpState {
     int32_t*     places = nullptr;     /* [layers][kXpMaxNe] */
     std::vector<XpLayer> layers;
     uint32_t     seq[kXpGroups] = {};
-    int          last_layer = -1;      /* the last layer predicted for: a lower one starts a pass */
-    /* Payoff: the share of copies the steps use, judged every kXpWindow predictions from the
-     * counters (stats_h lags one window); below kXpMinUse the prefetch rests. */
-    int64_t      passes = 0, rest_until = 0, rests = 0;
-    int64_t      calls = 0;
-    uint32_t     snap_copied = 0, snap_routed = 0;
-    bool         have_snap = false, judge = false;
+    int          switches = 0;         /* BC_RSC61: idle and awake changes logged */
+    /* Payoff and gate: XpPayoff (xprefetch.h). */
     int          restore_g  = -1;      /* the group the next step puts back */
     int          next_g     = 0;       /* monotonic round-robin slot cursor (never collides with restore_g) */
     XpReq        pend;                 /* made at a router, waiting for its mark */

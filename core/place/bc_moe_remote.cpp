@@ -291,6 +291,29 @@ extern "C" int bc_moe_remote_layer_map(BcMoeRemoteGeneration* g, int rank, int l
     return 0;
 }
 
+/* BC_RSC61: the ownership test of bc_moe_remote_skip_unit without its placement conditions. */
+extern "C" int bc_moe_remote_unit_elsewhere(const BcMoeRemoteGeneration* g, int rank, int layer, int expert) {
+    if (!g || !g->open() || bc_moe_remote_shadow(g) || bc_moe_remote_mask_only(g)) return 0;
+    {
+        std::lock_guard<std::mutex> lock(g->maps_mu);
+        const auto it = g->layer_maps.find(layer);
+        if (it == g->layer_maps.end()) return 0;
+        const auto held = it->second.range.find(rank);
+        if (held == it->second.range.end() || expert < 0 || expert >= held->second.second) return 0;
+        for (int32_t slot : it->second.slot)
+            if (slot < 0) return 0;
+        expert += held->second.first;
+    }
+    return g->vt.owns_expert && g->vt.owns_expert(g->vt.self, layer, expert) ? 1 : 0;
+}
+
+/* The key is the generation's address, which does not change when experts migrate. That is safe: the epoch check
+ * (worker_epoch.h) refuses any map that moves an expert between the engine and the helpers, so a list of the
+ * experts this rank computes, built once per generation, cannot go stale. */
+extern "C" uint64_t bc_moe_remote_elsewhere_key(const BcMoeRemoteGeneration* g) {
+    return g && g->open() ? (uint64_t)(uintptr_t)g : 0;
+}
+
 /* R3_MOE_WORKER_SKIP_OWNED=1: a helper-owned expert is not placed at all -- no VRAM, no host pool -- which is
  * what lets one engine rank (the R9700) hold a model whose experts it could not hold alone. Only when nothing
  * local will ever read the unit: every step is handed off (the hand-off cap covers the largest step), no
