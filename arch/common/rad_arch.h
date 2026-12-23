@@ -2358,10 +2358,14 @@ inline int drafter_geom(Geom& dg, const Geom& target, const RadModelMeta* meta, 
  * rows are at the trunk's geometry only, and the drafter's few layers hold little of the pool. */
 inline int drafter_kv_group(RadBuilder* b, Names& nm, const RadBuildCtx* ctx, Geom& dg,
                             int64_t window, int base_layer, rad_kvgroup* out,
-                            uint32_t layer_mask = 0, const char* group_name = "kv_draft") {
+                            uint32_t layer_mask = 0, const char* group_name = "kv_draft",
+                            bool native_e4m3 = false) {
     RadKVGroupDecl d{};
     d.kind      = window > 0 ? RAD_KV_WINDOW : RAD_KV_FULL;
-    d.dtype     = (ctx && (ctx->kv_dtype == RAD_I4R || ctx->kv_dtype == RAD_I6R ||
+    // A packed Qwen35 trunk has its own H128 E4M3 draft kernels.
+    d.dtype     = native_e4m3 ? (uint32_t)RAD_F8E4M3 :
+                  (ctx && (ctx->kv_layout != RAD_KVQ_NONE ||
+                           ctx->kv_dtype == RAD_I4R || ctx->kv_dtype == RAD_I6R ||
                            ctx->kv_dtype == RAD_F8E4M3))
                       ? (uint32_t)RAD_I8 : rad_kv_cache_dtype(ctx, RAD_BF16);
     d.window    = window;
