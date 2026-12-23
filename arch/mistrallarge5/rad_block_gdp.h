@@ -160,7 +160,7 @@ struct GdpQ {
     QuantAct   q_o{};
     rad_weight w_ab = 0, w_conv = 0, w_a_log = 0, w_dt_bias = 0, w_gain = 0;
     rad_op     op_ab = 0, op_conv = 0, op_update = 0, op_chunk = 0;
-    rad_op     op_gate = 0, op_norm = 0, op_gain = 0, op_gate_fused = 0, op_ar = 0;
+    /* NCK06_GDP_FILL */ rad_op zero = 0, op_gate = 0, op_norm = 0, op_gain = 0, op_gate_fused = 0, op_ar = 0;
     /* Set before declare when the caller reduces `w.out` itself (a fused residual write). */
     bool       own_reduce = true;
     /* Set at declare when the 4-tap causal conv + SiLU fuses into gdp_update's anchor v64 kernel. */
@@ -197,8 +197,16 @@ inline int GdpQ::declare(RadBuilder* b, Names& nm, const Geom& geom, const Confi
     w = wire;
     layer = l;
     kv_state = state;
-    kv_conv = conv;
-    if (cfg.n_head < 1 || cfg.n_head_all != cfg.n_head * g.world || cfg.head_k < 1 ||
+    /* NCK06_GDP_EMPTY */ kv_conv = conv;
+    if (g.tp_owned && !cfg.n_head) {
+        RAD_ARCH_TRY(rad_bind_layer_kv(b, l, state));
+        RAD_ARCH_TRY(rad_bind_layer_kv(b, l, conv));
+        zero = rw(b, RAD_OP(b, "fill", RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok),
+                  RAD_INT("n", g.n_embd), RAD_STR("dtype", g.dtype)), RAD_NOWEIGHTS), {}, {w.out});
+        if (own_reduce) op_ar = decl_all_reduce(b, g, w.out);
+        return zero && (!own_reduce || op_ar) ? RAD_OK : RAD_E_INVAL;
+    }
+    if (cfg.n_head < 1 || /* NCK06_HEADS */ (!g.tp_owned && cfg.n_head_all != cfg.n_head * g.world) || cfg.head_k < 1 ||
         cfg.head_k > 128 || cfg.head_v < 1 || cfg.head_v > 128 || cfg.householder < 1 ||
         cfg.householder > 4 || cfg.conv_width < 2 || cfg.chunk < 1 ||
         std::isnan(cfg.lower_bound) || cfg.lower_bound > 0.0) {
@@ -246,6 +254,25 @@ inline int GdpQ::declare(RadBuilder* b, Names& nm, const Geom& geom, const Confi
     RAD_ARCH_TRY(in.declare(b, nm, g, nm.f("blk.%d.gdp_in", l), cfg.in_dim(), g.n_embd,
                             RAD_SHARD_ROW, grp, { s.wq, s.wk, s.wv, s.wo_gate }, w.h, w.in, 0,
                             { qd, kd, vd, zd }));
+    /* NCK06_PARTS */ if (g.tp_owned) {
+        // q, three Householder k and v components, then one gate per value channel.
+        const int64_t first = g.own_gdn_k_lo, total = cfg.n_head_all;
+        const int64_t unit[] = {cfg.head_k, n*cfg.head_k, n*cfg.head_v, cfg.head_v};
+        int64_t lo[4], hi[4], all[4];
+        for (int i=0; i<4; ++i) {
+            lo[i] = first*unit[i];
+            hi[i] = (first+H)*unit[i];
+            all[i] = total*unit[i];
+        }
+        RAD_ARCH_TRY(in.span_parts(b, lo, hi, all, 4));
+        RAD_ARCH_TRY(rad_weight_shard_span_parts(b, w_conv, lo, hi, all, 3));
+        const int64_t ab_lo[] = {first, first*n}, ab_hi[] = {first+H, (first+H)*n};
+        const int64_t ab_all[] = {total, total*n};
+        RAD_ARCH_TRY(rad_weight_shard_span_parts(b, w_ab, ab_lo, ab_hi, ab_all, 2));
+        RAD_ARCH_TRY(rad_weight_shard_span(b, w_dt_bias, first, first+H));
+        RAD_ARCH_TRY(rad_weight_shard_span(b, w_a_log, first, first+H));
+        RAD_ARCH_TRY(rad_weight_shard_span(b, w_gain, lo[3], hi[3]));
+    }
     op_ab = rw(b, RAD_OP(b, "gemm_nt",
                          RAD_PARAMS(RAD_RANGE("M", 1, g.max_tok), RAD_INT("N", ab_dim),
                                     RAD_INT("K", g.n_embd), RAD_STR("dtype", g.dtype)),
@@ -349,8 +376,9 @@ inline int GdpQ::declare(RadBuilder* b, Names& nm, const Geom& geom, const Confi
         if (!out_needs_x) RAD_ARCH_TRY(q_o.declare(b, g, w.o, zd));
     }
     if (!op_ab || !op_conv || !op_update || !op_chunk) return RAD_E_INVAL;
-    RAD_ARCH_TRY(out.declare(b, nm, g, on, g.n_embd, zd, RAD_SHARD_COL, grp, { s.wo }, w.o,
-                             w.out));
+    RAD_ARCH_TRY(out.declare(b, nm, g, on, g.n_embd, zd, RAD_SHARD_COL, grp, /* NCK06_OUT */ { s.wo }, w.o,
+                             w.out, 0, {}, g.tp_owned ? g.own_gdn_v_lo * cfg.head_v : 0,
+                             g.tp_owned ? (g.own_gdn_v_lo + H) * cfg.head_v : 0));
     if (own_reduce && g.world > 1) {
         op_ar = decl_all_reduce(b, g, w.out);
         if (!op_ar) return RAD_E_INVAL;
@@ -358,7 +386,13 @@ inline int GdpQ::declare(RadBuilder* b, Names& nm, const Geom& geom, const Confi
     return RAD_OK;
 }
 
-inline void GdpQ::step(RadCtx* c, const RadBatch* batch) const {
+/* NCK06_GDP_EMPTY_STEP */ inline void GdpQ::step(RadCtx* c, const RadBatch* batch) const {
+    if (zero) {
+        const int64_t T = batch->n_tok;
+        RAD_ISSUE_N(c, zero, T, brows(w.out, T));
+        if (op_ar) RAD_ISSUE_N(c, op_ar, T * g.n_embd, brows(w.out, T), RAD_NONE);
+        return;
+    }
     const RadKVGroupBatch *st = kv_batch(batch, kv_state), *cv = kv_batch(batch, kv_conv);
     if (!st || !cv || !st->state_index || !cv->state_index) {
         rad_step_fail(c, "mistrallarge5 GDP requires recurrent and convolution state indices");
