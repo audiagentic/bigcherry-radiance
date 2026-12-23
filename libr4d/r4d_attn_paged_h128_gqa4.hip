@@ -34,6 +34,9 @@ extern "C" long r4d_attn_decode_h128_gqa4_scratch_bytes(const R4DArgs* a) {
 extern "C" int r4d_attn_decode_h128_gqa4_bf16kv(const R4DArgs* a, hipStream_t s) {
     return r4d_decode_launch_win<B_HEAD_DIM, B_GQA, B_OPT, 1>(a, s);
 }
+extern "C" int r4d_attn_decode_h128_gqa4_fp8kv(const R4DArgs* a, hipStream_t s) {
+    return r4d_decode_launch_win<B_HEAD_DIM, B_GQA, B_OPT, 0>(a, s);
+}
 // The int8 cache (int8 K and V, an f16 scale each per token and head): K is widened from the paged
 // cache a fragment at a time, so without the one-round raw K loads.
 extern "C" int r4d_attn_decode_h128_gqa4_i8kv(const R4DArgs* a, hipStream_t s) {
