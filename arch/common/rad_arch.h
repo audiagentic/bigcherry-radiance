@@ -989,6 +989,9 @@ struct Geom {
     int64_t own_gdn_k_lo = 0, own_gdn_v_lo = 0, own_gdn_k = 0, own_gdn_v = 0;
     int64_t own_gdn_k_all = 0, own_gdn_v_all = 0;
     int64_t own_kv_split[MAX_RANKS] = {}, own_ff_split[MAX_RANKS] = {};
+    /* BC_GLM03_GEOM: every rank's first KV head, and whether two ranks hold the same head (kvfirst). */
+    int64_t own_kv_first[MAX_RANKS] = {};
+    bool    kv_copied = false;
     int64_t n_ff       = 0;    /* per rank */
     int64_t n_ff_all   = 0;
     int64_t max_tok    = 0;
@@ -1455,7 +1458,7 @@ inline int64_t remainder_place(const Geom& g, int rank, int parity) {
  * non-numeric count, or more than MAX_RANKS counts is refused. `n` is the count read, -1 when the key
  * is absent. */
 inline bool bc_own_spec_ok(const char* s) {
-    static const char* const keys[] = { "q", "kv", "ffn", "lk", "lv" };
+    static const char* const keys[] = { "q", "kv", "ffn", "lk", "lv", "kvfirst" }; /* BC_GLM03_KEY */
     for (const char* p = s; p; ) {
         const char* e = std::strchr(p, ';');
         const size_t len = e ? (size_t)(e - p) : std::strlen(p);
@@ -1619,18 +1622,32 @@ inline int geom_from(Geom& g, const RadModelMeta* m, const RadBuildCtx* c,
             why = "kv and ffn (and q, lk, lv when given) need one count a rank; lk and lv come together";
         else if (g.n_head_kv_all <= 0 || g.n_head_all % g.n_head_kv_all)
             why = "this model's query heads are not whole groups of its KV heads";
+        /* BC_GLM03_CHECKS: kvfirst names each rank's first KV head; absent, it is the prefix sum of kv. */
+        int64_t kvf[MAX_RANKS] = {};
+        int nkvf = -1;
+        if (!why && !bc_own_spec_get(spec, "kvfirst", kvf, &nkvf))
+            why = "kvfirst is not a list of whole head numbers";
+        else if (!why && nkvf >= 0 && (nkvf != W || nq != W))
+            why = "kvfirst needs one first KV head a rank, and q beside it";
         if (!why) {
             const int64_t grp = g.n_head_all / g.n_head_kv_all;
             int64_t sq = 0, skv = 0, sff = 0;
             for (int i = 0; i < W && !why; ++i) {
                 if (nq < 0) q[i] = kv[i] * grp;
+                if (nkvf < 0) kvf[i] = skv;
                 if (q[i] <= 0 || kv[i] <= 0 || ff[i] <= 0 || (nlk >= 0 && (lk[i] <= 0 || lv[i] <= 0)))
                     why = "every share must be positive";
-                else if (q[i] != kv[i] * grp)
+                else if (nkvf < 0 && q[i] != kv[i] * grp)
                     why = "each rank's query heads must be whole groups of its own KV heads";
+                else if (nkvf >= 0 && kvf[i] > g.n_head_kv_all - kv[i])
+                    why = "a rank's KV heads run past the model's KV heads";
+                else if (nkvf >= 0 && (sq < kvf[i] * grp || q[i] > (kvf[i] + kv[i]) * grp - sq))
+                    why = "a rank's query heads lie outside the query groups of its KV heads";
+                else if (nkvf >= 0 && (sq >= (kvf[i] + 1) * grp || sq + q[i] <= (kvf[i] + kv[i] - 1) * grp))
+                    why = "a rank holds a KV head that none of its query heads reads";
                 sq += q[i]; skv += kv[i]; sff += ff[i];
             }
-            if (!why && (sq != g.n_head_all || skv != g.n_head_kv_all || sff != g.n_ff_all))
+            if (!why && (sq != g.n_head_all || (nkvf < 0 && skv != g.n_head_kv_all) || sff != g.n_ff_all))
                 why = "the shares must sum to this model's query heads, KV heads and feed-forward rows";
         }
         if (why) {
@@ -1651,14 +1668,20 @@ inline int geom_from(Geom& g, const RadModelMeta* m, const RadBuildCtx* c,
         g.attn_zero  = false;
         g.n_head     = q[r];
         g.n_head_kv  = kv[r];
-        g.kv_off     = first(kv) * g.head_dim;
+        g.kv_off     = kvf[r] * g.head_dim; /* BC_GLM03_KV_OFF */
         g.n_ff       = ff[r];
         g.own_q_lo   = first(q);
-        g.own_kv_lo  = first(kv);
+        g.own_kv_lo  = kvf[r]; /* BC_GLM03_KV_LO */
         g.own_ff_lo  = first(ff);
         for (int i = 0; i < W; ++i) {
             g.own_kv_split[i] = kv[i];
             g.own_ff_split[i] = ff[i];
+            g.own_kv_first[i] = kvf[i];
+        }
+        { /* BC_GLM03_COPIED: every head is held, so a larger sum means a head is held twice. */
+            int64_t held = 0;
+            for (int i = 0; i < W; ++i) held += kv[i];
+            g.kv_copied = held > g.n_head_kv_all;
         }
         if (nlk >= 0) {
             g.own_gdn_k    = lk[r];
@@ -2299,6 +2322,12 @@ inline int drafter_geom(Geom& dg, const Geom& target, const RadModelMeta* meta, 
          * and its feed-forward rows in the target's proportions, so every rank's share of each all-reduce
          * stays its own. A drafter whose widths do not scale to whole heads and rows is refused rather than
          * split unevenly. */
+        /* BC_GLM03_DRAFTER: the KV-share scaling below assumes the shares sum to the head count. */
+        if (target.kv_copied) {
+            fprintf(stderr, "radiance: --tp-ownership: the %s drafter cannot follow a target with a copied KV "
+                            "head (kvfirst) yet\n", what);
+            return RAD_E_UNSUPPORTED;
+        }
         const int W = dg.world, r = dg.rank;
         int64_t kv[MAX_RANKS] = {}, ff[MAX_RANKS] = {};
         bool ok = W == target.world && target.n_head_kv_all > 0 && target.n_ff_all > 0 &&
