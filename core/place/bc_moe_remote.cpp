@@ -159,6 +159,11 @@ extern "C" int bc_moe_remote_layer_needed(const BcMoeRemoteGeneration* g, int la
     return g && g->open() && (!g->vt.layer_needed || g->vt.layer_needed(g->vt.self, layer));
 }
 
+extern "C" const char* bc_moe_remote_route_observer(const BcMoeRemoteGeneration* g, int layer) {
+    if (!g || !g->open() || !g->vt.route_observer || bc_moe_remote_layer_needed(g, layer)) return nullptr;
+    return g->vt.route_observer(g->vt.self, layer);
+}
+
 extern "C" int bc_moe_remote_shadow(const BcMoeRemoteGeneration* g) {
     return kDiagBuild && g && g->open() && g->shadow;
 }
