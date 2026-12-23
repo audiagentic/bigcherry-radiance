@@ -155,6 +155,35 @@ std::vector<std::string> env_names(char* const* env, const char* prefix);
 
 /* ------------------------------------------------------------------ what the engine did */
 struct RunFacts {
+        struct RankMemory {
+            std::string card;
+            int64_t experts_owned = 0, experts_resident = 0;
+            int64_t host_weight_bytes = 0, spill_bytes = 0, host_pool_bytes = 0, kv_bytes = 0;
+            int64_t claimable = -1, all_weights = -1, session_kv = -1, requested_kv = -1;
+            int64_t host_experts = 0, shadow_slots = 0;
+            bool spills() const { return host_experts > shadow_slots; }
+            bool stated = false;
+            bool fits(int64_t kv) const {
+                return kv >= 0 && all_weights >= 0 && all_weights <= claimable && kv <= claimable - all_weights;
+            }
+        };
+        std::vector<RankMemory> rank_memory;
+        int64_t kv_cache_tokens = 0, max_model_len = 0, host_kv_mib = 0, checkpoint_slots = 0;
+        bool avoidable_spill = false, stated_cache_spill = false, stated_tokens = false;
+        int expert_cards = 0;
+        void classify_spill() {
+            expert_cards = 0;
+            bool spill = false, session = true, requested = true;
+            for (const auto& m : rank_memory) {
+                stated_tokens = m.stated;
+                expert_cards += m.experts_owned > 0;
+                spill |= m.spills();
+                session &= m.fits(m.session_kv);
+                requested &= m.fits(m.requested_kv);
+            }
+            avoidable_spill = spill && requested;
+            stated_cache_spill = spill && session && !requested;
+        }
     std::string version;                 /* the engine's, for the report's first line */
     bool        device_build = true;     /* built with a device runtime (HIP) */
     int         tp = 1;
