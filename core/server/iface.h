@@ -136,6 +136,7 @@ struct RequestStat {
     int64_t     prompt_tokens = 0;
     int64_t     computed_tokens = 0;
     int64_t     cached_tokens = 0;
+    int64_t     cached_host_tokens = 0;   /* BC_RSC26_HOST_TOKENS_IFACE_REQ */
     int64_t     output_tokens = 0;
     int64_t     max_tokens = 0;
     int64_t     ctx_tokens = 0;
