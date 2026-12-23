@@ -1223,7 +1223,7 @@ int Builder::kv_group_zero(rad_kvgroup h) {
     }
     /* NCK06_PAGE */ prog_.kv_groups[h].zero = true;
     auto& group = prog_.kv_groups[h];
-    if (group.name == "kv_sdsa_core" || group.name == "kv_sdsa_index")
+    if (/* NCK04_DRAFT_PAGE */ group.name == "kv_sdsa_core" || group.name == "mtp.kv_sdsa_core" || group.name == "kv_sdsa_index")
         group.block_size = 16; // Sdsa::kKvBlock
     return RAD_OK;
 }
