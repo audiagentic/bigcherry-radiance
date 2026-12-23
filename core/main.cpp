@@ -7,6 +7,8 @@
 #include "fleet/fleet.h"
 #include "hf_model.h"
 #include "util/stallwatch.h"
+#include "bc_serving_engine.h"
+#include "bc_serving_managed.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -26,6 +28,7 @@ int refuse_flags(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    return bc_serving_engine_entry(argc, argv, [](int argc, char** argv) -> int {
     std::string path;
     bool check = false;
     for (int i = 1; i < argc; ++i) {
@@ -56,6 +59,8 @@ int main(int argc, char** argv) {
     /* plugin-options are checked against what the plugins declare before anything is served or
      * loaded, so a misspelt key stops the process here, as it does at --check. */
     if (rad::fleet::check_plugin_options(fleet, check) != RAD_OK) return 2;
+    /* BigCherry rad0070: a managed start binds its admission here; the stock entry returns 0. */
+    if (const int managed = bc_serving_managed_bind(&fleet)) return managed;
     if (check) {
         for (const rad::fleet::ModelEntry& m : fleet.models)
             RAD_INFO("%s: model %s = %s, tp %d", path.c_str(), m.name.c_str(), m.cfg.model.c_str(),
@@ -125,4 +130,5 @@ int main(int argc, char** argv) {
     rad::rad_dev_flush_stamps();
     fflush(nullptr);
     std::_Exit(rc != 0 ? 1 : 0);
+    });
 }
