@@ -542,6 +542,50 @@ TEST(gemma4_layout_window_group_enables_prefix_cache_checkpoints) {
     CHECK(window_snapshots(prog, cfg));
 }
 
+/* BC_RSC59: the option turns itself on only where it alone would keep the drafter's window. */
+TEST(a_drafter_window_is_optional_only_beside_linear_state) {
+    struct Case { const char* name; bool linear, window, drafter_window; bool expect; };
+    for (const Case& c : { Case{ "block drafter window beside linear state", true, false, true, true },
+                           Case{ "no linear state: carried anyway", false, true, true, false },
+                           Case{ "a trunk window and linear state", true, true, true, true },
+                           Case{ "drafter keeps no window", true, false, false, false } }) {
+        Program prog;
+        prog.meta.n_layers = 16;
+        prog.drafter.kind = RAD_DRAFT_BLOCK;
+        prog.drafter.depth = 4;
+        prog.kv_groups.emplace_back();
+        auto group = [&](auto kind, int layer, bool drafter) {
+            KVGroupInfo k;
+            k.name = "g" + std::to_string(prog.kv_groups.size());
+            k.decl.kind = kind;
+            k.decl.window = 64;
+            k.block_size = 16;
+            k.layers = { layer };
+            k.drafter = drafter;
+            prog.kv_groups.push_back(k);
+        };
+        group(RAD_KV_FULL, 0, false);
+        if (c.linear) group(RAD_KV_LINEAR, 1, false);
+        if (c.window) group(RAD_KV_WINDOW, 2, false);
+        group(c.drafter_window ? RAD_KV_WINDOW : RAD_KV_FULL, 16, true);
+        Config cfg;
+        cfg.n_spec = 4;
+        cfg.prefix_cache = true;
+        cfg.checkpoint_interval = 256;
+        if (drafter_window_optional(prog, cfg) != c.expect) std::fprintf(stderr, "case: %s\n", c.name);
+        CHECK(drafter_window_optional(prog, cfg) == c.expect);
+        for (int off = 0; off < 3; ++off) {
+            Config no = cfg;
+            if (off == 0) no.n_spec = 0;
+            if (off == 1) no.prefix_cache = false;
+            if (off == 2) no.checkpoint_interval = 0;
+            CHECK(!drafter_window_optional(prog, no));
+        }
+        prog.drafter.kind = RAD_DRAFT_HISTORY;   /* no block drafter */
+        CHECK(!drafter_window_optional(prog, cfg));
+    }
+}
+
 TEST(chunk_geometry_refuses_a_budget_it_cannot_serve) {
     Fixture f;
     f.cfg.max_tok = 32;                   /* below one quantum */

@@ -62,6 +62,19 @@ TEST(one_model_is_an_engine_config) {
     CHECK_EQ(m.cfg.given.at("--served-model-name"), "models.qwen");
 }
 
+/* BC_RSC59: false emits no flag, and still counts as stated. */
+TEST(a_false_drafter_window_counts_as_stated) {
+    for (const char* value : { "", "false", "true" }) {
+        fleet::FleetConfig fc;
+        const std::string line = *value ? std::string("    checkpoint-draft-window: ") + value + "\n" : "";
+        CHECK_EQ(yload("models:\n  m:\n    model: /m/a.bin\n" + line, &fc), RAD_OK);
+        REQUIRE_EQ(fc.models.size(), 1u);
+        const Config& c = fc.models[0].cfg;
+        CHECK_EQ(c.given.count("--checkpoint-draft-window"), *value ? 1u : 0u);
+        CHECK(c.checkpoint_draft_window == (std::string(value) == "true"));
+    }
+}
+
 TEST(cold_card_capabilities_are_typed_and_specific_to_the_model) {
     fleet::FleetConfig fc;
     REQUIRE_EQ(yload("models:\n  video:\n    model: /models/video.rad\n"
