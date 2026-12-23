@@ -485,7 +485,10 @@ void r4d_ar_twoshot_6rank_exact(long peer_scratch0, long peer_scratch1, long pee
                                 long acq, long pub);
 /* BC_VTP36_TS3P_DECL (rad0032): the same with a shard table, a piece count (1 to R4D_AR_TS_MAX_PIECES) and,
  * with `fuse` 1, each middle step's first hop and assemble as one loop. */
-void r4d_ar_twoshot_3rank_exact_wp(const int* shard_weights, long pieces, long fuse, long peer_scratch0,
+/* BC_VTP36_TS3O_DECL (rad0033): `once` 1, host mailbox only: a rank writes its reduced shard once, in its own
+ * scratch, and its peers assemble from there. */
+void r4d_ar_twoshot_3rank_exact_wp(const int* shard_weights, long pieces, long fuse, long once,
+                                   long peer_scratch0,
                                    long peer_scratch1, long peer_flags0, long peer_flags1, long my_scratch,
                                    long my_flags, long seq_ctrs, long slot_stride16, long inp, long out,
                                    long n_elem, long dtype, long rank, long stream, long nblocks,
@@ -543,6 +546,8 @@ extern "C" void r4d_ar_twoshot_8rank_exact_c(
     long timeline, long form, long chain);
 int r4d_ar_twoshot_8rank_coded_ok(long n_elem, long dtype, const int* shard_weights,
                                   long slot_stride16);
+void r4d_ar_coded3(const long*, const long*, long, long, long, long, long, long, long, long,
+                   long, long, long, long, const int*);
 void r4d_ar_twoshot_8rank_exact_coded(const long* peer_scratch, const long* peer_flags,
                                       long my_scratch, long my_flags, long seq_ctrs,
                                       long slot_stride16, long inp, long out, long n_elem,
