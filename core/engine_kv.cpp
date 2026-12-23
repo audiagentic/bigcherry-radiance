@@ -369,7 +369,9 @@ int Engine::configure_kv() {
                                            entry_off[(size_t)(&r - &ranks_[0])],
                                            /*shared=*/rad_xp_supported(r->device)
                                                ? nullptr
-                                               : r->mover.transfer_stream())
+                                               : r->mover.transfer_stream(),
+                                           /*code_rank, BC_RSC21_TIER_RANK_CALL=*/
+                                           (int)(&r - &ranks_[0]))
                             != RAD_OK) {
                         all = false;
                         break;
