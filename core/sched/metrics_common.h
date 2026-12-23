@@ -103,6 +103,9 @@ struct SchedMetricsCommon {
     int64_t hit_cut_resumed_below = 0;
     int64_t hit_cut_tokens = 0;
     int64_t prefix_restore_cuts = 0;
+    /* BC_RSC26_HOST_TOKENS_METRIC: reused prompt tokens of admitted requests that came back from the host
+     * tier; the rest of linear_cached_tokens was VRAM-resident. */
+    int64_t prefix_host_restored_tokens = 0;
     /* Tokens of KV given up, by DropFrom and DropWhy (radiance:kv_dropped_tokens_total), and
      * tokens a running sequence lost to preemption by recompute (what it published stays). */
     int64_t kv_dropped[kDropFroms][kDropWhys] = {};
