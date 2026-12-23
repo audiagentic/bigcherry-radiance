@@ -679,7 +679,8 @@ int Engine::run_server() {
         for (const KVGroupInfo& kg : ranks_[0]->program.kv_groups)
             if (kg.block_size > 0) { o.kv_block_size = kg.block_size; break; }
         o.prefix_cache = cfg_.prefix_cache;
-        o.prefix_cache_mib = cfg_.prefix_cache_mib;
+        /* The tier that runs, not the one asked for. */
+        o.prefix_cache_mib = ranks_[0]->tiers.host_on() ? cfg_.prefix_cache_mib : 0;
     }
     o.model_path = cfg_.model;
     /* An embedding model samples nothing, so it has no logprobs to give. */
