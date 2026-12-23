@@ -657,6 +657,17 @@ struct FakePC : IPrefixCache {
         return 0;
     }
     void commit_checkpoint(const Request&, int64_t pos) override { committed.push_back(pos); }
+    std::vector<uint64_t> ended_runs;
+    void end_append(const Request& r) override { ended_runs.push_back(r.id); }
+    /* append_prompt: (request, from, upto) for each call; every one indexes all it is asked. */
+    struct Append { uint64_t id; int64_t from, upto; };
+    std::vector<Append> appends;
+    int append_prompt(const Request& r, const std::vector<const std::vector<int32_t>*>&, int64_t from, int64_t upto,
+                      const BlockHash&, uint64_t gen, Appended* out) override {
+        appends.push_back({ r.id, from, upto });
+        *out = { upto, (upto - from) / 16, BlockHash{}, gen + 1 };
+        return RAD_OK;
+    }
     int reserve_checkpoint(const Request&, int64_t, int32_t* slot_out) override {
         ++reserved;
         *slot_out = next_slot++;
