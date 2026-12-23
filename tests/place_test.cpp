@@ -14,6 +14,7 @@
 #include "place/heat.h"
 #include "place/mover.h"
 #include "place/stager.h"
+#include "build/startup.h"
 #include "place/planner.h"
 #include "runtime/xprefetch.h"
 
@@ -3987,6 +3988,47 @@ rad_weight add_ngram_table(Fixture& f, int64_t bytes) {
     const rad_weight t = f.weight("ngram.weight", bytes, RAD_ACCESS_VOCAB, -1, -1);
     f.host_op("embed_lookup_q", { t });
     return t;
+}
+
+TEST(device_band_gate_uses_the_actual_host_decision) {
+    Fixture f;
+    f.prog.ops.emplace_back();  // sentinel
+    const rad_weight t = add_ngram_table(f, 8 * MiB);
+    Config cfg = base_config();
+    cfg.placement = "all_vram";
+    PlannerInput in{&f.prog, &cfg, 0, 1, nullptr, 0};
+    CHECK_OK(rad_gate_reference_kernels(f.prog, false, "serve"));
+
+    cfg.ngram_resolved = TablePlacement::Disk;
+    Plan disk;
+    CHECK_OK(Planner(in).plan(&disk));
+    CHECK(disk.weight[t].site == Site::Host);
+    CHECK_OK(disk.check_device_bands(f.prog, 0, false, "cpu"));
+
+    // The device can serve embed_lookup_q, but the only
+    // host implementation for its disk table is the reference row.
+    auto& band = f.prog.ops.back().bands.front();
+    KernelRow ref = g_host_row;
+    ref.reference = true;
+    band.dom[RAD_DOMAIN_HOST].row = &ref;
+    band.dom[RAD_DOMAIN_DEVICE].row = &g_dev_row;
+    CHECK_OK(rad_gate_reference_kernels(f.prog, false, "serve"));
+    Plan mapped;
+    CHECK_OK(Planner(in).plan(&mapped));
+    CHECK(mapped.weight[t].site == Site::Host);
+    CHECK_OK(mapped.check_device_bands(f.prog, 0, false, "device, libref"));
+    band.dom[RAD_DOMAIN_DEVICE].row = nullptr;
+    CHECK_OK(Planner(in).plan(&disk));
+    CHECK_OK(disk.check_device_bands(f.prog, 0, false, "libref"));
+    band.dom[RAD_DOMAIN_HOST].row = &g_host_row;
+
+    // RAM normally uses a zero-copy device read. The missing device
+    // kernel forced the same operation onto the host in this plan.
+    cfg.ngram_resolved = TablePlacement::Ram;
+    Plan ram;
+    CHECK_OK(Planner(in).plan(&ram));
+    CHECK(ram.weight[t].site == Site::Host);
+    CHECK_EQ(ram.check_device_bands(f.prog, 0, false, "cpu"), RAD_E_NOKERNEL);
 }
 
 /* Tables are identified by their readers: a model-level weight read only by embed_lookup is the
