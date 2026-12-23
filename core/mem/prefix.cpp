@@ -401,6 +401,7 @@ void PrefixCache::surplus_leave(Entry& e) const {
 }
 
 void PrefixCache::lru_leave_front(Entry& e) const {
+    if (e.unlisted) return;
     surplus_leave(e);
     if (e.in_front) {
         e.in_front = false;
@@ -411,12 +412,19 @@ void PrefixCache::lru_leave_front(Entry& e) const {
 }
 
 void PrefixCache::lru_remove(Entry& e) const {
+    if (e.unlisted) {
+        e.unlisted = false;
+        --unlisted_;
+        e.in_lru = false;
+        return;
+    }
     lru_leave_front(e);
     lru_.erase(e.lru);
     e.in_lru = false;
 }
 
 void PrefixCache::lru_to_back(Entry& e) const {
+    if (e.unlisted) return;   /* a follower's hit: it stays off the list until its publisher ends */
     lru_leave_front(e);
     lru_.splice(lru_.end(), lru_, e.lru);
     e.lru_seq = ++lru_seq_;
@@ -611,6 +619,7 @@ int PrefixCache::insert(uint64_t session,
     if (!enabled_) return RAD_OK;
     if (blocks.size() != groups_.size()) return RAD_E_INVAL;
     if (n_tokens > (int64_t)tokens.size()) return RAD_E_INVAL;
+    if (!early_owned_.empty() || !early_live_.empty()) early_join(session);
 
     const int64_t n_full = n_tokens / block_size_;
     if (n_full <= 0) return RAD_OK;
@@ -687,8 +696,11 @@ int PrefixCache::insert(uint64_t session,
      * above kept the cache's blocks, and `blocks` belongs to a sequence about to be freed; the
      * tiers would copy from blocks reassigned to another sequence. */
     if (tiers_ && demotable_) {
-        for (int64_t b = 0; b < n_full; ++b)
+        for (int64_t b = 0; b < n_full; ++b) {
+            /* Another request's, still publishing early: the tiers learn it when that one ends (early_join). */
+            if (entries[(size_t)b]->unlisted) continue;
             tiers_->note_used(hs[(size_t)b], entries[(size_t)b]->blocks, now, b);
+        }
     }
     /* The session index names no blocks, so it is kept with or without a host copy. */
     if (tiers_) tiers_->note_session(session, hs, n_tokens, now, label, lora_slot);
@@ -1836,13 +1848,168 @@ void PrefixCache::set_reuse(Entry& e, uint32_t count) {
 
 void PrefixCache::note_adopted(const std::vector<int32_t>& tokens, const std::vector<MMContentKey>& mm,
                                int64_t from, int64_t upto) {
-    if (!enabled_ || !tiers_ || block_size_ <= 0) return;
+    if (!enabled_ || (!tiers_ && early_live_.empty()) || block_size_ <= 0) return;
     const int64_t n = std::min<int64_t>(upto, (int64_t)tokens.size()) / block_size_;
     const std::vector<BlockHash> hs = chain_all(tokens, mm, n);
+    int64_t early = 0;
     for (int64_t b = std::max<int64_t>(0, from) / block_size_; b < n; ++b) {
         const auto it = map_.find(hs[(size_t)b]);
-        if (it != map_.end()) set_reuse(it->second, reuse_of(it->second) + 1u);
+        if (it == map_.end()) continue;
+        if (tiers_) set_reuse(it->second, reuse_of(it->second) + 1u);
+        if (it->second.early_from != 0) {
+            const auto live = early_live_.find(it->second.early_from);
+            early += live != early_live_.end() && live->second == it->second.early_epoch;
+        }
     }
+    if (early > 0) {
+        ++stats_.early_admissions;
+        stats_.early_adopted_tokens += early * block_size_;
+    }
+}
+
+int PrefixCache::append_prompt(uint64_t session, const int32_t* tokens, int64_t n_tokens,
+                               const std::vector<MMContentKey>& mm,
+                               const std::vector<const std::vector<int32_t>*>& tables,
+                               int64_t from_tokens, int64_t upto_tokens, const BlockHash& parent,
+                               uint64_t parent_gen,
+                               Appended* out) {
+    *out = Appended{};
+    out->indexed = from_tokens;
+    out->tail = parent;
+    out->tail_gen = parent_gen;
+    if (!enabled_ || block_size_ <= 0) return RAD_E_UNSUPPORTED;
+    if (from_tokens < 0 || from_tokens % block_size_ != 0 || upto_tokens > n_tokens || tables.size() != groups_.size())
+        return RAD_E_INVAL;
+    const int64_t from = from_tokens / block_size_, upto = upto_tokens / block_size_;
+    if (upto <= from) return RAD_OK;
+    for (size_t g = 0; g < tables.size(); ++g)
+        if (!tables[g] || (int64_t)tables[g]->size() < upto * per_[g]) return RAD_E_INVAL;
+    /* The parent must still be the one this request indexed, in VRAM: one removed (with its subtree,
+     * by closure), demoted, or replaced by a new publication of the key ends early publication for
+     * the request rather than leave an entry whose parent is elsewhere. */
+    if (from > 0) {
+        const auto p = map_.find(parent);
+        if (p == map_.end() || !p->second.in_lru || p->second.gen != parent_gen || p->second.depth != from - 1)
+            return RAD_E_STATE;
+    } else if (parent.valid()) {
+        return RAD_E_INVAL;
+    }
+    /* The keys first, so that with recurrent state nothing is indexed below no snapshot. */
+    append_keys_.clear();
+    BlockHash h = parent;
+    for (int64_t b = from; b < upto; ++b) {
+        h = chain_block_hash(h, tokens + b * block_size_, (int32_t)block_size_, mm.data(), (int32_t)mm.size(),
+                             b * block_size_);
+        append_keys_.push_back(h);
+    }
+    if (has_linear_) {
+        const auto ck = ck_by_prefix_.find(h);
+        if (ck == ck_by_prefix_.end() || !ck->second.valid || ck->second.dead || ck->second.doomed || ck->second.pos != upto * block_size_)
+            return RAD_E_NOTFOUND;
+    }
+    const uint64_t now = rad_mono_ns();
+    Entry* prev = from > 0 ? &map_.find(parent)->second : nullptr;
+    BlockHash prev_key = parent;
+    for (int64_t b = from; b < upto; ++b) {
+        const BlockHash& k = append_keys_[(size_t)(b - from)];
+        const int32_t* src = tokens + b * block_size_;
+        auto it = map_.find(k);
+        if (it != map_.end()) {
+            /* Already indexed: kept as it is. Off the card, or not this content and place, it ends the
+             * append; the close's insert() handles what follows. */
+            if (!it->second.in_lru || it->second.depth != b || !same_tokens(it->second, src)) break;
+        } else {
+            Entry e;
+            e.tokens.assign(src, src + block_size_);
+            e.used_ns = now;
+            e.depth = b;
+            e.gen = ++gen_;
+            e.early_from = session;
+            auto live = early_live_.find(session);
+            if (live == early_live_.end()) live = early_live_.emplace(session, ++early_epoch_).first;
+            e.early_epoch = live->second;
+            if (orphans_.capacity() - orphans_.size() <= map_.size())
+                orphans_.reserve(orphans_.size() + 2 * map_.size() + 16);
+            /* Listed as the publisher's first: should anything after this fail, an entry that is not made is
+             * skipped when it ends. */
+            early_owned_[session].emplace_back(k, e.gen);
+            /* The entry takes its blocks only once it is in the index: retain_tables gives back what it took
+             * when it cannot take all. Its list of them is made here, so that nothing between here and the entry
+             * being whole allocates for it. */
+            e.blocks.assign(entry_groups_.size(), -1);
+            it = map_.emplace(k, std::move(e)).first;
+            if (!retain_tables(tables, b, &it->second.blocks)) { map_.erase(it); break; }
+            /* A key that was removed before keeps the count it had, gaining nothing for coming back
+             * from its own request. */
+            const auto ghost = ghost_.find(k);
+            if (ghost != ghost_.end()) {
+                set_reuse(it->second, aged(ghost->second.reuse, ghost->second.epoch));
+                ghost_.erase(ghost);
+            }
+            it->second.in_lru = true;
+            it->second.unlisted = true;
+            ++unlisted_;
+            if (prev) {
+                if (prev->n_children < 255) ++prev->n_children;
+                link(k, it->second, prev_key);
+            }
+            ++out->added;
+            ++stats_.early_published;
+        }
+        prev = &it->second;
+        prev_key = k;
+        out->indexed = (b + 1) * block_size_;
+        out->tail = k;
+        out->tail_gen = it->second.gen;
+    }
+    return RAD_OK;
+}
+
+void PrefixCache::early_join(uint64_t session) noexcept try {
+    early_live_.erase(session);
+    const auto found = early_owned_.find(session);
+    if (found == early_owned_.end()) return;
+    const std::vector<std::pair<BlockHash, uint64_t>> mine = std::move(found->second);
+    early_owned_.erase(found);
+    const uint64_t now = rad_mono_ns();
+    /* The tiers first, in chain order as a publication reports it; then the list, deepest first. */
+    auto owned = [&](const std::pair<BlockHash, uint64_t>& k) -> Entry* {
+        const auto it = map_.find(k.first);
+        return it != map_.end() && it->second.unlisted && it->second.gen == k.second ? &it->second : nullptr;
+    };
+    if (tiers_ && demotable_)
+        for (const auto& k : mine)
+            if (const Entry* e = owned(k)) tiers_->note_used(k.first, e->blocks, now, e->depth);
+    for (auto k = mine.rbegin(); k != mine.rend(); ++k) {
+        Entry* e = owned(*k);
+        if (!e) continue;
+        e->unlisted = false;
+        --unlisted_;
+        lru_.push_back(k->first);
+        e->lru = std::prev(lru_.end());
+        e->lru_seq = ++lru_seq_;
+        if (cursor_ == lru_.end()) cursor_ = e->lru;
+        surplus_join(k->first, *e);
+    }
+} catch (const std::exception& e) {
+    RAD_ERR("kv prefix cache: %s while an early publication ended; stopping, as its entries cannot be left half joined",
+            e.what());
+    std::terminate();
+}
+
+bool PrefixCache::retain_tables(const std::vector<const std::vector<int32_t>*>& tables, int64_t b,
+                                std::vector<int32_t>* out) {
+    out->assign(entry_groups_.size(), -1);
+    size_t k = 0;
+    for (size_t g = 0; g < groups_.size(); ++g)
+        for (int32_t j = 0; j < per_[g]; ++j, ++k) {
+            const int32_t blk = (*tables[g])[(size_t)(b * per_[g] + j)];
+            if (kv_->retain_block(groups_[g], blk) >= 0) { (*out)[k] = blk; continue; }
+            for (size_t i = 0; i < k; ++i) kv_->release_block(entry_groups_[i], (*out)[i]);
+            out->clear();
+            return false;
+        }
+    return true;
 }
 
 int64_t PrefixCache::evict_lru(int64_t n) {
@@ -2065,6 +2232,9 @@ void PrefixCache::clear() {
     map_.clear();
     lru_.clear();
     surplus_.clear();
+    early_live_.clear();
+    early_owned_.clear();
+    unlisted_ = 0;
     cursor_ = lru_.end();
     clean_front_ = 0;
     ghost_.clear();
@@ -2444,6 +2614,7 @@ void PrefixCache::hold(uint64_t req, const std::vector<int32_t>& tokens,
 }
 
 void PrefixCache::release(uint64_t req) {
+    if (!early_owned_.empty() || !early_live_.empty()) early_join(req);
     auto it = holds_.find(req);
     if (it == holds_.end()) return;
     for (const BlockHash& h : it->second) {

@@ -305,9 +305,32 @@ public:
                int32_t lora_slot = -1,
                int64_t counted_tokens = 0);   /* Request::cache_counted */
 
-    /* A request adopted the entries covering tokens [from, upto): each counts one reuse. */
+    /* A request adopted the entries covering tokens [from, upto): each counts one reuse. Adopted
+     * entries a still-running request published early are counted too (Stats::early_*). */
     void note_adopted(const std::vector<int32_t>& tokens, const std::vector<MMContentKey>& mm, int64_t from,
                       int64_t upto);
+
+    /* ---------------- early publication (--prefix-cache-early-publish) ----------------
+     * A request still prefilling indexes the whole entries [from, upto) of its prompt, so another
+     * request can adopt them before this one closes. Only up to a committed, valid checkpoint at
+     * upto * block_size() where the model has recurrent state: an entry below no snapshot saves no
+     * work. O(upto - from): the chain is hashed on from `parent` (the entry at from - 1, or none at
+     * 0, with its generation), and nothing else is touched. Existing entries are kept as they are
+     * (never rebound or overwritten); an entry off the card or not this content ends the append.
+     * No tier note, session or reuse count: the close's insert() does those once, and the entries stay off the LRU
+     * until then (Entry::unlisted). `tables[i]` is the block table of cached_groups()[i], read in place. Positions
+     * are in tokens, whole entries (from, upto, indexed). */
+    struct Appended {
+        int64_t indexed = 0;         /* tokens of the prompt now indexed in a row from the start */
+        int64_t added = 0;           /* of them, entries this call made */
+        BlockHash tail;              /* the entry at indexed - 1 */
+        uint64_t tail_gen = 0;
+    };
+    int append_prompt(uint64_t session, const int32_t* tokens, int64_t n_tokens,
+                      const std::vector<MMContentKey>& mm, const std::vector<const std::vector<int32_t>*>& tables,
+                      int64_t from_tokens, int64_t upto_tokens, const BlockHash& parent, uint64_t parent_gen,
+                      Appended* out);
+
 
     /* Release up to `n_entries` least recently used entries' KV references; returns how many went.
      * Entries a live sequence also holds are skipped, since releasing them frees nothing. With the
@@ -341,7 +364,7 @@ public:
     int64_t drop_clean(int64_t loan_goal = 0);
     int64_t size() const { return (int64_t)map_.size(); }
     /* Entries holding blocks in the pool, as opposed to only a copy off the card. */
-    int64_t resident() const { return (int64_t)lru_.size(); }
+    int64_t resident() const { return (int64_t)lru_.size() + unlisted_; }
     /* Pool held by the cache alone, in tokens: blocks nothing else references, i.e. what an
      * eviction would actually free. The entry count overstates this, because entries share blocks
      * with every live sequence that hit them. */
@@ -499,6 +522,11 @@ public:
      * release(); trim and evict_lru still take them. Idempotent per request. */
     void hold(uint64_t req, const std::vector<int32_t>& tokens, const std::vector<MMContentKey>& mm);
     void release(uint64_t req);
+    /* The run that was publishing early ended (a preemption): its entries join the list whether or
+     * not anything was published for it. */
+    void end_append(uint64_t session) {
+        if (!early_owned_.empty() || !early_live_.empty()) early_join(session);
+    }
     /* Start of a step's admissions. Snapshots the previous step's lookups handed out have been
      * read by its forward by now, and the ones it reserved have been saved into (the engine
      * issues the save before the next step is planned); until this call they keep their slots
@@ -671,6 +699,9 @@ public:
         /* Entries removed with an ancestor (prefix closure), and evictions refused because a descendant is held
          * or read by a live sequence. */
         int64_t subtree = 0, evict_blocked = 0;
+        /* Early publication: entries made by append_prompt; admissions that adopted at least one
+         * entry whose publisher was still running, and the tokens of those entries. */
+        int64_t early_published = 0, early_admissions = 0, early_adopted_tokens = 0;
     };
     const Stats& stats() const { return stats_; }
 
@@ -705,6 +736,12 @@ private:
          * stamps it, so the list is in this order and expiry stops at the first entry it keeps. */
         uint64_t used_ns = 0;
         uint64_t lru_seq = 0;           /* when it last went to the LRU's back: larger is later in the list */
+        uint64_t early_from = 0;        /* the request that published it early (append_prompt), or 0 */
+        uint32_t early_epoch = 0;       /* which of that request's runs (early_live_) */
+        /* Published early by a request still running: resident and found by lookup, but on no list, so eviction,
+         * demotion and the copy front never reach it while its publisher's sequence holds it. It joins the LRU when
+         * that request publishes or is released (early_join). */
+        bool unlisted = false;
         std::list<BlockHash>::iterator lru;
         std::list<BlockHash>::iterator surplus;
     };
@@ -770,6 +807,19 @@ private:
      * the first thing freed for it, latest-used first (free_surplus). In LRU order, since an entry joins at the
      * moment it goes to the LRU's back; it leaves when the cursor passes it, when it leaves VRAM, or when it is
      * found with no copy. */
+    /* Requests that published early and are still running: from their first append_prompt to their
+     * insert() or release() (a close or a preemption). */
+    std::unordered_map<uint64_t, uint32_t> early_live_;   /* request -> the epoch of its current run */
+    uint32_t early_epoch_ = 0;
+    /* Each running publisher's unlisted entries, in chain order, by key and generation: a key removed since,
+     * even one another publisher has made again, is skipped. */
+    std::unordered_map<uint64_t, std::vector<std::pair<BlockHash, uint64_t>>> early_owned_;
+    mutable int64_t unlisted_ = 0;
+    /* The request's early entries join the LRU (deepest first, as insert() orders a chain) and its run ends. */
+    /* Out of memory in here ends the process: a join half done would leave an entry off the list for good, or listed
+     * with no tier record, which stops an exclusive method's copies at it. noexcept keeps a caller that catches
+     * exceptions, as the HTTP threads do, from serving on in that state. */
+    void early_join(uint64_t session) noexcept;
     mutable std::list<BlockHash> surplus_;
     void surplus_join(const BlockHash& k, Entry& e) const;
     void surplus_leave(Entry& e) const;
@@ -850,6 +900,7 @@ private:
     int64_t remove_subtree(const BlockHash& h, int64_t* resident = nullptr, int64_t* snapshots = nullptr,
                            int64_t* host = nullptr);
     std::vector<BlockHash> walk_;                          /* remove_subtree's scratch */
+    std::vector<BlockHash> append_keys_;                   /* append_prompt's scratch */
     std::vector<int64_t> reserve_;                         /* note_reserve, per cached group (groups_ order) */
     std::vector<std::pair<BlockHash, uint64_t>> orphans_;  /* drop_offdevice -> settle, with the gen dropped */
     std::vector<BlockHash> ck_orphans_;                    /* snapshots whose prefix went while they were in use */
@@ -866,6 +917,7 @@ private:
     /* Takes the cache's reference on the blocks of entry `b` of a sequence's tables `bt` (one per
      * cached group) into `out`, entry_groups_ order; on a refusal releases exactly what it took
      * and returns false. */
+    bool retain_tables(const std::vector<const std::vector<int32_t>*>& tables, int64_t b, std::vector<int32_t>* out);
     bool retain_entry(const std::vector<std::vector<int32_t>>& bt, int64_t b,
                       std::vector<int32_t>* out);
     /* Retire one snapshot: free its slot (when `free_slot` is true) and tell the tiers. The
