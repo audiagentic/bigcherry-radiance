@@ -228,6 +228,7 @@ public:
          * entries stay in VRAM only (IdleTiers::Stats::held_back). */
         int64_t held_back = 0;
         int64_t host_bytes = 0;
+        int64_t rebind_lost = 0;   /* BC_RSC26_REBIND_LOST_IFACE: IdleTiers::Stats::rebind_lost */
         /* The snapshot store, in host memory; it moves nothing. */
         int64_t ck_bytes = 0;      /* one snapshot; 0 on a model with no recurrent state */
         int64_t ck_slots = 0;
