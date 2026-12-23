@@ -6475,6 +6475,7 @@ struct TransferCase {
     bool mixed = false;
     bool empty_follower = false;
     bool empty_leader = false;          /* rank 0 holds no KV; the last rank does */
+    bool on_step = false;               /* BC_RSC61: copies on the compute stream */
 };
 static void run_transfer(const TransferCase& tc) {
     const int world = tc.world;
@@ -6568,6 +6569,11 @@ static void run_transfer(const TransferCase& tc) {
                                        /*device=*/0, /*slot_off=*/win_off[(size_t)r],
                                        /*shared=*/nullptr, /*code_rank, BC_RSC21_TIER_RANK_TEST=*/r), RAD_OK);
         x.back()->set_verify(tc.verify ? tc.verify_every : 0);   /* BC_RSC26_TIER_VERIFY_SET */
+        if (tc.on_step) {   /* BC_RSC61 */
+            REQUIRE(x.back()->use_compute_stream(compute[(size_t)r]));
+            REQUIRE(!x.back()->use_compute_stream(compute[(size_t)r]));
+        }
+        CHECK_EQ(x.back()->on_compute_stream(), tc.on_step);
     }
 
     RadStream shared = nullptr;
@@ -6702,11 +6708,19 @@ static void run_transfer(const TransferCase& tc) {
     CHECK(moved > 0);
     for (int r = 0; r < world; ++r)   /* an unsampled changed slot comes back as it now is */
         CHECK_EQ(same_bytes(*fx[(size_t)r], r, was, now), r == tc.corrupt_rank ? 19 : 20);
+    /* BC_RSC61: on the step's stream the restore's event is still recorded. Asked only now, after the bytes were
+     * compared: a host wait before that would hide a reader left unordered. */
+    if (tc.on_step)
+        for (int r = 0; r < world; ++r) CHECK_OK(x[(size_t)r]->quiesce_restore());
     /* The host copy stays, so the entries are clean on landing. */
     CHECK_EQ(t.arena().used_slots(), held_before + 20);
     for (const BlockHash& k : keys) CHECK(t.droppable(k));
 
     for (auto& xp : x) xp->close();
+    for (int r = 0; r < world; ++r) {   /* BC_RSC61: close() leaves a stream it did not make alive */
+        CHECK(!x[(size_t)r]->on_compute_stream());
+        CHECK_OK(rad_stream_sync(compute[(size_t)r]));
+    }
     if (shared) {
         CHECK_OK(rad_stream_sync(shared));
         rad_stream_destroy(shared);
@@ -6789,6 +6803,37 @@ TEST(a_replicated_group_beside_a_zero_rank_keeps_the_windows_apart) {
 /* RADIANCE_DEBUG_TIER_VERIFY: a follower hashes the replicated bytes it would have written and
  * the leader compares them with its window. Alike, nothing is reported (seven followers at eight
  * ranks); differing, every entry, which the two-rank arm logs twenty times. */
+/* BC_RSC61: where the copies go, and the same bytes there and back on the step's stream. */
+TEST(kv_tiers_copy_on_the_step_stream_only_beside_an_open_prefetch) {
+    const std::vector<std::pair<bool, bool>> one{{true, true}};
+    CHECK(TierExec::on_step_stream(true, false, one));
+    CHECK(!TierExec::on_step_stream(false, false, one));                         /* no tiers */
+    CHECK(!TierExec::on_step_stream(true, true, one));                           /* a handoff */
+    CHECK(!TierExec::on_step_stream(true, false, {{true, false}}));              /* no prefetch */
+    CHECK(!TierExec::on_step_stream(true, false, {{false, true}}));              /* the mover kept its stream */
+    CHECK(!TierExec::on_step_stream(true, false, {{true, false}, {true, false}}));   /* tensor parallel */
+}
+TEST(kv_tiers_copy_one_batch_beside_a_step_only_on_its_stream) {
+    CHECK_EQ(TierExec::beside_batch(64, 16, true), 16);
+    CHECK_EQ(TierExec::beside_batch(8, 16, true), 8);
+    CHECK_EQ(TierExec::beside_batch(64, 16, false), 64);
+}
+TEST(kv_tiers_on_the_step_stream_move_the_same_bytes) {
+    for (const bool fragment : {false, true})
+        for (const bool verify : {false, true}) {
+            TransferCase tc;
+            tc.on_step = true;
+            tc.fragment = fragment;
+            tc.verify = verify;
+            run_transfer(tc);
+        }
+    TransferCase tc;
+    tc.on_step = true;
+    tc.mixed = true;
+    tc.verify = true;
+    tc.corrupt_rank = 0;
+    run_transfer(tc);
+}
 #include "tests/tier_verify_mem_test.inc"
 TEST(tier_verify_catches_a_follower_whose_replicated_group_differs) {
     run_transfer({ 2, /*fragment=*/false, false, /*replicated=*/true, /*alike=*/true, /*verify=*/true });

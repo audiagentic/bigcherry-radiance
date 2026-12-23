@@ -1259,6 +1259,11 @@ Engine::~Engine() {
             if (r->mover.detach_compute() < 0)
                 fatal("rank %d: refusing to free memory after the mover's copies did not drain: %s",
                       r->index, rad_dev_last_error());
+            /* BC_RSC61: an executor on the step's stream is closed while that stream still exists. */
+            if (r->tierx.on_compute_stream()) {
+                (void)rad_dev_set(r->device);
+                r->tierx.close();
+            }
             r->ctx.shutdown();
         }
         // BC_VTP14_N3_RETIRE: rank workers have joined, and the library and devices are still live.
@@ -3907,7 +3912,10 @@ void Engine::tier_tick() {
                 if (lead.prefix.writeback_waiting()) {
                     next = sched_.next_step_held();
                     /* A copy the front does not need waits unless the step is known to carry prompt rows, or none. */
-                    lead.prefix.plan_writeback(P.max_copy, &P.copy,
+                    int64_t limit = P.max_beside;
+                    if (limit < P.max_copy && next == NextStep::Prefill)
+                        limit = sched_.prefill_copy_limit_held(limit, P.max_copy, lead.prefix.block_size());
+                    lead.prefix.plan_writeback(limit, &P.copy,
                                                next == NextStep::Decode || next == NextStep::Unknown);
                 }
             }
