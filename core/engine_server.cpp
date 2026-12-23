@@ -1680,6 +1680,10 @@ int Engine::run_server() {
                      cfg_.served_model_name.c_str(), min);
         }
     }
+    if (!gen_) {
+        const int bc_remote_stop = bc_remote_admission_.drain(loop_status_, cfg_.served_model_name.c_str(), [&] { return fail_loop(RAD_E_STATE); });
+        if (bc_remote_stop < 0) return bc_remote_stop;
+    }
     srv.retire();
     if (live) live->stop();
     const int st = loop_status_.load(std::memory_order_acquire);
