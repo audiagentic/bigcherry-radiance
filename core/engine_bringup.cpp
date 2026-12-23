@@ -3846,6 +3846,14 @@ int Engine::start() {
     }
 
     RAD_TRY(declare());
+    /* BC_RSC59: before the first memory probe (set_drafter_window_snapshot), since it sizes the checkpoint slot. */
+    if (!cfg_.given.count("--checkpoint-draft-window")) {
+        const bool on = drafter_window_optional(ranks_[0]->program, cfg_);
+        cfg_.checkpoint_draft_window = on;
+        decide("--checkpoint-draft-window", on ? "on" : "off",
+               on ? "not given: the block drafter keeps its own window beside linear state"
+                  : "not given: no block drafter window that only this option would keep");
+    }
     /* RSC42: a generator set its own length in declare() above and derives none. */
     if (cfg_.max_ctx == 0 && cfg_.ctx_wanted > 0) {
         cfg_.max_ctx = cfg_.ctx_wanted;

@@ -1011,6 +1011,9 @@ int Reader::build_model(const std::string& name, Node at, const std::vector<Item
         auto g = given.find(flag);
         if (g != given.end() && src == "command line") src = g->second;
     }
+    /* BC_RSC59: a flag the file sets to false emits no argument, and this one is on by default where it can work: a
+     * stated false has to count as stated. */
+    if (const auto w = given.find("--checkpoint-draft-window"); w != given.end()) cfg.given[w->first] = w->second;
     e->args = std::move(args);
     cfg.plugin_options = std::move(e->cfg.plugin_options);
     e->cfg = std::move(cfg);

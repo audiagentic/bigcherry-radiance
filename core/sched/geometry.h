@@ -95,6 +95,10 @@ int64_t prefill_shared_tok(const Config& cfg);
  * reporting the geometry: a trunk's sliding window, no linear state, a prefix cache and an
  * interval. Bring-up asks it before the geometry is resolved (Engine::drafter_window_snap). */
 bool window_snapshots(const Program& prog, const Config& cfg);
+/* BC_RSC59: whether only --checkpoint-draft-window would put a block drafter's window into the checkpoint slots: the
+ * drafter keeps a window group of its own beside linear state, with speculation, the prefix cache and checkpoints on.
+ * Bring-up turns the option on there when nothing states it. */
+bool drafter_window_optional(const Program& prog, const Config& cfg);
 
 /* Resolve the geometry from the declared program and the operator's budgets.
  *
