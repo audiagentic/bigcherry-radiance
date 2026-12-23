@@ -16,6 +16,7 @@
 #include "rad_runtime.h"
 #include "rad_yarn.h"
 #include "rad_abi_layout.h"
+#include "bc_moe_remote.h"
 
 #include <cctype>
 #include <cstdarg>
@@ -951,6 +952,7 @@ inline rad_op decl_prefetch(RadBuilder* b, rad_weight w, int64_t bytes, int64_t 
 enum { RAD_KV_BLOCK = 16 };
 
 struct Geom {
+    BcMoeRemoteGeneration* bc_remote = nullptr;   /* this engine's remote-MoE generation (non-owning), null: no hand-off */
     int64_t n_layer    = 0;
     int64_t n_embd     = 0;    /* the residual stream. Replicated on every rank. */
     int64_t head_dim   = 0;
