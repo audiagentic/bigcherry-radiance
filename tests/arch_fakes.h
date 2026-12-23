@@ -21,6 +21,9 @@
 #include "rad_encoding.h"
 #include "rad_runtime.h"
 
+#include "bc_moe_remote_fakes.h"
+
+
 #include <algorithm>
 #include <cstdarg>
 #include <cmath>
