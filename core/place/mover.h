@@ -641,6 +641,10 @@ public:
     int64_t flex_used_bytes() const { return flex_used_.load(std::memory_order_relaxed); }
     int64_t flex_offered_bytes() const { return flex_offered_.load(std::memory_order_relaxed); }
     int64_t flex_capacity() const;
+    int64_t bc_shadow_slots() const { return bc_shadow_slots_; }
+private:
+    int64_t bc_shadow_slots_ = 0;
+public:
     /* The lent slots the fill leaves free for the engine to swap into
      * (MoverConfig::turnover_slots), summed over the slab classes. */
     int64_t turnover_slots() const {
