@@ -220,6 +220,7 @@ void TierExec::close() {
         fatal("refusing to free KV transfer buffers after an unsuccessful device fence");
     if (stream_ && own_stream_) rad_stream_destroy(stream_);
     stream_ = nullptr; shared_ = nullptr; own_stream_ = false;
+    on_compute_ = false;   /* BC_RSC61 */
     release_device();
     copy_out_ = false;
     gi_.clear();
@@ -307,8 +308,8 @@ int TierExec::device_init() {
         return RAD_E_NOMEM;
     }
     /* Borrow the mover's maintenance stream if there is one; both move bytes nobody waits for,
-     * and a fourth hardware queue costs about 13 ms per decode step. Never the step's own
-     * stream, or a copy out would become a dependency of the next token. */
+     * and a fourth hardware queue costs about 13 ms per decode step. The step's own stream only by
+     * use_compute_stream() (BC_RSC61), where the next step then waits for a copy. */
     if (shared_) {
         stream_ = shared_;
         own_stream_ = false;
@@ -655,7 +656,7 @@ int TierExec::enqueue_copy(std::vector<TierJob>& jobs, RadStream compute, HostAr
      * export pump thread never touches the compute stream. */
     if (compute_ev) {
         TIER_TRY(rad_event_wait(stream_, compute_ev), "ordering the copy after the step");
-    } else {
+    } else if (compute != stream_) {   /* BC_RSC61: on the step's own stream, stream order is enough */
         TIER_TRY(rad_event_record(ev_compute_, compute), "ordering the copy after the step");
         TIER_TRY(rad_event_wait(stream_, ev_compute_), "ordering the copy after the step");
     }
@@ -939,7 +940,7 @@ int TierExec::issue_restore(std::vector<TierJob>& jobs, RadStream compute,
     /* The reading step waits on the device; if the event cannot be enqueued, fall back to a host
      * wait. */
     if (rad_event_record(ev_restore_, stream_) != RAD_OK ||
-        rad_event_wait(compute, ev_restore_) != RAD_OK) {
+        (compute != stream_ && rad_event_wait(compute, ev_restore_) != RAD_OK)) {   /* BC_RSC61: no wait on itself */
         const int fence = rad_stream_sync(stream_);
         if (fence < 0) {
             std::fill(ok->begin(), ok->end(), 0);
