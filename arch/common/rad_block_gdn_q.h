@@ -268,6 +268,23 @@ inline int GdnQ::declare(RadBuilder* b, Names& nm, const Geom& geom, const Confi
         const LinearBF16 outl = decl_linear_bf16(b, g, nm.f("blk.%d.ssm_out.weight", l),
                                                  {g.n_embd, v_dim}, RAD_SHARD_COL, grp_layer(l));
         out.w = outl.w; out.bf16 = true; out.N = g.n_embd; out.K = v_dim;
+        /* BC_VTP14_N2_GDN_SPANS: --tp-ownership. ssm_in is q|k|v|a|b (five row parts) and the convolution
+         * q|k|v (three); this rank's key heads start at own_gdn_k_lo and value heads at own_gdn_v_lo. */
+        if (g.tp_owned) {
+            const int64_t k = g.own_gdn_k_lo * cfg.head_k, v = g.own_gdn_v_lo * cfg.head_v;
+            const int64_t vh = g.own_gdn_v_lo;
+            const int64_t lo5[5]  = { k, k, v, vh, vh };
+            const int64_t hi5[5]  = { k + cfg.k_dim(), k + cfg.k_dim(), v + cfg.v_dim(), vh + cfg.n_head_v,
+                                      vh + cfg.n_head_v };
+            const int64_t all5[5] = { g.own_gdn_k_all * cfg.head_k, g.own_gdn_k_all * cfg.head_k,
+                                      g.own_gdn_v_all * cfg.head_v, g.own_gdn_v_all, g.own_gdn_v_all };
+            RAD_ARCH_TRY(rad_weight_shard_span_parts(b, in.w, lo5, hi5, all5, 5));
+            RAD_ARCH_TRY(rad_weight_shard_span_parts(b, w_conv, lo5, hi5, all5, 3));
+            RAD_ARCH_TRY(rad_weight_shard_span(b, w_z, v, v + cfg.v_dim()));
+            RAD_ARCH_TRY(rad_weight_shard_span(b, w_a_log, vh, vh + cfg.n_head_v));
+            RAD_ARCH_TRY(rad_weight_shard_span(b, w_dt_bias, vh, vh + cfg.n_head_v));
+            RAD_ARCH_TRY(rad_weight_shard_span(b, out.w, v, v + cfg.v_dim()));
+        }
         RAD_ARCH_TRY(nq_h.declare(b, g, w_norm, fold ? w.h.x : w.x, w.h, g.n_embd,
                                   fold ? w.x : 0, 0, ar_in));
         in.op = rw(b, RAD_OP(b, "gemm_nt",
