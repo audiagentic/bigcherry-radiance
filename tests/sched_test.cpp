@@ -1274,6 +1274,17 @@ TEST(prefill_chunks_span_intervals_on_the_same_pieces) {
  * last chunk runs to the prompt's end and carries the tail snapshot -- or, with none, the last
  * boundary it crosses -- inside it, at the position the cut would have put it. Not for a step
  * planned at the shared budget, and not under --prefill-tail-snapshot off. */
+/* BC_RUM76: a lone prompt of several chunks asks for no KV beyond its chunks. */
+TEST(a_lone_long_prompt_takes_no_reclaim_for_the_whole_prompt_at_admission) {
+    Fixture f;
+    f.build(4096, 64, 512, 4096);
+    CHECK_OK(f.start());
+    const uint64_t id = f.submit(2000, 4);
+    for (int i = 0; i < 64 && f.sch.step(); ++i) f.commit_plain();
+    CHECK(f.sch.find(id) == nullptr || f.sch.find(id)->n_computed > 512);
+    CHECK_EQ(f.kv.prereclaims, 0);
+}
+
 TEST(a_lone_spanned_prefill_takes_its_tail_snapshot_inside_its_last_chunk) {
     Fixture f;                            /* interval 256, budget 512, quantum 64 */
     f.cfg.prefill_span = 2;
