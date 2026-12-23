@@ -696,6 +696,7 @@ std::vector<std::pair<std::string, std::string>> usage_options() {
 /* A legal value for every option that takes one, with any option it cannot be given without. */
 const std::map<std::string, std::vector<std::string>>& legal_values() {
     static const std::map<std::string, std::vector<std::string>> v = {
+#include "bc_rad0081_options.inc"
 #include "bc_rad0020_options.inc"
 #include "bc_rad0018_options.inc"
         { "--model", { "/m/y.rad" } }, { "--download-dir", { "/d" } },

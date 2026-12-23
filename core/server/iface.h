@@ -230,6 +230,7 @@ public:
         int64_t held_back = 0;
         int64_t host_bytes = 0;
         int64_t rebind_lost = 0;   /* BC_RSC26_REBIND_LOST_IFACE: IdleTiers::Stats::rebind_lost */
+        int64_t verify_checked = 0, verify_failed = 0;   /* BC_RSC26_TIER_VERIFY_IFACE: --kv-tier-verify */
         /* The snapshot store, in host memory; it moves nothing. */
         int64_t ck_bytes = 0;      /* one snapshot; 0 on a model with no recurrent state */
         int64_t ck_slots = 0;
