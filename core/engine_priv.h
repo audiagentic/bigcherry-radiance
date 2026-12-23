@@ -130,6 +130,7 @@ struct TierPump {
     uint64_t             issued_ns = 0;
     bool                 saving = false; /* the stop before a save: copy what lives only in VRAM */
     int64_t              max_copy = 0;
+    int64_t              max_beside = 0;   /* BC_RSC61: beside a step */
     int                  slow_budget = 0;   /* capacity drops one plan may make */
 };
 
