@@ -3647,6 +3647,7 @@ int Engine::arena_step(const RadBatch* b) {
 void Engine::issue_planned_copy(TierPump& P) {
     std::lock_guard<std::mutex> tlk(tierx_mu_);
     P.copy_st.assign(ranks_.size(), 0);
+    P.issued_ns = rad_mono_ns();
     for (size_t i = 0; i < ranks_.size(); ++i) {
         const int st = ranks_[i]->tierx.issue_copy(P.copy, ranks_[i]->ctx.stream());
         if (st < 0) P.copy_st[i] = st;
@@ -3730,6 +3731,7 @@ void Engine::tier_tick() {
                 }
         }
         const std::vector<char> ok(P.copy.size(), good ? 1 : 0);
+        lead.tiers.note_copy((int64_t)(rad_mono_ns() - P.issued_ns), (int64_t)P.copy.size());
         int st = RAD_OK;
         {
             const auto lk = sched_.hold();
@@ -3883,12 +3885,22 @@ void Engine::tier_tick() {
         if (finish_idle_copy(false) < 0) return;
 
         /* ---- the next idle writeback copy -------------------------------------------------- */
-        if (P.copy.empty() && lead.tiers.writeback_waiting()) {
+        if (P.copy.empty()) {
+            NextStep next = NextStep::Idle;
             {
+                /* The step these copies will run beside, and the plan made for it, under one lock. */
                 const auto lk = sched_.hold();
-                lead.tiers.plan_writeback(P.max_copy, &P.copy);
+                if (lead.prefix.writeback_waiting()) {
+                    next = sched_.next_step_held();
+                    /* A copy the front does not need waits unless the step is known to carry prompt rows, or none. */
+                    lead.prefix.plan_writeback(P.max_copy, &P.copy,
+                                               next == NextStep::Decode || next == NextStep::Unknown);
+                }
             }
-            if (!P.copy.empty()) issue_planned_copy(P);
+            if (!P.copy.empty()) {
+                lead.tiers.note_issued((int)next, (int64_t)P.copy.size());
+                issue_planned_copy(P);
+            }
         }
     }
 
@@ -3911,11 +3923,15 @@ void Engine::tier_tick() {
      * room (IdleTiers::plan). Drops move no bytes, so the plan is reported at once. */
     if (lead.tiers.starved()) {
         std::vector<TierJob> jobs;
+        /* Held for the plan as well: it asks the cache method, and every call to that is made
+         * under this lock (cache_method.h) -- a request cancelled on a server thread asks it too. */
+        const auto lk = sched_.hold();
         lead.tiers.plan(P.slow_budget, &jobs);
         if (!jobs.empty()) {
             const std::vector<char> ok(jobs.size(), 1);
-            const auto lk = sched_.hold();
             if (report_tier_jobs(jobs, ok, now) < 0) return;
+            /* The drops' subtrees leave the index (prefix closure). */
+            (void)lead.prefix.settle();
         }
     }
 }
@@ -3954,9 +3970,14 @@ bool Engine::flush_copies() {
      * relieved in one step. */
     for (int round = 0; round < 64; ++round) {
         if (P.copy.empty()) {
-            if (!lead.tiers.writeback_waiting()) break;
-            lead.tiers.plan_writeback(P.max_copy, &P.copy);
+            if (P.saving) {   /* BC_RSC38_SAVE_DRAIN */
+                lead.prefix.plan_save_copies(P.max_copy, &P.copy);
+            } else {
+                if (!lead.prefix.writeback_waiting()) break;
+                lead.prefix.plan_writeback(P.max_copy, &P.copy);
+            }
             if (P.copy.empty()) break;
+            lead.tiers.note_issued(IdleTiers::kIssuedFlush, (int64_t)P.copy.size());
             issue_planned_copy(P);
         }
         note.worked = true;
@@ -3967,6 +3988,7 @@ bool Engine::flush_copies() {
         }
         if (ranks_.size() > 1) (void)rad_dev_set(lead.device);
         const std::vector<char> ok(P.copy.size(), good ? 1 : 0);
+        lead.tiers.note_copy((int64_t)(rad_mono_ns() - P.issued_ns), (int64_t)P.copy.size());
         if (report_tier_jobs(P.copy, ok, rad_mono_ns()) < 0) return false;
         P.copy.clear();
         landed = landed || good;
@@ -4052,6 +4074,13 @@ void Engine::prefix_file_save() {
     /* flush_copies lands at most 64 batches a call. */
     while (((pump_ && !pump_->copy.empty()) || ranks_[0]->tiers.writeback_waiting()) &&
            flush_copies()) {}
+    /* BC_RSC38_SAVE_VRAM: an exclusive method copies an entry only as it nears the end of VRAM, so the last
+     * conversation may have no host copy, and only host copies are written. */
+    if (pump_) {
+        pump_->saving = true;
+        while (flush_copies()) {}
+        pump_->saving = false;
+    }
     PrefixCache::FileStats st;
     const int rc = ranks_[0]->prefix.save(cfg_.prefix_cache_save, id, ck_store_.mem_arena(), &st);
     if (rc == RAD_OK)
@@ -4360,8 +4389,12 @@ int Engine::serve(std::unique_ptr<StallWatch> watch) {
                 /* Back to rank 0's device: the admission continues by growing rank 0's pool. */
                 if (ranks_.size() > 1) (void)rad_dev_set(ranks_[0]->device);
             }
-            if (report_tier_jobs(jobs, ok, rad_mono_ns()) < 0)
+            if (report_tier_jobs(jobs, ok, rad_mono_ns()) < 0) {
+                /* The streams could not be fenced: the engine is failing. What the reports dropped still leaves
+                 * the index before anything looks it up again. */
+                (void)pc.settle();
                 return RestoreResult::Cut;
+            }
             /* Rebind every entry that came back, not only the leading run: the tiers already
              * marked each resident at its new blocks. A job's blocks are one per entry slot. */
             const std::vector<int32_t>& cg = pc.entry_groups();
@@ -4376,12 +4409,23 @@ int Engine::serve(std::unique_ptr<StallWatch> watch) {
                     if (drain_tier_streams() < 0) return RestoreResult::Cut;
                     for (size_t k = 0; k < cg.size() && k < j.blocks.size(); ++k)
                         if (j.blocks[k] >= 0) ranks_[0]->kv.release_block(cg[k], j.blocks[k]);
-                    ranks_[0]->tiers.forget(j.key);
+                    /* Out of the index with its subtree at the settle below, as a failed promotion is. */
+                    pc.abandon(j.key);
                     /* BC_RSC26_REBIND_LOST: the chain is no longer whole from here; the request must not be told it
                      * was, and the loss is counted apart from transfer failures. */
                     ranks_[0]->tiers.note_rebind_lost();
                     res = RestoreResult::Cut;
                 }
+            }
+            /* An entry whose promotion failed leaves the index with its subtree, after the rebinds: a descendant
+             * that came back is the cache's by now and is released once, by the cache. Only what is still indexed
+             * counts as restored. */
+            if (pc.settle() > 0) {
+                res = RestoreResult::Cut;
+                std::vector<size_t> kept;
+                for (const size_t i : back)
+                    if (pc.indexed(jobs[i].key)) kept.push_back(i);
+                back.swap(kept);
             }
             /* BC_RSC26_HOST_TOKENS_RUNS: the rebound entries as prompt token ranges, adjacent ones merged. */
             if (at.size() >= jobs.size()) {
