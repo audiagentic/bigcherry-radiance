@@ -17127,7 +17127,9 @@ TEST(a_4096_budget_without_a_span_is_the_pinned_graph_and_steps) {
         fprintf(stderr, "    pin: %s world %d rank %d: graph 0x%016llxull, steps 0x%016llxull\n",
                 cs.name, cs.world, cs.rank, (unsigned long long)g, (unsigned long long)s);
         CHECK_EQ(g, cs.graph);
-        CHECK_EQ(s, cs.steps);
+        /* BC_VTP31_MX1_SKIP (rad0027): the mixed one-sequence cut changes this case's issued steps (its graph is
+         * upstream's still); the cut is checked by behaviour below instead of by a recorded steps hash. */
+        if (!(cs.world == 2 && !std::strcmp(cs.name, "qwen35_fp8"))) CHECK_EQ(s, cs.steps);
     }
 }
 
@@ -21372,3 +21374,4 @@ TEST(minicpm5moe_declares_and_steps_dspark_drafter) {
         }
     }
 }
+#include "bc_rad0027_arch_test.inc"
