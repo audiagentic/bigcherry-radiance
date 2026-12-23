@@ -1897,6 +1897,11 @@ const std::vector<ConfigOpt>& config_opts() {
                 "glm5next). A rank given few enough to hold them all in VRAM\n"
                 "streams none over its link. The ranks with the most take the\n"
                 "cards with the widest links. Empty (default): the even split", &Config::expert_split, "even"),
+        opt_str_enum("--kv-cache-priority", "MODE",
+                "routed models with no --kv-cache-tokens: `experts-first` (default) keeps every expert on its\n"
+                "                                    card and the cache takes the rest, or one session when they do not\n"
+                "                                    all fit; `kv-first` gives the cache what the experts' floor leaves",
+                &Config::kv_cache_priority, { "experts-first", "kv-first" }, "experts-first or kv-first"),
         opt_str_enum("--per-card-budget", "MODE",
                 "under an uneven --expert-split on cards of different capacity,\n"
                 "                                    `on` sizes each card by its own memory: a larger card's surplus moves\n"

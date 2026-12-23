@@ -2864,8 +2864,50 @@ int Engine::plan() {
         if (cfg_.tower_resolved == TablePlacement::Ram)
             for (size_t i = 0; i < facts.size(); ++i)
                 facts[i].statics -= tower_pin_bytes(wfs[i], cfg_.embedding_resolved);
+        /* BC_RSC53: a lending cache whose size nobody stated, in a start bc-serve makes (it refits the pools
+         * afterwards). The least cache is one batch a session, or a stated max-model-len. */
+        VramExpertsFirst bc_first;   /* unequal ranks: the pools the per-rank step below writes */
+        {
+            const bool routed = std::any_of(wfs.begin(), wfs.end(), [](const auto& w) { return w.experts > 0; });
+            if (cfg_.kv_cache_tokens > 0 || !routed)
+                RAD_INFO("kv-cache-priority %s: no effect, %s", cfg_.kv_cache_priority.c_str(),
+                         cfg_.kv_cache_tokens > 0 ? "kv-cache-tokens is stated" : "the model has no routed experts");
+            else if (cfg_.kv_cache_priority == "kv-first")
+                RAD_INFO("kv-cache-priority kv-first: the cache takes what the experts' floor leaves");
+        }
+        if (bc_plan::mode() != bc_plan::Mode::none && !broker_ && cfg_.kv_cache_tokens <= 0 &&
+            cfg_.placement == "expert_tiered" && !facts.empty() && bc_kv_probes.size() == facts.size() &&
+            wfs.size() == facts.size()) {
+            const int64_t MiB = int64_t{1} << 20;
+            const int64_t stated = cfg_.ctx_derived ? 0 : (int64_t)cfg_.max_ctx;
+            const int64_t tokens = std::min<int64_t>(
+                std::max<int64_t>((int64_t)cfg_.max_seqs * cfg_.max_tok, stated), (int64_t)cfg_.max_seqs * ctx);
+            std::vector<int64_t> all, least;
+            bool applies = tokens > 0 && cfg_.kv_cache_priority != "kv-first";
+            for (size_t i = 0; i < facts.size(); ++i) {
+                applies = applies && facts[i].lends && wfs[i].experts > 0;
+                all.push_back(cfg_.draft_expert_placement == "host" ? expert_vram_floor_draft_hosted(wfs[i], 0)
+                                                                    : expert_vram_floor(wfs[i], 0));
+                const int64_t mib = bc_kv_probes[i]->pool_mib_for_tokens(tokens, facts[i].capacity / MiB);
+                least.push_back(mib < 0 ? -1 : std::max(mib * MiB, (facts[i].kv_fixed + MiB - 1) / MiB * MiB));
+            }
+            /* Where each rank may be sized alone: separate cards this engine splits itself. */
+            const bool per_rank = cfg_.vram_claim <= 0 && cfg_.gpu_memory_mib <= 0 && !cfg_.copyless_residents &&
+                                  !cfg_.weights_disk_tier && !cfg_.kv_streams;
+            if (applies) {
+                bc_first = vram_experts_first(
+                    cfg_, all, least, (int64_t)cfg_.max_seqs * ctx, per_rank,
+                    [&](size_t i, int64_t pool_mib) { return bc_kv_probes[i]->paged_tokens(pool_mib * MiB); },
+                    &facts);
+                if (!bc_first.per_rank) {
+                    kv_floor = 0;
+                    for (const VramFacts& f : facts) kv_floor = std::max(kv_floor, f.kv_one);
+                }
+            }
+        }
         VramBudget vb;
         RAD_TRY(vram_budget_resolve(cfg_, facts, &vb));
+        if (bc_first.per_rank) vb.stage = 0;   /* BC_RSC53: every expert on its card, nothing to stage */
         /* RSC42: what a derived length adds past the trained one comes only from VRAM nothing else wants. */
         if (cfg_.ctx_derived && cfg_.kv_cache_tokens <= 0 && cfg_.max_ctx > ctx && vb.unusable > 0) {
             int64_t ceiling = 0;
@@ -3204,6 +3246,23 @@ int Engine::plan() {
                 }
             };
             nano_spares();
+        }
+        /* BC_RSC53: the per-rank step. The rule's own pools and count, whatever the re-splits above chose. */
+        if (bc_first.per_rank) {
+            for (size_t i = 0; i < ranks_.size(); ++i) {
+                const int64_t kv = bc_kv_probes[i]->pool_mib_for_tokens(bc_first.tokens, bc_first.pool_mib[i]);
+                if (kv < 0) {
+                    RAD_ERR("experts first: rank %d does not page %lld tokens in %lld MiB beside all its experts",
+                            ranks_[i]->index, (long long)bc_first.tokens, (long long)bc_first.pool_mib[i]);
+                    return RAD_E_NOMEM;
+                }
+                rank_cfg_[i].vram_weights_mib = bc_first.weights_mib[i];
+                rank_cfg_[i].vram_kv_mib      = std::max<int64_t>(kv, 1);   /* 0 would read as unset */
+                RAD_INFO("experts first: rank %d: weights %lld MiB (all experts, %s), KV %lld MiB, %lld tokens",
+                         ranks_[i]->index, (long long)bc_first.weights_mib[i], humanb(wfs[i].experts).c_str(),
+                         (long long)kv, (long long)bc_first.tokens);
+            }
+            kv_planned_tokens_ = bc_first.tokens;
         }
         /* ---- uneven worlds: each rank's own prefill staging ring ------------------------------
          *

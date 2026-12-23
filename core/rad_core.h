@@ -1788,6 +1788,7 @@ struct Config {
      * (core/mem/vram_budget.h, VramBudget::per_card); `off` (the default) keeps the smallest card's
      * budget for every rank. Equal cards are unaffected either way. */
     std::string per_card_budget = "off";
+    std::string kv_cache_priority = "experts-first"; /* NCK27: who gets the card when no cache size is stated */
     /* --weight-sidecar FILE: a container whose entries replace the model container's of the same
      * name and logical shape in another encoding (Engine::open_weight_sidecar); empty is none. */
     std::string weight_sidecar;

@@ -8643,6 +8643,175 @@ static VramFacts hand_facts(bool lends) {
     return f;
 }
 
+/* BC_RSC53: experts first. hand_facts: 11,000 MiB for experts and cache, 8,000 MiB of cache at most. */
+static VramFacts few_experts(bool lends) {
+    VramFacts f = hand_facts(lends);
+    f.experts = 6000ll << 20;
+    return f;
+}
+/* One rank's rule on hand facts, as the common split's tests read it. */
+static VramExpertsFirst first_of(const Config& c, int64_t all, int64_t least, std::vector<VramFacts>* facts) {
+    return vram_experts_first(c, std::vector<int64_t>(facts->size(), all), std::vector<int64_t>(facts->size(), least),
+                              int64_t{1} << 40, true,
+                              [](size_t, int64_t) { return int64_t{0}; }, facts);
+}
+TEST(experts_first_loads_every_expert_and_the_cache_takes_the_rest) {
+    constexpr int64_t MiB = 1 << 20;
+    Config c = derive_config();
+    VramBudget b;
+    std::vector<VramFacts> today{ few_experts(true) };
+    CHECK_OK(vram_budget_trial(c, today, &b));
+    CHECK(b.experts < 6000 * MiB);
+    for (size_t ranks : { size_t{1}, size_t{3} }) {
+        std::vector<VramFacts> facts(ranks, few_experts(true));
+        const VramExpertsFirst r = first_of(c, 6032 * MiB, 200 * MiB, &facts);
+        CHECK(r.fit);
+        CHECK(!r.per_rank);
+        CHECK(facts[0].lends);
+        CHECK_OK(vram_budget_trial(c, facts, &b));
+        CHECK_EQ(b.experts, 6032 * MiB);   /* the mover's spare slots with them */
+        CHECK_EQ(b.kv, 4968 * MiB);
+        CHECK_EQ(b.stage, 0 * MiB);
+    }
+}
+TEST(experts_first_without_room_for_them_keeps_one_session) {
+    constexpr int64_t MiB = 1 << 20;
+    Config c = derive_config();
+    VramBudget b;
+    std::vector<VramFacts> facts{ hand_facts(true) };
+    CHECK(!first_of(c, 20032 * MiB, 200 * MiB, &facts).fit);
+    CHECK(!facts[0].lends);
+    CHECK_EQ(facts[0].kv_one, 1000 * MiB);
+    CHECK_EQ(facts[0].expert_floor, 5000 * MiB);
+    CHECK_OK(vram_budget_trial(c, facts, &b));
+    CHECK_EQ(b.kv, 1000 * MiB);
+    CHECK_EQ(b.experts, 9500 * MiB);
+}
+TEST(experts_first_asks_for_every_expert_and_the_least_cache_with_two_mib_over) {
+    constexpr int64_t MiB = 1 << 20;
+    const Config c = derive_config();
+    const auto fits = [&](int64_t all, int64_t least) {
+        std::vector<VramFacts> facts{ few_experts(true) };
+        first_of(c, all, least, &facts);
+        return facts[0].lends;
+    };
+    CHECK(fits(6032 * MiB, 4966 * MiB));
+    CHECK(!fits(6032 * MiB, 4966 * MiB + 1));
+    CHECK(!fits(6032 * MiB, -1));          /* a cache that could not be sized does not fit */
+    CHECK(!fits(11001 * MiB, 0));
+}
+/* The shape of a three-card layout with unequal experts on 2130.4.0: an expert is 29 layers of 3,342,336 bytes, the third rank (the
+ * R9700) has 30,778 MiB for weights and cache with 1,376 MiB of statics and spare, and a token costs 10,404 bytes.
+ * The fixed bytes are fitted so the three measured counts come out: this tests the arithmetic, not the recording.
+ * The proof is the card start. */
+static std::vector<VramFacts> nemo_ranks(const Config& c) {
+    constexpr int64_t MiB = 1 << 20;
+    std::vector<VramFacts> facts(3, hand_facts(true));
+    for (size_t i = 0; i < 3; ++i) {
+        facts[i].statics = (i < 2 ? 1729 : 1376) * MiB;
+        facts[i].kv_ceiling = (i < 2 ? 181 : 10477) * MiB;
+        VramBudget b;
+        CHECK_OK(vram_budget_trial(c, { facts[i] }, &b));
+        const int64_t add = (i < 2 ? 22720 : 30778) * MiB - b.claimable / MiB * MiB;
+        facts[i].capacity += add;
+        facts[i].free += add;
+    }
+    return facts;
+}
+static int64_t nemo_tokens(size_t i, int64_t mib) {
+    return i < 2 ? int64_t{1} << 40 : (mib * (int64_t{1} << 20) - 75770000) / 10404;
+}
+TEST(experts_first_on_unequal_ranks_counts_from_the_rank_that_binds) {
+    constexpr int64_t MiB = 1 << 20, expert = 29 * 3342336ll;
+    Config c = derive_config();
+    const std::vector<int64_t> least{ MiB, MiB, 200 * MiB };
+    const struct { int64_t a, b, c, tokens; } splits[] = {
+        { 164, 164, 184, 1241756 }, { 188, 188, 136, 1688943 }, { 214, 214, 84, 2173420 } };
+    for (const auto& split : splits) {
+        const std::vector<int64_t> all{ split.a * expert, split.b * expert, split.c * expert };
+        for (int64_t host_pool : { int64_t{8192}, int64_t{18336}, int64_t{0} }) {
+            c.host_pool_mib = host_pool;
+            std::vector<VramFacts> facts = nemo_ranks(c);
+            for (VramFacts& f : facts) f.expert_floor = host_pool ? 1000 * MiB : 6032 * MiB;
+            const std::vector<VramFacts> before = facts;
+            const VramExpertsFirst r = vram_experts_first(c, all, least, int64_t{8} << 20, true, nemo_tokens, &facts);
+            CHECK(r.fit);
+            CHECK(r.per_rank);
+            CHECK_EQ(r.tokens, split.tokens);
+            for (size_t i = 0; i < 3; ++i) {
+                CHECK_EQ(r.weights_mib[i], (facts[i].statics + all[i] + MiB - 1) / MiB);
+                CHECK_EQ(r.weights_mib[i] + r.pool_mib[i], i < 2 ? 22720 : 30778);
+                CHECK(facts[i].lends);      /* the common split's facts are not touched */
+                CHECK_EQ(facts[i].expert_floor, before[i].expert_floor);
+                CHECK_EQ(facts[i].kv_one, before[i].kv_one);
+            }
+        }
+        std::vector<VramFacts> facts = nemo_ranks(c);
+        CHECK_EQ(vram_experts_first(c, all, least, 1000, true, nemo_tokens, &facts).tokens, 1000);
+    }
+}
+TEST(experts_first_on_unequal_ranks_does_not_follow_a_staging_ring_of_the_common_split) {
+    constexpr int64_t MiB = 1 << 20, expert = 29 * 3342336ll;
+    Config c = derive_config();
+    const std::vector<int64_t> all{ 164 * expert, 164 * expert, 184 * expert }, least{ MiB, MiB, 200 * MiB };
+    std::vector<VramFacts> facts = nemo_ranks(c);
+    for (VramFacts& f : facts) {
+        f.experts = 184 * expert;
+        f.expert_layer_max = 512 * MiB;
+        f.expert_floor = 1000 * MiB;
+    }
+    c.host_pool_mib = 0;
+    VramBudget common;
+    CHECK_OK(vram_budget_trial(c, facts, &common));
+    CHECK(common.stage > 0 || common.stage_per_rank);
+    CHECK_EQ(vram_experts_first(c, all, least, int64_t{8} << 20, true, nemo_tokens, &facts).tokens, 1241756);
+}
+TEST(experts_first_one_rank_too_small_lends_nothing_anywhere) {
+    constexpr int64_t MiB = 1 << 20;
+    const Config c = derive_config();
+    std::vector<VramFacts> facts = nemo_ranks(c);
+    const VramExpertsFirst r = vram_experts_first(c, { 5000 * MiB, 5000 * MiB, 40000 * MiB }, { MiB, MiB, MiB },
+                                                  int64_t{8} << 20, true, nemo_tokens, &facts);
+    CHECK(!r.fit);
+    CHECK(!r.per_rank);
+    for (const VramFacts& f : facts) CHECK(!f.lends);
+}
+/* Equal experts and cache cost, one rank with larger statics on a larger card: each fits alone, the common split
+ * (largest statics on the smallest card) does not. The joint trial decides, as before. */
+TEST(experts_first_on_equal_ranks_takes_the_joint_trial) {
+    constexpr int64_t MiB = 1 << 20;
+    const Config c = derive_config();
+    std::vector<VramFacts> facts{ few_experts(true), few_experts(true) };
+    facts[0].statics += 1000 * MiB;
+    facts[0].capacity += 1000 * MiB;
+    facts[0].free += 1000 * MiB;
+    const std::vector<int64_t> all(2, 6032 * MiB), least(2, 4000 * MiB);
+    for (size_t i = 0; i < 2; ++i) {
+        std::vector<VramFacts> one{ facts[i] };
+        CHECK(first_of(c, all[i], least[i], &one).fit);
+    }
+    const VramExpertsFirst r = vram_experts_first(c, all, least, int64_t{1} << 40, true, nemo_tokens, &facts);
+    CHECK(!r.fit);
+    CHECK(!r.per_rank);
+    CHECK(!facts[0].lends && !facts[1].lends);
+}
+TEST(experts_first_without_the_per_rank_step) {
+    constexpr int64_t MiB = 1 << 20;
+    const Config c = derive_config();
+    /* Equal experts, unequal cache cost: the common form. */
+    std::vector<VramFacts> facts{ few_experts(true), few_experts(true) };
+    facts[0].kv_ceiling = 181 * MiB;
+    VramExpertsFirst r = vram_experts_first(c, { 6032 * MiB, 6032 * MiB }, { 200 * MiB, 200 * MiB },
+                                            int64_t{1} << 40, false, nemo_tokens, &facts);
+    CHECK(r.fit && !r.per_rank);
+    CHECK_EQ(facts[0].expert_floor, 6032 * MiB);
+    /* Unequal experts: left alone. */
+    facts = { few_experts(true), few_experts(true) };
+    const int64_t floor = facts[0].expert_floor;
+    r = vram_experts_first(c, { 5000 * MiB, 6032 * MiB }, { MiB, MiB }, int64_t{1} << 40, false, nemo_tokens, &facts);
+    CHECK(!r.fit && !r.per_rank);
+    CHECK(facts[0].lends && facts[0].expert_floor == floor);
+}
 TEST(the_prefill_stage_is_two_layers_of_what_the_card_leaves_off) {
     constexpr int64_t MiB = 1 << 20;
     {

@@ -805,6 +805,7 @@ const std::map<std::string, std::vector<std::string>>& legal_values() {
         { "--expert-profile", { "/p.json" } }, { "--expert-pin-top", { "0.2" } },
         { "--expert-split", { "104,88,104,88" } }, { "--weight-sidecar", { "/s.rad" } },
         { "--per-card-budget", { "on" } },
+        { "--kv-cache-priority", { "kv-first" } },
         { "--draft-expert-placement", { "host" } },
         { "--kld-record", { "/r", "--kld-corpus", "/c.jsonl" } }, { "--kld-ref", { "/r" } },
         { "--kld-corpus", { "/c.jsonl", "--kld-record", "/r" } },
@@ -877,6 +878,19 @@ TEST(every_listed_option_parses_and_is_reported_as_given) {
     CHECK(checked > 90);
 }
 
+TEST(kv_cache_priority_is_experts_first_unless_kv_first_is_asked_for) {
+    for (const auto& [value, want] : { std::pair<const char*, int>{ nullptr, RAD_OK }, { "kv-first", RAD_OK },
+                                       { "experts-first", RAD_OK }, { "cache", RAD_E_INVAL } }) {
+        std::vector<std::string> args{ "--model", "/m/x" };
+        if (value) args.insert(args.end(), { "--kv-cache-priority", value });
+        Config c;
+        Argv a(args);
+        int st = RAD_OK;
+        stderr_of([&] { st = config_parse(a.argc(), a.argv.data(), &c); });
+        CHECK_EQ(st, want);
+        if (want == RAD_OK) CHECK(c.kv_cache_priority == (value ? value : "experts-first"));
+    }
+}
 /* A whole-number option refuses what is not one, and a number option a word: "8x" read as 8, ""
  * as 0 or "12k" as 12 would each be served as a decision. Seconds are whole numbers too. */
 TEST(every_numeric_option_refuses_what_is_not_its_kind) {
