@@ -386,7 +386,8 @@ HttpResponse Server::handle_sessions(const HttpRequest& req) {
                    { "promoted", c.promoted }, { "host_drops", c.host_drops },
                    { "held_back", c.held_back },
                    { "restore_cuts", sm.prefix_restore_cuts },
-                   { "failures", c.failures } };
+                   { "failures", c.failures },
+                   { "rebind_lost", c.rebind_lost } };   /* BC_RSC26_REBIND_LOST_SESSIONS */
     /* Snapshot store on a hybrid model: bytes per snapshot and slot count. `bytes_each` is 0
      * on a model with no recurrent state. */
     o["snapshot_store"] = { { "bytes_each", c.ck_bytes }, { "slots", c.ck_slots } };
