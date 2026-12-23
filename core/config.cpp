@@ -4,6 +4,7 @@
  * (spec §6).
  */
 #include "rad_core.h"
+#include "bc_prefill_governor.h" /* BC_VTP42_GOV_INCLUDE */
 #include "sched/draft_depth.h"   /* the --draft-depth-load lists */
 #include "kld.h"
 #include "cvec.h"
@@ -798,6 +799,22 @@ const std::vector<ConfigOpt>& config_opts() {
                 [](const Config& c) {
                     return c.busy_prefill_chunk < 0 ? std::string("auto")
                          : c.busy_prefill_chunk == 0 ? std::string("off") : num_s(c.busy_prefill_chunk);
+                }),
+        opt_custom("--prefill-governor", "SPEC",
+                "prefill admission and order: kind=arrival (default)|cap|budget\n"
+                "and key=value;... (sched/prefill_governor.h)", /* BC_VTP42_GOV_HELP */
+                [](const char*, const char* v, Config* c, ParseCtx*) {   /* BC_VTP42_GOV_PARSE */
+                    PrefillGovernor g; std::string err;
+                    if (!PrefillGovernor::parse(v, &g, &err)) {
+                        RAD_ERR("--prefill-governor: %s", err.c_str());
+                        return false;
+                    }
+                    c->prefill_governor = v;
+                    return true;
+                },
+                [](const Config& c) {   /* BC_VTP42_GOV_EXPLAIN */
+                    PrefillGovernor g; std::string err;
+                    return PrefillGovernor::parse(c.prefill_governor, &g, &err) ? g.describe() : err;
                 }),
         opt_custom("--prefill-interleave", "N",
                 "decode-only steps after each prefill chunk while other\n"
