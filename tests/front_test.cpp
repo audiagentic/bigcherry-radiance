@@ -124,6 +124,21 @@ TEST(a_request_names_its_model_by_query_form_or_body) {
     CHECK_EQ(Front::requested_model(HttpRequest{}), "");
 }
 
+TEST(a_sessions_answer_is_reused_for_five_seconds_unless_a_fresh_read_is_asked) { /* BC_RSC26_SESSIONS_FRESH_TEST */
+    HttpRequest q;
+    q.method = "GET";
+    q.path = "/sessions";
+    const uint64_t s = 1000000000ull;
+    CHECK(Front::sessions_reusable(10 * s, 10 * s, q));
+    CHECK(Front::sessions_reusable(10 * s, 14 * s, q));
+    CHECK(!Front::sessions_reusable(10 * s, 15 * s, q));
+    CHECK(!Front::sessions_reusable(10 * s, 9 * s, q));
+    q.query["fresh"] = "1";
+    CHECK(!Front::sessions_reusable(10 * s, 10 * s, q));
+    q.query["fresh"] = "0";
+    CHECK(Front::sessions_reusable(10 * s, 11 * s, q));
+}
+
 TEST(the_dashboards_reads_do_not_count_as_wanting_a_model) {
     HttpRequest q;
     for (const char* path : { "/stats", "/sessions", "/graph", "/server_info", "/admin/control-vector" }) {
