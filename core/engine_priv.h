@@ -44,6 +44,7 @@ struct Engine::Rank {
     Pools     pools;
     Mover     mover;
     uint64_t  xp_pool_epoch = 0;
+    int       xp_walks = 0;   /* BC_RSC61: walks that found no expert off the card, up to the reported one */
     /* The policy half of tiered placement, bound to the plan at bring-up and off unless the plan
      * is dynamic. `heat_seen[l]` is the last step whose layer-l histogram was credited: a
      * histogram stays in its bank until the next report overwrites it, and must not be counted
