@@ -225,9 +225,12 @@ int ref_mqa_attn_sparse(const RadArgs* a, RadStream) {
 
     if (!is_fdt(q->dtype) || out->dtype != q->dtype) return RAD_E_DTYPE;
     if (slots->dtype != RAD_I32 || len->dtype != RAD_I32) return RAD_E_DTYPE;
-    bool fp8 = false;
+    /* NCK04_REF_TYPE */ bool fp8 = false;
+    const bool mixed = kvd && !std::strcmp(kvd, "bf16_i8");
     if (kvd && *kvd) {
-        if (!std::strcmp(kvd, "fp8_ds")) {
+        /* NCK04_REF_ACCEPT */ if (mixed) {
+            if (kv->dtype != RAD_U8 || D != 256 || bs != 16) return RAD_E_SHAPE;
+        } else if (!std::strcmp(kvd, "fp8_ds")) {
             if (kv->dtype != RAD_U8) return RAD_E_DTYPE;
             fp8 = true;
         } else if (!std::strcmp(kvd, "bf16")) {
@@ -288,7 +291,7 @@ int ref_mqa_attn_sparse(const RadArgs* a, RadStream) {
         }
     }
     const int64_t groups = 2 * D / kFp8Group;
-    const int64_t row = fp8 ? 2 * D + 4 * groups : 2 * D;
+    /* NCK04_REF_ROW */ const int64_t row = mixed ? 784 : fp8 ? 2 * D + 4 * groups : 2 * D;
     if (kv->rank != 4 || kv->shape[0] < 1 || kv->shape[1] != 1 || kv->shape[2] != bs ||
         kv->shape[3] < row || kv->stride[3] != 1 || kv->stride[2] < row ||
         kv->stride[0] < bs * kv->stride[2])
@@ -304,6 +307,17 @@ int ref_mqa_attn_sparse(const RadArgs* a, RadStream) {
     /* Element c of a row's K (c < D) or V (c >= D, as D + c'), dequantized: float(code) * scale is
      * exact for a power-of-two scale (§5.1 "Dequant"). */
     auto kv_at = [&](int64_t kb, int64_t c) -> float {
+        /* NCK04_REF_KV */ if (mixed) {
+            const uint8_t* rowp = (const uint8_t*)kv->data + kb;
+            uint16_t bits;
+            if (c < D) {
+                std::memcpy(&bits, rowp + c * 2, 2);
+                return bf16_to_f32(bits);
+            }
+            const int64_t v = c - D;
+            std::memcpy(&bits, rowp + 768 + (v / 32) * 2, 2);
+            return round_dt(RAD_BF16, (float)(int8_t)rowp[512 + v] * f16_to_f32(bits));
+        }
         if (!fp8) return ldt(kv, kb + c);
         const uint8_t* rp = (const uint8_t*)kv->data + kb;
         float s;
