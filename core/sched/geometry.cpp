@@ -65,6 +65,17 @@ bool window_snapshots(const Program& prog, const Config& cfg) {
     return !linear && window && cfg.prefix_cache && cfg.checkpoint_interval > 0;
 }
 
+bool drafter_window_optional(const Program& prog, const Config& cfg) {
+    if (!(cfg.n_spec > 0 && prog.drafter.kind == RAD_DRAFT_BLOCK && prog.drafter.depth > 0 && cfg.prefix_cache &&
+          cfg.checkpoint_interval > 0))
+        return false;
+    bool linear = false, window = false, own = false;
+    restored_state(prog, &linear, &window);
+    for (const KVGroupInfo& kg : prog.kv_groups)
+        own |= kg.drafter && kg.decl.kind == RAD_KV_WINDOW && kg.block_size > 0 && !kg.layers.empty();
+    return linear && own;
+}
+
 int chunk_geometry_resolve(const Program& prog, const Config& cfg, ChunkGeometry* out) {
     if (!out) return RAD_E_INVAL;
     ChunkGeometry g;
