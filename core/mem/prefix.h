@@ -371,7 +371,9 @@ public:
      * there and blocks past it would come back for nothing; without, at `fit`. */
     std::vector<BlockHash> restorable_from(const std::vector<int32_t>& tokens,
                                            const std::vector<MMContentKey>& mm,
-                                           int64_t fit = INT64_MAX, bool* cut = nullptr) const;
+                                           int64_t fit = INT64_MAX, bool* cut = nullptr,
+                                           /* BC_RSC26_HOST_TOKENS_AT: each returned entry's block on the chain */
+                                           std::vector<int64_t>* at_out = nullptr) const;
     /* Entries a restore can place now: free blocks against the carve over the blocks an entry
      * takes in the group, the least over the cached groups. Lent blocks count, since
      * KVManager::reserve_blocks recalls the loan for them. */
