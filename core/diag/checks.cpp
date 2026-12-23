@@ -397,11 +397,17 @@ void check_engine(const Facts& f, const RunFacts& r, std::vector<Finding>* out) 
             "the turn before",
             "drop --no-prefix-cache");
     if (r.host_weight_bytes > 0)
-        add(out, Finding::Note, "experts-from-host",
+        add(out, r.avoidable_spill ? Finding::Warn : Finding::Note, "experts-from-host",
             fmt("%s of weights a rank live in the pinned host pool and cross PCIe when they are "
                 "used", humanb(r.host_weight_bytes).c_str()),
             "a prefill step streams every routed layer's pooled experts onto the card, so its speed "
             "is bounded by the link; decode reads the ones it routes to",
+            r.avoidable_spill
+                ? (r.stated_tokens ? std::string(r.expert_cards > 1 ? "Check the split between cards."
+                                                               : "Check the VRAM available for experts.")
+                                   : fmt("Set kv-cache-tokens: %lld to reserve one session.",
+                                         (long long)r.max_model_len))
+                :
             "more VRAM for the experts: a shorter --max-model-len or fewer --max-num-seqs, "
             "--embedding-placement ram, --kv-cache-dtype i8, or more cards (--tp)");
     if (r.file_weight_bytes > 0)
