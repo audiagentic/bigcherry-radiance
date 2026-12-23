@@ -993,7 +993,7 @@ static int declare_mtp(RadBuilder* b, Model& m, const RadModelMeta* meta, const 
     /* A cache group holds one row format: when the MTP head keeps bf16 beside an fp8 trunk, it
      * gets its own core group while continuing to share the FP8 indexer cache group. */
     Sdsa::Caches* hc = &m.sdsa_caches;
-    if (m.mtp_sdsa_cfg.fp8_kv != m.sdsa_cfg.fp8_kv) {
+    /* NCK04_SPLIT */ if (m.sdsa_cfg.b16i8 || m.mtp_sdsa_cfg.fp8_kv != m.sdsa_cfg.fp8_kv) {
         m.mtp_caches = Sdsa::Caches{};
         m.mtp_caches.index = m.sdsa_caches.index;
         hc = &m.mtp_caches;
@@ -1045,9 +1045,12 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     auto& nm = m.nm;
     RAD_ARCH_TRY(read_shape(meta, s));
     /* NCK06_WORLD */ const bool owned = world == 3 && ctx->tp_ownership && *ctx->tp_ownership;
+    /* NCK04_ADMIT */ const bool mixed = ctx->kv_layout == RAD_KVQ_B16I8 && ctx->kv_dtype == RAD_U8;
+    if (ctx->kv_layout != RAD_KVQ_NONE && (!mixed || (world != 1 && !owned) ||
+        meta->n_head != 16 || meta->n_head_kv != 1)) return RAD_E_UNSUPPORTED;
     if (owned && (!ctx->expert_split || !*ctx->expert_split ||
-                  rad_kv_cache_dtype(ctx, RAD_BF16) != RAD_BF16)) {
-        fprintf(stderr, "Nano TP3 requires expert-split, BF16 KV\n");
+                  /* NCK04_DTYPE */ (!mixed && rad_kv_cache_dtype(ctx, RAD_BF16) != RAD_BF16))) {
+        /* NCK04_MESSAGE */ fprintf(stderr, "Nano TP3 requires expert-split and BF16 or bf16_i8 KV\n");
         return RAD_E_UNSUPPORTED;
     }
     g.tp_owned_ok = g.nck_owned_ok = owned;
@@ -1101,7 +1104,7 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         return RAD_E_UNSUPPORTED;
     m.moe_shape = s.moe;
     const uint32_t kv_dt = rad_kv_cache_dtype(ctx, RAD_BF16);
-    if (kv_dt != RAD_BF16 && kv_dt != RAD_F8E4M3) {
+    /* NCK04_ALLOW */ if (!mixed && kv_dt != RAD_BF16 && kv_dt != RAD_F8E4M3) {
         fprintf(stderr, "radiance: mistrallarge5: kv-cache-dtype '%s' is not supported; use bf16 or fp8\n",
                 rad_dtype_name(kv_dt));
         return RAD_E_UNSUPPORTED;
@@ -1109,7 +1112,9 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     g.kv_dtype = kv_dt == RAD_F8E4M3 ? "fp8_e4m3" : "bf16";
     m.sdsa_cfg.fp8_kv = Sdsa::fp8_kv_default(g);
     m.sdsa_cfg.idx_heads = s.idx_heads;
-    m.mtp_sdsa_cfg = m.sdsa_cfg;
+    /* NCK04_DRAFT */ m.mtp_sdsa_cfg = m.sdsa_cfg;
+    m.sdsa_cfg.b16i8 = mixed;
+    m.mtp_sdsa_cfg.b16i8 = false;
     m.mtp_sdsa_cfg.idx_heads = rad_meta_geti(meta, "mtp.dsa.n_heads", s.idx_heads);
     if (s.mtp_kv_bf16) m.mtp_sdsa_cfg.fp8_kv = false;
     /* The streamed core group's free-ring ceiling (Geom::kv_stream_layers, core/kvstream/plan.h's
@@ -1123,7 +1128,7 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
             g.kv_stream_layers = s.n_sdsa + (m.want_mtp && m.mtp_sdsa_cfg.fp8_kv ==
                                                                m.sdsa_cfg.fp8_kv ? 1 : 0);
     }
-    if (s.fp8_kv && !m.sdsa_cfg.fp8_kv && ctx->rank == 0 && !ctx->shape_probe)
+    /* NCK04_NOTICE */ if (!mixed && s.fp8_kv && !m.sdsa_cfg.fp8_kv && ctx->rank == 0 && !ctx->shape_probe)
         fprintf(stderr, "radiance: mistrallarge5: checkpoint specifies dsa.fp8_kv_cache=1; "
                         "serving with --kv-cache-dtype bf16 (pass --kv-cache-dtype fp8 for the "
                         "528-byte native cache)\n");
@@ -1546,7 +1551,9 @@ static int probe(const RadModelMeta* meta, RadArchProbe* out) {
      * (mtp.n_layers 1) reports its draft depth (mtp.depth, 3 in the release), so `auto` resolves to
      * it; a serial head runs at any depth, so it is not fixed. Without the head, `auto` is 0. */
     out->shape_probe_ok = 1;
-    out->kv_fp8_ok = 1;
+    /* NCK04_PROBE */ out->kv_fp8_ok = 1;
+    if (meta->n_head == 16 && meta->n_head_kv == 1)
+        out->kv_layout_ok = 1u << RAD_KVQ_B16I8;
     out->ar_slots_bounded = 1;
     if (dflash2_named(meta)) {
         Shape s{};
