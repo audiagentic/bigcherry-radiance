@@ -8742,6 +8742,53 @@ static VramFacts hand_facts(bool lends) {
     return f;
 }
 
+/* BC_RSC53: experts first. hand_facts: 11,000 MiB for experts and cache, 8,000 MiB of cache at most. */
+static VramFacts few_experts(bool lends) {
+    VramFacts f = hand_facts(lends);
+    f.experts = 6000ll << 20;
+    return f;
+}
+TEST(experts_first_loads_every_expert_and_the_cache_takes_the_rest) {
+    constexpr int64_t MiB = 1 << 20;
+    Config c = derive_config();
+    VramBudget b;
+    std::vector<VramFacts> today{ few_experts(true) };
+    CHECK_OK(vram_budget_trial(c, today, &b));
+    CHECK(b.experts < 6000 * MiB);
+    std::vector<VramFacts> facts = today;
+    vram_experts_first(c, 6032 * MiB, 200 * MiB, &facts);
+    CHECK(facts[0].lends);
+    CHECK_OK(vram_budget_trial(c, facts, &b));
+    CHECK_EQ(b.experts, 6032 * MiB);   /* the mover's spare slots with them */
+    CHECK_EQ(b.kv, 4968 * MiB);
+    CHECK_EQ(b.stage, 0 * MiB);
+}
+TEST(experts_first_without_room_for_them_keeps_one_session) {
+    constexpr int64_t MiB = 1 << 20;
+    Config c = derive_config();
+    VramBudget b;
+    std::vector<VramFacts> facts{ hand_facts(true) };
+    vram_experts_first(c, 20032 * MiB, 200 * MiB, &facts);
+    CHECK(!facts[0].lends);
+    CHECK_EQ(facts[0].kv_one, 1000 * MiB);
+    CHECK_EQ(facts[0].expert_floor, 5000 * MiB);
+    CHECK_OK(vram_budget_trial(c, facts, &b));
+    CHECK_EQ(b.kv, 1000 * MiB);
+    CHECK_EQ(b.experts, 9500 * MiB);
+}
+TEST(experts_first_asks_for_every_expert_and_the_least_cache_with_two_mib_over) {
+    constexpr int64_t MiB = 1 << 20;
+    const Config c = derive_config();
+    const auto fits = [&](int64_t all, int64_t least) {
+        std::vector<VramFacts> facts{ few_experts(true) };
+        vram_experts_first(c, all, least, &facts);
+        return facts[0].lends;
+    };
+    CHECK(fits(6032 * MiB, 4966 * MiB));
+    CHECK(!fits(6032 * MiB, 4966 * MiB + 1));
+    CHECK(!fits(6032 * MiB, -1));          /* a cache that could not be sized does not fit */
+    CHECK(!fits(11001 * MiB, 0));
+}
 TEST(the_prefill_stage_is_two_layers_of_what_the_card_leaves_off) {
     constexpr int64_t MiB = 1 << 20;
     {

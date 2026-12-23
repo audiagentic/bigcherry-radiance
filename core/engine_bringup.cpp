@@ -2876,6 +2876,32 @@ int Engine::plan() {
         if (cfg_.tower_resolved == TablePlacement::Ram)
             for (size_t i = 0; i < facts.size(); ++i)
                 facts[i].statics -= tower_pin_bytes(wfs[i], cfg_.embedding_resolved);
+        /* BC_RSC53: a lending cache whose size nobody stated, on ranks with equal experts, in a start bc-serve makes (it
+         * refits the pools afterwards). The least cache is one batch a session, or a stated max-model-len. */
+        if (bc_plan::mode() != bc_plan::Mode::none && !broker_ && cfg_.kv_cache_tokens <= 0 &&
+            cfg_.placement == "expert_tiered" && !facts.empty() && bc_kv_probes.size() == facts.size()) {
+            const int64_t MiB = int64_t{1} << 20;
+            const int64_t stated = cfg_.ctx_derived ? 0 : (int64_t)cfg_.max_ctx;
+            const int64_t tokens = std::min<int64_t>(
+                std::max<int64_t>((int64_t)cfg_.max_seqs * cfg_.max_tok, stated), (int64_t)cfg_.max_seqs * ctx);
+            int64_t all = 0, least = 0;
+            bool applies = tokens > 0;
+            for (size_t i = 0; i < facts.size(); ++i) {
+                applies = applies && facts[i].lends && wfs[i].experts > 0 && wfs[i].experts == wfs[0].experts;
+                all = std::max(all, cfg_.draft_expert_placement == "host"
+                                        ? expert_vram_floor_draft_hosted(wfs[i], 0)
+                                        : expert_vram_floor(wfs[i], 0));
+                const int64_t mib = bc_kv_probes[i]->pool_mib_for_tokens(tokens, facts[i].capacity / MiB);
+                least = mib < 0 || least < 0
+                            ? -1
+                            : std::max({least, mib * MiB, (facts[i].kv_fixed + MiB - 1) / MiB * MiB});
+            }
+            if (applies) {
+                vram_experts_first(cfg_, all, least, &facts);
+                kv_floor = 0;
+                for (const VramFacts& f : facts) kv_floor = std::max(kv_floor, f.kv_one);
+            }
+        }
         VramBudget vb;
         RAD_TRY(vram_budget_resolve(cfg_, facts, &vb));
         /* RSC42: what a derived length adds past the trained one comes only from VRAM nothing else wants. */

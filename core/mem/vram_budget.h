@@ -210,6 +210,24 @@ int vram_budget_resolve(Config& cfg, const std::vector<VramFacts>& per_rank, Vra
  * two programs before resolving one (Engine::plan's table placement). */
 int vram_budget_trial(const Config& cfg, const std::vector<VramFacts>& per_rank, VramBudget* out);
 
+/* BC_RSC53: experts first. `all` is one card's every expert with the mover's spare slots, `least` the smallest cache
+ * that will do (negative: it could not be sized). When both fit a card's elastic memory, the split keeps all experts on
+ * the cards and `least` is only the cache's minimum, so the cache takes the rest. When they do not, nothing is lent in
+ * the plan: the experts come first and the cache keeps its one session. 2 MiB: weights and cache round separately. */
+inline void vram_experts_first(const Config& cfg, int64_t all, int64_t least, std::vector<VramFacts>* facts) {
+    VramBudget trial;
+    if (vram_budget_trial(cfg, *facts, &trial) != RAD_OK) return;
+    const bool fit = least >= 0 && all <= trial.elastic && least <= trial.elastic - all - (int64_t{2} << 20);
+    for (VramFacts& f : *facts) {
+        if (fit) {
+            f.expert_floor = all;
+            f.kv_one = least;
+        } else {
+            f.lends = false;
+        }
+    }
+}
+
 /* Bytes a card must give this program, as vram_budget_resolve charges them: `need` holds the fixed
  * terms, the static weights, the experts the host pool cannot hold and one full-length sequence's
  * cache; `want` the whole expert plane and the cache at its ceiling instead. A fleet grants a
