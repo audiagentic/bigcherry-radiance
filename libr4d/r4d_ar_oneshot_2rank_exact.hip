@@ -1956,10 +1956,15 @@ long r4d_ar_ipc_alloc(long size, int finegrained, char* out_handle, int* out_len
   void* p = nullptr;
   if (finegrained) HIPOK(hipExtMallocWithFlags(&p, size, hipDeviceMallocFinegrained));
   else HIPOK(hipMalloc(&p, size));
-  HIPOK(hipMemset(p, 0, size));
-  // The zeroes must land before the pointer reaches a peer, or its first push or flag store could
-  // race the queued memset.
-  HIPOK(hipStreamSynchronize(nullptr));
+  try {  // BC_VTP14_N3_IPC_INIT: ownership passes to ArInst only on return.
+    HIPOK(hipMemset(p, 0, size));
+    // The zeroes must land before the pointer reaches a peer, or its first push or flag store could
+    // race the queued memset.
+    HIPOK(hipStreamSynchronize(nullptr));
+  } catch (...) {
+    (void)hipFree(p);
+    throw;
+  }
   if (out_handle && out_len) {
     hipIpcMemHandle_t h;
     if (hipIpcGetMemHandle(&h, p) == hipSuccess) {
