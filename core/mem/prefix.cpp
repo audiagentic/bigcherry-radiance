@@ -563,6 +563,7 @@ int PrefixCache::insert(uint64_t session,
     if (!enabled_) return RAD_OK;
     if (blocks.size() != groups_.size()) return RAD_E_INVAL;
     if (n_tokens > (int64_t)tokens.size()) return RAD_E_INVAL;
+    if (!early_owned_.empty() || !early_live_.empty()) early_join(session);
 
     const int64_t n_full = n_tokens / block_size_;
     if (n_full <= 0) return RAD_OK;
@@ -621,8 +622,11 @@ int PrefixCache::insert(uint64_t session,
      * above kept the cache's blocks, and `blocks` belongs to a sequence about to be freed; the
      * tiers would copy from blocks reassigned to another sequence. */
     if (tiers_ && demotable_) {
-        for (int64_t b = 0; b < n_full; ++b)
+        for (int64_t b = 0; b < n_full; ++b) {
+            /* Another request's, still publishing early: the tiers learn it when that one ends (early_join). */
+            if (entries[(size_t)b]->unlisted) continue;
             tiers_->note_used(hs[(size_t)b], entries[(size_t)b]->blocks, now, b);
+        }
     }
     /* The session index names no blocks, so it is kept with or without a host copy. */
     if (tiers_) tiers_->note_session(session, hs, n_tokens, now, label, lora_slot);
@@ -1748,6 +1752,7 @@ void PrefixCache::hold(uint64_t req, const std::vector<int32_t>& tokens,
 }
 
 void PrefixCache::release(uint64_t req) {
+    if (!early_owned_.empty() || !early_live_.empty()) early_join(req);
     auto it = holds_.find(req);
     if (it == holds_.end()) return;
     for (const BlockHash& h : it->second) {
