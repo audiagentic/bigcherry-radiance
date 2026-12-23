@@ -975,6 +975,18 @@ struct Geom {
     int     attn_world = 1;
     int     attn_rank  = 0;
     bool    attn_zero  = false;
+    /* BC_VTP14_N2_GEOM: --tp-ownership. `tp_owned_ok` is the plugin's opt-in, set before geom_from;
+     * `tp_owned` says a split is in force, and the own_* fields are this rank's first query head,
+     * KV head, feed-forward row and delta-net key/value heads, with the delta net's per-rank heads
+     * (own_gdn_k/v) and totals (own_gdn_k_all/v_all, 0 when the spec gives none) for the plugin to
+     * check (bc_own_linear_heads). own_kv_split / own_ff_split are every rank's KV heads and rows,
+     * for a drafter that follows the target's split. */
+    bool    tp_owned_ok  = false;
+    bool    tp_owned     = false;
+    int64_t own_q_lo = 0, own_kv_lo = 0, own_ff_lo = 0;
+    int64_t own_gdn_k_lo = 0, own_gdn_v_lo = 0, own_gdn_k = 0, own_gdn_v = 0;
+    int64_t own_gdn_k_all = 0, own_gdn_v_all = 0;
+    int64_t own_kv_split[MAX_RANKS] = {}, own_ff_split[MAX_RANKS] = {};
     int64_t n_ff       = 0;    /* per rank */
     int64_t n_ff_all   = 0;
     int64_t max_tok    = 0;
@@ -1436,6 +1448,72 @@ inline int64_t remainder_place(const Geom& g, int rank, int parity) {
     return nz + ((rank - parity) % aw + aw) % aw;
 }
 
+/* BC_VTP14_N2_SPEC (rad0018): --tp-ownership's split spec, `key=n,n,..;key=..`, one count a rank. The
+ * keys are q, kv, ffn, lk and lv (rad0018 README); any other key, a repeated key, an empty or
+ * non-numeric count, or more than MAX_RANKS counts is refused. `n` is the count read, -1 when the key
+ * is absent. */
+inline bool bc_own_spec_ok(const char* s) {
+    static const char* const keys[] = { "q", "kv", "ffn", "lk", "lv" };
+    for (const char* p = s; p; ) {
+        const char* e = std::strchr(p, ';');
+        const size_t len = e ? (size_t)(e - p) : std::strlen(p);
+        const char* eq = (const char*)std::memchr(p, '=', len);
+        if (!eq) return false;
+        bool known = false;
+        for (const char* k : keys)
+            if (std::strlen(k) == (size_t)(eq - p) && std::strncmp(p, k, (size_t)(eq - p)) == 0) known = true;
+        if (!known) return false;
+        p = e ? e + 1 : nullptr;
+    }
+    return true;
+}
+inline bool bc_own_spec_get(const char* s, const char* key, int64_t* out, int* n) {
+    *n = -1;
+    const size_t kl = std::strlen(key);
+    for (const char* p = s; p; ) {
+        const char* e = std::strchr(p, ';');
+        const char* end = e ? e : p + std::strlen(p);
+        if ((size_t)(end - p) > kl && std::strncmp(p, key, kl) == 0 && p[kl] == '=') {
+            if (*n >= 0) return false;
+            int cnt = 0;
+            for (const char* q = p + kl + 1; q < end; ) {
+                if (cnt == MAX_RANKS || *q < '0' || *q > '9') return false;
+                char* x = nullptr;
+                const long long v = std::strtoll(q, &x, 10);
+                if (x == q || x > end) return false;
+                out[cnt++] = (int64_t)v;
+                q = x;
+                if (q < end && (*q != ',' || ++q == end)) return false;
+            }
+            if (cnt == 0) return false;
+            *n = cnt;
+        }
+        p = e ? e + 1 : nullptr;
+    }
+    return true;
+}
+
+/* BC_VTP14_N2_LINEAR_HEADS (rad0018): a plugin with a delta net checks its heads against the spec's lk/lv
+ * shares: they must be given, sum to the container's key and value heads, and keep the container's
+ * value:key ratio on every rank (each rank's value heads whole groups of its own key heads). */
+inline int bc_own_linear_heads(const Geom& g, int64_t k_all, int64_t v_all, const char* who) {
+    if (g.own_gdn_k_all <= 0 || g.own_gdn_v_all <= 0) {
+        fprintf(stderr, "radiance: %s: --tp-ownership: this model has a delta net (%lld key / %lld value "
+                        "heads); give its split as lk=..;lv=..\n", who, (long long)k_all, (long long)v_all);
+        return RAD_E_INVAL;
+    }
+    if (k_all != g.own_gdn_k_all || v_all != g.own_gdn_v_all || k_all <= 0 || v_all % k_all ||
+        g.own_gdn_v != g.own_gdn_k * (v_all / k_all)) {
+        fprintf(stderr, "radiance: %s: --tp-ownership: lk/lv sum to %lld/%lld delta-net key/value heads with "
+                        "%lld/%lld on rank %d; the container has %lld/%lld, and each rank's value heads must "
+                        "be %lld a key head\n", who, (long long)g.own_gdn_k_all, (long long)g.own_gdn_v_all,
+                (long long)g.own_gdn_k, (long long)g.own_gdn_v, g.rank, (long long)k_all, (long long)v_all,
+                (long long)(k_all > 0 ? v_all / k_all : 0));
+        return RAD_E_SHAPE;
+    }
+    return RAD_OK;
+}
+
 /* Fills `g` from model metadata and the build context.
  *
  * `arch_splits_ff`: the plugin splits the feed-forward width itself (qwen4exp cuts routed expert
@@ -1510,6 +1588,91 @@ inline int geom_from(Geom& g, const RadModelMeta* m, const RadBuildCtx* c,
         fprintf(stderr, "radiance: container gives rms_eps=%g rope_theta=%g; both are required\n",
                 (double)g.eps, (double)g.theta);
         return RAD_E_INVAL;
+    }
+
+    /* BC_VTP14_N2_GEOM_OWNED: --tp-ownership SPEC replaces the even division below. Every share is
+     * checked against this model's own totals and this world; nothing about a model is assumed. */
+    if (c->tp_ownership && *c->tp_ownership) {
+        const char* spec = c->tp_ownership;
+        if (!g.tp_owned_ok) {
+            fprintf(stderr, "radiance: --tp-ownership %s: this architecture declares no ownership "
+                            "spans; it serves only the even split\n", spec);
+            return RAD_E_UNSUPPORTED;
+        }
+        if (c->calib_dir && *c->calib_dir) {
+            fprintf(stderr, "radiance: --tp-ownership: calibration taps assume the even split's "
+                            "global widths; record calibration without a split\n");
+            return RAD_E_UNSUPPORTED;
+        }
+        int64_t q[MAX_RANKS] = {}, kv[MAX_RANKS] = {}, ff[MAX_RANKS] = {}, lk[MAX_RANKS] = {}, lv[MAX_RANKS] = {};
+        int nq = -1, nkv = -1, nff = -1, nlk = -1, nlv = -1;
+        const int W = g.world;
+        const char* why = nullptr;
+        if (!bc_own_spec_ok(spec) || !bc_own_spec_get(spec, "q", q, &nq) ||
+            !bc_own_spec_get(spec, "kv", kv, &nkv) || !bc_own_spec_get(spec, "ffn", ff, &nff) ||
+            !bc_own_spec_get(spec, "lk", lk, &nlk) || !bc_own_spec_get(spec, "lv", lv, &nlv))
+            why = "it is not kv=..;ffn=..[;q=..][;lk=..;lv=..] with whole counts";
+        else if (W < 2 || nkv != W || nff != W || (nq >= 0 && nq != W) || (nlk >= 0) != (nlv >= 0) ||
+                 (nlk >= 0 && (nlk != W || nlv != W)))
+            why = "kv and ffn (and q, lk, lv when given) need one count a rank; lk and lv come together";
+        else if (g.n_head_kv_all <= 0 || g.n_head_all % g.n_head_kv_all)
+            why = "this model's query heads are not whole groups of its KV heads";
+        if (!why) {
+            const int64_t grp = g.n_head_all / g.n_head_kv_all;
+            int64_t sq = 0, skv = 0, sff = 0;
+            for (int i = 0; i < W && !why; ++i) {
+                if (nq < 0) q[i] = kv[i] * grp;
+                if (q[i] <= 0 || kv[i] <= 0 || ff[i] <= 0 || (nlk >= 0 && (lk[i] <= 0 || lv[i] <= 0)))
+                    why = "every share must be positive";
+                else if (q[i] != kv[i] * grp)
+                    why = "each rank's query heads must be whole groups of its own KV heads";
+                sq += q[i]; skv += kv[i]; sff += ff[i];
+            }
+            if (!why && (sq != g.n_head_all || skv != g.n_head_kv_all || sff != g.n_ff_all))
+                why = "the shares must sum to this model's query heads, KV heads and feed-forward rows";
+        }
+        if (why) {
+            fprintf(stderr, "radiance: --tp-ownership '%s': %s (this is world %d; the model has %lld query / "
+                            "%lld KV heads and %lld feed-forward rows)\n", spec, why, W,
+                    (long long)g.n_head_all, (long long)g.n_head_kv_all, (long long)g.n_ff_all);
+            return RAD_E_INVAL;
+        }
+        const int r = g.rank;
+        const auto first = [r](const int64_t* n) {  /* this rank's first head or row */
+            int64_t lo = 0;
+            for (int i = 0; i < r; ++i) lo += n[i];
+            return lo;
+        };
+        g.tp_owned   = true;
+        g.attn_world = g.world;
+        g.attn_rank  = r;
+        g.attn_zero  = false;
+        g.n_head     = q[r];
+        g.n_head_kv  = kv[r];
+        g.kv_off     = first(kv) * g.head_dim;
+        g.n_ff       = ff[r];
+        g.own_q_lo   = first(q);
+        g.own_kv_lo  = first(kv);
+        g.own_ff_lo  = first(ff);
+        for (int i = 0; i < W; ++i) {
+            g.own_kv_split[i] = kv[i];
+            g.own_ff_split[i] = ff[i];
+        }
+        if (nlk >= 0) {
+            g.own_gdn_k    = lk[r];
+            g.own_gdn_v    = lv[r];
+            g.own_gdn_k_lo = first(lk);
+            g.own_gdn_v_lo = first(lv);
+            g.own_gdn_k_all = g.own_gdn_v_all = 0;
+            for (int i = 0; i < W; ++i) {
+                g.own_gdn_k_all += lk[i];
+                g.own_gdn_v_all += lv[i];
+            }
+        }
+        g.n_vocab    = shard_extent(g.n_vocab_all, g.world, r);
+        g.vocab_off  = shard_begin (g.n_vocab_all, g.world, r);
+        if (g.n_vocab <= 0) return RAD_E_SHAPE;
+        return RAD_OK;
     }
 
     int s;
