@@ -1,0 +1,43 @@
+# The HC unit on gfx11. Upstream's balanced PF2 down projection (hc_down_pf2_bal_kernel<64>) spills 502 VGPRs on gfx1100 (1580
+# bytes of scratch a thread); the ordinary hc_down_pf2_kernel does not spill and upstream documents the two as bit-identical. Take
+# the ordinary one for every shape. Both builds of the unit (hc_read.hip and units/hc_pristine.hip) include the rewritten copy.
+@@ find 1
+    if (lr == 256 && (ntt == 16 || ntt == 17) && ncol <= 260) {
+@@ replace
+    if (false /* gfx11: hc_down_pf2_bal_kernel spills */) {
+@@ end
+/* gfx1100: the fused decode's inject projection keeps its own grid column (Radiance 2.10 folded it into
+ * tile 0 to save 4 workgroups on a 64-CU part); tile 0 then does the down dots and the projection in turn. */
+@@ find 1
+                           dim3((unsigned)(hcg_nt * hc), (unsigned)hcg_gy), dim3(kThreads),      \
+@@ replace
+                           dim3((unsigned)((hcg_nt + 1) * hc), (unsigned)hcg_gy), dim3(kThreads),      \
+@@ end
+@@ find 1
+    float P[8];
+#pragma unroll
+    for (int e = 0; e < 8; ++e) P[e] = 0.0f;
+    v8f D = {};
+@@ replace
+    if (t != ntd) {
+    float P[8];
+#pragma unroll
+    for (int e = 0; e < 8; ++e) P[e] = 0.0f;
+    v8f D = {};
+@@ end
+@@ find 1
+    const long pstride = (long)RG * kHcGTile;                 /* one stream's partials of a tile */
+@@ replace
+    }
+    const long pstride = (long)RG * kHcGTile;                 /* one stream's partials of a tile */
+@@ end
+@@ find 1
+    if (t == 0 && inj && injw) {
+@@ replace
+    if (t == ntd && inj && injw) {
+@@ end
+@@ find 1
+    if (t == 0 && inj && injw && tid < RG * hc) {
+@@ replace
+    if (t == ntd && inj && injw && tid < RG * hc) {
+@@ end

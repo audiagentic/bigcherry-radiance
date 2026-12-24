@@ -1,0 +1,308 @@
+# The WMMA prefill kernel of the any-window unit (r4d_attn_paged_window.hip), head_dim 128 with an int8 cache, on gfx11 WMMA directly (GLM11), byte-exact
+# against the shim form: each WMMA takes its sixteen values in the order the shim's operand conversion gives them and each product is added to the accumulator
+# afterwards. Only the conversions go: the K, Q and V operands are read whole from memory, P is rebuilt once a tile, and each accumulator is converted to the
+# gfx12 layout once. attn_native=0 launches the shim form.
+@@ find 1
+#include "rad_plugin.h"
+@@ replace
+#include "rad_plugin.h"
+#ifdef BC_WIN_NATIVE_LAUNCH
+#include "bc_engine_settings.h"
+#endif
+@@ end
+
+@@ find 1
+template <int HD, int GQA, int KV8>
+__global__ __launch_bounds__(kWThreads) void attn_wmma_kernel(AttnArgs A) {
+@@ replace
+#ifdef BC_WIN_NATIVE_LAUNCH
+/* sixteen 16-bit values in the order the shim's operand conversion gives a WMMA: 0-3, 8-11, 4-7, 12-15 (16-byte aligned source) */
+__device__ __forceinline__ bcg_u8 perm_row16_gfx11_bc(const void* p) {
+    typedef unsigned u8a __attribute__((ext_vector_type(8), aligned(16)));
+    const u8a v = *reinterpret_cast<const u8a*>(p);
+    bcg_u8 r;
+    r[0] = v[0]; r[1] = v[1]; r[2] = v[4]; r[3] = v[5];
+    r[4] = v[2]; r[5] = v[3]; r[6] = v[6]; r[7] = v[7];
+    return r;
+}
+#endif
+template <int HD, int GQA, int KV8, bool NAT = false>
+__global__ __launch_bounds__(kWThreads) void attn_wmma_kernel(AttnArgs A) {
+@@ end
+
+@@ find 1
+            qf[kc] = __builtin_bit_cast(win_v8s, w);
+        }
+    }
+@@ replace
+            qf[kc] = __builtin_bit_cast(win_v8s, w);
+        }
+    }
+#ifdef BC_WIN_NATIVE_LAUNCH
+    bcg_v16bf qn[NAT ? DQ / 16 : 1];                 /* the whole 16-dim B fragment, in the shim's k order */
+    if constexpr (NAT) {
+        const uint16_t* qp = A.q + (long long)(tok0 + (rval ? p : 0)) * A.q_rs +
+                             (long long)(kh * GQA + g) * A.q_hs + sl * DQ;
+#pragma unroll
+        for (int kc = 0; kc < DQ / 16; ++kc)
+            qn[kc] = rval ? __builtin_bit_cast(bcg_v16bf, perm_row16_gfx11_bc(qp + kc * 16)) : __builtin_bit_cast(bcg_v16bf, bcg_u8{});
+    }
+#endif
+@@ end
+
+@@ find 1
+            const unsigned char* ka = kb + n * KS + (sl * DQ + 8 * h) * 2;
+#pragma unroll
+            for (int kc = 0; kc < DQ / 16; ++kc)
+                sacc = wmma_bf16(__builtin_bit_cast(win_v8s, *(const uint4*)(ka + kc * 32)), qf[kc], sacc);
+@@ replace
+            const unsigned char* ka = kb + n * KS + (sl * DQ + 8 * h) * 2;
+#ifdef BC_WIN_NATIVE_LAUNCH
+            if constexpr (NAT) {
+                /* native operands, each product added afterwards, the accumulator converted once after the last one */
+                const unsigned char* row = kb + n * KS + sl * DQ * 2;
+                bcg_v8f acc11 = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+                const bcg_v8f zero = acc11;
+#pragma unroll
+                for (int kc = 0; kc < DQ / 16; ++kc)
+                    acc11 = acc11 + bcg_mma16_bf16(__builtin_bit_cast(bcg_v16bf, perm_row16_gfx11_bc(row + kc * 32)), qn[kc], zero);
+                sacc = __builtin_bit_cast(win_v8f, bcg_acc_11_to_12(acc11, (unsigned)lane));
+            } else
+#endif
+#pragma unroll
+            for (int kc = 0; kc < DQ / 16; ++kc)
+                sacc = wmma_bf16(__builtin_bit_cast(win_v8s, *(const uint4*)(ka + kc * 32)), qf[kc], sacc);
+@@ end
+
+@@ find 1
+#pragma unroll
+                for (int mc = 0; mc < DQ / 16; ++mc) oacc[mc] *= corr;
+            }
+#pragma unroll
+            for (int mc = 0; mc < DQ / 16; ++mc)
+                oacc[mc] = wmma_f16(__builtin_bit_cast(win_v8h, *(const uint4*)(va + mc * 16 * VS)), pf, oacc[mc]);
+@@ replace
+#pragma unroll
+                for (int mc = 0; mc < DQ / 16; ++mc) oacc[mc] *= corr;
+            }
+#ifdef BC_WIN_NATIVE_LAUNCH
+            if constexpr (NAT) {
+                /* oacc stays in the native layout until the epilogue: corr is the same in a lane and in lane ^ 16 */
+                bcg_v16h p11[KV8 == 3 ? HD / 32 : 1];
+#pragma unroll
+                for (int sg = 0; sg < (KV8 == 3 ? HD / 32 : 1); ++sg)
+                    p11[sg] = __builtin_bit_cast(bcg_v16h, bcg_frag_12_to_11(__builtin_bit_cast(bcg_u4, KV8 == 3 ? pfg[sg] : pf), (unsigned)lane));
+                const unsigned char* row = vb + (sl * DQ + n) * VS;
+                const bcg_v8f zero = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+#pragma unroll
+                for (int mc = 0; mc < DQ / 16; ++mc)
+                    oacc[mc] = __builtin_bit_cast(win_v8f, __builtin_bit_cast(bcg_v8f, oacc[mc]) +
+                               bcg_mma16_f16(__builtin_bit_cast(bcg_v16h, perm_row16_gfx11_bc(row + mc * 16 * VS)), p11[KV8 == 3 ? (sl * DQ + mc * 16) / 32 : 0], zero));
+            } else
+#endif
+#pragma unroll
+            for (int mc = 0; mc < DQ / 16; ++mc)
+                oacc[mc] = wmma_f16(__builtin_bit_cast(win_v8h, *(const uint4*)(va + mc * 16 * VS)),
+                                    KV8 == 3 ? pfg[(sl * DQ + mc * 16) / 32] : pf, oacc[mc]);
+@@ end
+
+@@ find 1
+    /* ---- out: the row's denominator is its two lanes' partial sums */
+@@ replace
+#ifdef BC_WIN_NATIVE_LAUNCH
+    if constexpr (NAT) {
+#pragma unroll
+        for (int mc = 0; mc < DQ / 16; ++mc)
+            oacc[mc] = __builtin_bit_cast(win_v8f, bcg_acc_11_to_12(__builtin_bit_cast(bcg_v8f, oacc[mc]), (unsigned)lane));
+    }
+#endif
+    /* ---- out: the row's denominator is its two lanes' partial sums */
+@@ end
+
+@@ find 1
+            R4D_KLAUNCH(R4D_KNAME(attn_wmma_kernel<HD, GQA, KV8>), dim3((unsigned)ntw, (unsigned)kvh, 1u),
+                       dim3(kWThreads), (hipStream_t)stream, W);
+@@ replace
+#ifdef BC_WIN_NATIVE_LAUNCH
+            if constexpr (HD == 128 && (KV8 == 2 || KV8 == 3)) {
+                if (bc_engine_settings_snapshot().attn_native) {
+                    R4D_KLAUNCH(R4D_KNAME(attn_wmma_kernel<HD, GQA, KV8, true>), dim3((unsigned)ntw, (unsigned)kvh, 1u),
+                               dim3(kWThreads), (hipStream_t)stream, W);
+                    return hipGetLastError() == hipSuccess ? RAD_OK : RAD_E_DEVICE;
+                }
+            }
+#endif
+            R4D_KLAUNCH(R4D_KNAME(attn_wmma_kernel<HD, GQA, KV8>), dim3((unsigned)ntw, (unsigned)kvh, 1u),
+                       dim3(kWThreads), (hipStream_t)stream, W);
+@@ end
+
+
+# GLM09: KV8 3, the packed 16/8 row (bf16_i8) at head_dim 128: bf16 K (256 bytes), int8 V (128), one f16 V scale per 32 values (8); 392 bytes a slot. K takes
+# the bf16 loads, V the int8 ones. A key has four V scales, so P is scaled once per 32-value group (one f16 P a group) before the V^T P^T multiply. No K scale.
+
+@@ find 1
+    constexpr int TAIL = KV8 == 2 ? 4 : 0;           /* the int8 cache's two f16 scales */
+    constexpr int KEY_BYTES = 2 * HD * ESZ + TAIL;   /* one slot: K then V (then the scales) */
+@@ replace
+    static_assert(KV8 != 3 || HD == 128, "the packed 16/8 window form is written for head_dim 128");
+    constexpr int TAIL = KV8 == 2 ? 4 : KV8 == 3 ? HD / 16 : 0;   /* the scales: int8's two f16, or 16/8's one f16 per 32 values */
+    constexpr int KEY_BYTES = KV8 == 3 ? 3 * HD + TAIL : 2 * HD * ESZ + TAIL;   /* one slot: K then V (then the scales) */
+@@ end
+
+@@ find 1
+                    if constexpr (EL == 2) lds2<KV8>(row, lane * 2, k);
+                    else                   lds4<KV8>(row, c * 128 + lane * 4, k);
+@@ replace
+                    if constexpr (EL == 2) lds2<KV8>(row, lane * 2, k);
+                    else                   lds4<KV8 == 3 ? 0 : KV8>(row, c * 128 + lane * 4, k);
+@@ end
+
+@@ find 1
+                        if constexpr (EL == 2) lds2<KV8>(row, HD + lane * 2, v);
+                        else                   lds4<KV8>(row, HD + c * 128 + lane * 4, v);
+#pragma unroll
+                        for (int e = 0; e < EL; ++e) o[i][c][e] = __builtin_fmaf(pv, v[e], o[i][c][e]);
+@@ replace
+                        float pvc = pv;
+                        if constexpr (KV8 == 3) {            /* V codes start at byte 2 * HD; this lane's four lie in one scale group */
+                            lds4<2>(row + HD, HD + c * 128 + lane * 4, v);
+                            pvc = pj * f16_at(row + 3 * HD + 2 * ((c * 128 + lane * 4) / 32));
+                        } else if constexpr (EL == 2) lds2<KV8>(row, HD + lane * 2, v);
+                        else                   lds4<KV8>(row, HD + c * 128 + lane * 4, v);
+#pragma unroll
+                        for (int e = 0; e < EL; ++e) o[i][c][e] = __builtin_fmaf(pvc, v[e], o[i][c][e]);
+@@ end
+
+@@ find 1
+    constexpr int CW = 16 / ESZ;                  /* cache elements one 16-byte load carries */
+    constexpr int NCH = HD / CW;                  /* such chunks a head */
+    constexpr int NKI = 16 * NCH;                 /* K items a tile: (key, chunk) */
+@@ replace
+    constexpr int CW = 16 / ESZ;                  /* cache elements one 16-byte load carries */
+    constexpr int NCH = HD / CW;                  /* such chunks a head */
+    constexpr int nchk_gfx11_bc = KV8 == 3 ? HD / 8 : NCH; /* K's chunks: 16/8 has bf16 K and int8 V */
+    constexpr int kvv_gfx11_bc = KV8 == 3 ? 2 : KV8;       /* V's byte form */
+    constexpr int NKI = 16 * nchk_gfx11_bc;                /* K items a tile: (key, chunk) */
+@@ end
+
+@@ find 1
+    static_assert(R % GQA == 0 && NS * G::RG == kWWaves, "rows must split over heads and waves");
+@@ replace
+    static_assert(R % GQA == 0 && NS * G::RG == kWWaves, "rows must split over heads and waves");
+    static_assert(KV8 != 3 || (HD == 128 && DQ % 32 == 0), "the packed 16/8 window form is written for head_dim 128; a WMMA chunk stays in one scale group");
+@@ end
+
+@@ find 1
+    constexpr int SLOT = 2 * HD * ESZ + (KV8 == 2 ? 4 : 0);
+@@ replace
+    constexpr int SLOT = KV8 == 3 ? 3 * HD + HD / 16 : 2 * HD * ESZ + (KV8 == 2 ? 4 : 0);
+@@ end
+
+@@ find 1
+    __shared__ unsigned s_sc[KV8 == 2 ? 16 : 1];  /* a key's scales: K's f16 low, V's high */
+@@ replace
+    __shared__ unsigned s_sc[KV8 == 2 ? 16 : KV8 == 3 ? 32 : 1];  /* a key's scales: K's f16 low, V's high; 16/8: two words of V's four */
+@@ end
+
+@@ find 1
+    unsigned psc = 0u;
+@@ replace
+    unsigned psc = 0u, psc2 = 0u;
+@@ end
+
+@@ find 2
+                const int key = idx / NCH, ch = idx - key * NCH;
+@@ replace
+                const int key = idx / nchk_gfx11_bc, ch = idx - key * nchk_gfx11_bc;
+@@ end
+
+@@ find 1
+            if (pre_ok && tid < 16) psc = *(const unsigned*)(base + tid * SLOT + 2 * HD);
+        }
+@@ replace
+            if (pre_ok && tid < 16) psc = *(const unsigned*)(base + tid * SLOT + 2 * HD);
+        }
+        if constexpr (KV8 == 3) {
+            psc = psc2 = 0u;
+            if (pre_ok && tid < 16) {
+                psc = *(const unsigned*)(base + tid * SLOT + 3 * HD);
+                psc2 = *(const unsigned*)(base + tid * SLOT + 3 * HD + 4);
+            }
+        }
+@@ end
+
+@@ find 1
+                const unsigned char* v0 = base + (2 * kp) * SLOT + HD * ESZ + ch * 16;
+@@ replace
+                const unsigned char* v0 = base + (2 * kp) * SLOT + (KV8 == 3 ? 2 * HD : HD * ESZ) + ch * 16;
+@@ end
+
+@@ find 1
+                if constexpr (KV8) {
+                    unsigned hb[16];
+@@ replace
+                if constexpr (KV8 == 1 || KV8 == 2) {
+                    unsigned hb[16];
+@@ end
+
+@@ find 1
+            if (tid < 16) s_sc[tid] = psc;
+        }
+@@ replace
+            if (tid < 16) s_sc[tid] = psc;
+        }
+        if constexpr (KV8 == 3) {
+            if (tid < 16) { s_sc[2 * tid] = psc; s_sc[2 * tid + 1] = psc2; }
+        }
+@@ end
+
+@@ find 1
+                        kv8x4<KV8>(ia[q], fa);
+                        kv8x4<KV8>(ib[q], fb);
+@@ replace
+                        kv8x4<kvv_gfx11_bc>(ia[q], fa);
+                        kv8x4<kvv_gfx11_bc>(ib[q], fb);
+@@ end
+
+@@ find 1
+        /* ---- O^T += V^T * P^T in f16: A = V^T rows (dim n of the chunk), keys 8h .. 8h + 7 */
+@@ replace
+        /* 16/8: a key's row of V codes enters at its probability times the V scale of its 32-value group, so one P per group */
+        win_v8h pfg[KV8 == 3 ? HD / 32 : 1];
+        if constexpr (KV8 == 3) {
+#pragma unroll
+            for (int sg = 0; sg < HD / 32; ++sg)
+#pragma unroll
+                for (int e = 0; e < 8; ++e) {
+                    /* a masked key's scale is whatever its slot holds: its zero stays zero */
+                    const float pe = (float)pf[e];
+                    const unsigned w = s_sc[2 * (8 * h + e) + (sg >> 1)];
+                    const float vs = (float)__builtin_bit_cast(_Float16, (unsigned short)((sg & 1) ? w >> 16 : w & 0xffffu));
+                    pfg[sg][e] = pe != 0.0f ? (_Float16)(pe * vs) : (_Float16)0.0f;
+                }
+        }
+        /* ---- O^T += V^T * P^T in f16: A = V^T rows (dim n of the chunk), keys 8h .. 8h + 7 */
+@@ end
+
+@@ find 1
+    constexpr int SLOT_E = 2 * HD + (KV8 == 2 ? 4 : 0);
+@@ replace
+    constexpr int SLOT_E = KV8 == 3 ? 3 * HD + HD / 16 : 2 * HD + (KV8 == 2 ? 4 : 0);
+@@ end
+
+@@ find 1
+    if (kv->dtype != (uint32_t)(KV8 ? RAD_I8 : RAD_BF16)) return RAD_E_DTYPE;
+@@ replace
+    if (kv->dtype != (uint32_t)(KV8 == 3 ? RAD_U8 : KV8 ? RAD_I8 : RAD_BF16)) return RAD_E_DTYPE;
+@@ end
+
+@@ find 1
+int64_t r4d_rad_attn_window_h512_scratch(const RadArgs*) { return r4d_win::scratch_need<512>(); }
+@@ replace
+int64_t r4d_rad_attn_window_h512_scratch(const RadArgs*) { return r4d_win::scratch_need<512>(); }
+
+#ifdef BC_WIN_NATIVE_LAUNCH
+/* GLM09: the packed 16/8 window row, Muse Glimmer's sliding layers (bigcherry's own row; the int8 row's scratch and shape rules) */
+int bc_rad_attn_window_h128_gqa16_b16i8(const RadArgs* a, RadStream s) { return r4d_win::launch_attn<128, 16, 3>(a, s); }
+#endif
+@@ end

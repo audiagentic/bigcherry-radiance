@@ -1,0 +1,31 @@
+--- core/mem/kvtier.cpp
++++ core/mem/kvtier.cpp
+@@ -276,6 +276,9 @@
+     if (!host_on() || max_entries <= 0) return;
+     std::lock_guard lk(mu_);
+     const size_t first = out->size();
++    /* A key can stand in the queue twice (forgotten and published again while it waited). */
++    std::unordered_set<BlockHash, BlockHashHash> taken;
++    std::vector<BlockHash> places;
+     while (!wb_q_.empty() && (int64_t)(out->size() - first) < max_entries) {
+         const BlockHash key = wb_q_.front();
+         wb_q_.pop_front();
+@@ -284,6 +287,8 @@
+         Rec& r = it->second;
+         r.queued = false;
+         if (!wants_copy(r)) continue;
++        places.push_back(key);
++        if (!taken.insert(key).second) continue;
+         TierJob j;
+         j.kind = TierJob::Kind::WriteBack;
+         j.key = key;
+@@ -350,7 +355,8 @@
+         }
+     }
+     /* Requeue at the front, in order, so the oldest is still copied first. */
+-    for (auto it = refused.rbegin(); it != refused.rend(); ++it) {
++    /* It is given back at its later place. */
++    for (auto it = places.rbegin(); it != places.rend(); ++it) {
+         if (!keep.count(*it)) continue;
+         auto ri = recs_.find(*it);
+         if (ri == recs_.end() || ri->second.queued) continue;

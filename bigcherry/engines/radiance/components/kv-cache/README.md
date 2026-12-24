@@ -1,0 +1,37 @@
+# Host KV cache methods
+
+Radiance owns slots, indexing and transfers. A [method](cache_method.h)
+advises the tier on writeback and reclaim. Compare the existing
+[copy-all](copy_all.cpp) and [overlap](overlap.cpp) policies before
+registering a new one in [the method registry](registry.cpp).
+
+Use the [feature report](../../../../docs/guides/RADIANCE_EXTENSIONS.md#trace-a-feature-from-implementation-to-run)
+to distinguish cache encoding, host capacity and prefix reuse. Test
+eviction, cancellation and correct resume with fixed model and placement.
+Use the [existing recorder](../recorder/README.md) for host tier counters.
+
+## Conversation policy under test
+
+The CPU test `bc_kv_conversation_order_test` calls `make_conversation()` directly.
+Serving still offers the registered methods only. The new method uses the overlap
+window. It assumes the tier supplies a safe ranked victim before it admits a
+departure into full RAM.
+
+Keep one [ConversationOrder](conversation_order.h) per tier under the scheduler
+lock. Record each row's last use together with the cumulative count of admissions
+at that instant. Use the same clock order for both. Only a hit beyond the shared
+stem marks a return. An absorbed or released row leaves the index. On a change
+in ownership, pending copies or checkpoint availability, recompute the safe cut
+for each affected row without advancing last use. Keep ineligible rows indexed
+with an absent cut so the newest return stays protected even while busy.
+
+A cut of zero retires the row. Release only its private suffix. Other rows still
+own their shared blocks and checkpoints. With no cut available, defer window
+refill or limit the incoming history to a usable prefix. Revalidate the suffix
+before applying the cut. Repeat the decision after each cut since ownership
+may have changed.
+
+The two candidate sets sort by last use. Returns older than one RAM turnover
+form a prefix of their set, so comparing its first eligible row with the oldest
+one-off accounts for expiry without reclassifying the tier. This assumes a
+constant capacity and monotone admission count over the index lifetime.

@@ -1,0 +1,291 @@
+device 0 gfx1100
+GU experts=128 top_k=8 N=1024 K=2048 (us per call, median of 12 batches x 50)
+M    routed      A us     A2 us    row us    row/A     A2/A equal     rel_l2    max_abs
+  arm A M=1: first launch
+  arm A M=1: first launch done, timing
+  arm row M=1: first launch
+  arm row M=1: first launch done, timing
+  arm A2 M=1: first launch
+  arm A2 M=1: first launch done, timing
+  arm gemv M=1: first launch
+  arm gemv M=1: first launch done, timing
+  arm stock M=1: first launch
+  arm stock M=1: first launch done, timing
+1         8     17.82     17.64     57.99    3.253    0.990   yes  0.000e+00  0.000e+00   gemv     16.81    0.943   yes   stock     61.28    3.438    no  3.233e-08
+  arm A M=2: first launch
+  arm A M=2: first launch done, timing
+  arm row M=2: first launch
+  arm row M=2: first launch done, timing
+  arm A2 M=2: first launch
+  arm A2 M=2: first launch done, timing
+  arm gemv M=2: first launch
+  arm gemv M=2: first launch done, timing
+  arm stock M=2: first launch
+  arm stock M=2: first launch done, timing
+2        16     27.75     27.39     64.88    2.338    0.987    no  7.560e-10  1.490e-08   gemv     26.22    0.945   yes   stock    120.09    4.328   yes  0.000e+00
+  arm A M=4: first launch
+  arm A M=4: first launch done, timing
+  arm row M=4: first launch
+  arm row M=4: first launch done, timing
+  arm A2 M=4: first launch
+  arm A2 M=4: first launch done, timing
+  arm gemv M=4: first launch
+  arm gemv M=4: first launch done, timing
+  arm stock M=4: first launch
+  arm stock M=4: first launch done, timing
+4        32     47.07     46.04     87.66    1.862    0.978    no  8.714e-06  2.441e-04   gemv     44.46    0.944   yes   stock    181.59    3.858    no  9.742e-06
+  arm A M=8: first launch
+  arm A M=8: first launch done, timing
+  arm row M=8: first launch
+  arm row M=8: first launch done, timing
+  arm A2 M=8: first launch
+  arm A2 M=8: first launch done, timing
+  arm gemv M=8: first launch
+  arm gemv M=8: first launch done, timing
+  arm stock M=8: first launch
+  arm stock M=8: first launch done, timing
+8        64     84.92     82.95    156.77    1.846    0.977    no  1.505e-05  4.883e-04   gemv     84.06    0.990   yes   stock    293.25    3.453    no  1.229e-05
+  arm A M=9: first launch
+  arm A M=9: first launch done, timing
+  arm row M=9: first launch
+  arm row M=9: first launch done, timing
+  arm A2 M=9: first launch
+  arm A2 M=9: first launch done, timing
+  arm gemv M=9: first launch
+  arm gemv M=9: first launch done, timing
+  arm stock M=9: first launch
+  arm stock M=9: first launch done, timing
+9        72     91.36     89.88    160.80    1.760    0.984    no  7.107e-07  3.052e-05   gemv     93.19    1.020   yes   stock    296.43    3.245    no  7.052e-07
+  arm A M=12: first launch
+  arm A M=12: first launch done, timing
+  arm row M=12: first launch
+  arm row M=12: first launch done, timing
+  arm A2 M=12: first launch
+  arm A2 M=12: first launch done, timing
+  arm gemv M=12: first launch
+  arm gemv M=12: first launch done, timing
+  arm stock M=12: first launch
+  arm stock M=12: first launch done, timing
+12       96    116.09    119.60    190.85    1.644    1.030    no  4.157e-06  1.221e-04   gemv    119.96    1.033   yes   stock    184.52    1.590    no  6.067e-06
+  arm A M=16: first launch
+  arm A M=16: first launch done, timing
+  arm row M=16: first launch
+  arm row M=16: first launch done, timing
+  arm A2 M=16: first launch
+  arm A2 M=16: first launch done, timing
+  arm gemv M=16: first launch
+  arm gemv M=16: first launch done, timing
+  arm stock M=16: first launch
+  arm stock M=16: first launch done, timing
+16      128    161.88    161.65    234.12    1.446    0.999    no  2.609e-06  1.221e-04   gemv    160.41    0.991   yes   stock    230.35    1.423    no  1.814e-05
+  arm A M=24: first launch
+  arm A M=24: first launch done, timing
+  arm row M=24: first launch
+  arm row M=24: first launch done, timing
+  arm A2 M=24: first launch
+  arm A2 M=24: first launch done, timing
+  arm gemv M=24: first launch
+  arm gemv M=24: first launch done, timing
+  arm stock M=24: first launch
+  arm stock M=24: first launch done, timing
+24      192    239.81    240.42    301.17    1.256    1.003    no  1.854e-05  9.766e-04   gemv    238.73    0.996   yes   stock    290.62    1.212    no  1.853e-05
+  arm A M=28: first launch
+  arm A M=28: first launch done, timing
+  arm row M=28: first launch
+  arm row M=28: first launch done, timing
+  arm A2 M=28: first launch
+  arm A2 M=28: first launch done, timing
+  arm gemv M=28: first launch
+  arm gemv M=28: first launch done, timing
+  arm stock M=28: first launch
+  arm stock M=28: first launch done, timing
+28      224    277.87    277.17    377.01    1.357    0.998    no  2.056e-05  9.766e-04   gemv    276.03    0.993   yes   stock    363.50    1.308    no  1.592e-05
+  arm A M=30: first launch
+  arm A M=30: first launch done, timing
+  arm row M=30: first launch
+  arm row M=30: first launch done, timing
+  arm A2 M=30: first launch
+  arm A2 M=30: first launch done, timing
+  arm gemv M=30: first launch
+  arm gemv M=30: first launch done, timing
+  arm stock M=30: first launch
+  arm stock M=30: first launch done, timing
+30      240    296.02    295.89    360.39    1.217    1.000    no  2.886e-05  1.953e-03   gemv    295.55    0.998   yes   stock    356.24    1.203    no  1.341e-05
+  arm A M=32: first launch
+  arm A M=32: first launch done, timing
+  arm row M=32: first launch
+  arm row M=32: first launch done, timing
+  arm A2 M=32: first launch
+  arm A2 M=32: first launch done, timing
+  arm gemv M=32: first launch
+  arm gemv M=32: first launch done, timing
+  arm stock M=32: first launch
+  arm stock M=32: first launch done, timing
+32      256    313.71    314.11    377.11    1.202    1.001    no  1.150e-05  4.883e-04   gemv    312.82    0.997   yes   stock    362.91    1.157    no  2.110e-05
+  arm A M=48: first launch
+  arm A M=48: first launch done, timing
+  arm row M=48: first launch
+  arm row M=48: first launch done, timing
+  arm A2 M=48: first launch
+  arm A2 M=48: first launch done, timing
+  arm gemv M=48: first launch
+  arm gemv M=48: first launch done, timing
+  arm stock M=48: first launch
+  arm stock M=48: first launch done, timing
+48      384    461.36    461.36    471.55    1.022    1.000    no  1.354e-05  9.766e-04   gemv    460.44    0.998   yes   stock    431.85    0.936    no  1.464e-05
+  arm A M=64: first launch
+  arm A M=64: first launch done, timing
+  arm row M=64: first launch
+  arm row M=64: first launch done, timing
+  arm A2 M=64: first launch
+  arm A2 M=64: first launch done, timing
+  arm gemv M=64: first launch
+  arm gemv M=64: first launch done, timing
+  arm stock M=64: first launch
+  arm stock M=64: first launch done, timing
+64      512    612.07    612.59    494.20    0.807    1.001    no  1.686e-05  9.766e-04   gemv    611.73    0.999   yes   stock    450.24    0.736    no  1.745e-05
+DN experts=128 top_k=8 N=1024 K=2048 (us per call, median of 12 batches x 50)
+M    routed      A us     A2 us    row us    row/A     A2/A equal     rel_l2    max_abs
+  arm A M=1: first launch
+  arm A M=1: first launch done, timing
+  arm row M=1: first launch
+  arm row M=1: first launch done, timing
+  arm A2 M=1: first launch
+  arm A2 M=1: first launch done, timing
+  arm gemv M=1: first launch
+  arm gemv M=1: first launch done, timing
+  arm stock M=1: first launch
+  arm stock M=1: first launch done, timing
+1         8     23.22     17.55     50.96    2.194    0.756    no  8.363e-09  1.192e-07   gemv     16.68    0.718   yes   stock    120.03    5.169   yes  0.000e+00
+  arm A M=2: first launch
+  arm A M=2: first launch done, timing
+  arm row M=2: first launch
+  arm row M=2: first launch done, timing
+  arm A2 M=2: first launch
+  arm A2 M=2: first launch done, timing
+  arm gemv M=2: first launch
+  arm gemv M=2: first launch done, timing
+  arm stock M=2: first launch
+  arm stock M=2: first launch done, timing
+2        16     26.35     26.84     61.73    2.343    1.019    no  4.881e-05  9.766e-04   gemv     25.83    0.980   yes   stock    171.48    6.508    no  4.881e-05
+  arm A M=4: first launch
+  arm A M=4: first launch done, timing
+  arm row M=4: first launch
+  arm row M=4: first launch done, timing
+  arm A2 M=4: first launch
+  arm A2 M=4: first launch done, timing
+  arm gemv M=4: first launch
+  arm gemv M=4: first launch done, timing
+  arm stock M=4: first launch
+  arm stock M=4: first launch done, timing
+4        32     45.29     45.92    100.19    2.212    1.014    no  3.540e-05  9.766e-04   gemv     46.47    1.026   yes   stock    288.05    6.360    no  3.434e-05
+  arm A M=8: first launch
+  arm A M=8: first launch done, timing
+  arm row M=8: first launch
+  arm row M=8: first launch done, timing
+  arm A2 M=8: first launch
+  arm A2 M=8: first launch done, timing
+  arm gemv M=8: first launch
+  arm gemv M=8: first launch done, timing
+  arm stock M=8: first launch
+  arm stock M=8: first launch done, timing
+8        64     88.63     85.79    157.32    1.775    0.968    no  5.161e-05  1.953e-03   gemv     86.41    0.975   yes   stock    466.84    5.267    no  5.020e-05
+  arm A M=9: first launch
+  arm A M=9: first launch done, timing
+  arm row M=9: first launch
+  arm row M=9: first launch done, timing
+  arm A2 M=9: first launch
+  arm A2 M=9: first launch done, timing
+  arm gemv M=9: first launch
+  arm gemv M=9: first launch done, timing
+  arm stock M=9: first launch
+  arm stock M=9: first launch done, timing
+9        72     95.49     94.82    160.05    1.676    0.993    no  1.587e-06  6.104e-05   gemv     94.49    0.989   yes   stock    524.79    5.496    no  2.276e-05
+  arm A M=12: first launch
+  arm A M=12: first launch done, timing
+  arm row M=12: first launch
+  arm row M=12: first launch done, timing
+  arm A2 M=12: first launch
+  arm A2 M=12: first launch done, timing
+  arm gemv M=12: first launch
+  arm gemv M=12: first launch done, timing
+  arm stock M=12: first launch
+  arm stock M=12: first launch done, timing
+12       96    120.28    121.25    174.25    1.449    1.008    no  6.273e-06  2.441e-04   gemv    120.24    1.000   yes   stock    592.52    4.926    no  8.256e-06
+  arm A M=16: first launch
+  arm A M=16: first launch done, timing
+  arm row M=16: first launch
+  arm row M=16: first launch done, timing
+  arm A2 M=16: first launch
+  arm A2 M=16: first launch done, timing
+  arm gemv M=16: first launch
+  arm gemv M=16: first launch done, timing
+  arm stock M=16: first launch
+  arm stock M=16: first launch done, timing
+16      128    161.14    160.47    235.72    1.463    0.996    no  2.228e-05  9.766e-04   gemv    158.77    0.985   yes   stock    720.64    4.472    no  1.999e-05
+  arm A M=24: first launch
+  arm A M=24: first launch done, timing
+  arm row M=24: first launch
+  arm row M=24: first launch done, timing
+  arm A2 M=24: first launch
+  arm A2 M=24: first launch done, timing
+  arm gemv M=24: first launch
+  arm gemv M=24: first launch done, timing
+  arm stock M=24: first launch
+  arm stock M=24: first launch done, timing
+24      192    240.16    239.86    297.75    1.240    0.999    no  3.584e-05  1.953e-03   gemv    239.66    0.998   yes   stock    896.40    3.733    no  4.566e-05
+  arm A M=28: first launch
+  arm A M=28: first launch done, timing
+  arm row M=28: first launch
+  arm row M=28: first launch done, timing
+  arm A2 M=28: first launch
+  arm A2 M=28: first launch done, timing
+  arm gemv M=28: first launch
+  arm gemv M=28: first launch done, timing
+  arm stock M=28: first launch
+  arm stock M=28: first launch done, timing
+28      224    277.69    276.72    351.52    1.266    0.997    no  2.009e-05  9.766e-04   gemv    276.37    0.995   yes   stock    322.83    1.163    no  2.088e-05
+  arm A M=30: first launch
+  arm A M=30: first launch done, timing
+  arm row M=30: first launch
+  arm row M=30: first launch done, timing
+  arm A2 M=30: first launch
+  arm A2 M=30: first launch done, timing
+  arm gemv M=30: first launch
+  arm gemv M=30: first launch done, timing
+  arm stock M=30: first launch
+  arm stock M=30: first launch done, timing
+30      240    295.76    295.39    348.80    1.179    0.999    no  2.059e-05  9.766e-04   gemv    295.08    0.998   yes   stock    320.44    1.083    no  2.131e-05
+  arm A M=32: first launch
+  arm A M=32: first launch done, timing
+  arm row M=32: first launch
+  arm row M=32: first launch done, timing
+  arm A2 M=32: first launch
+  arm A2 M=32: first launch done, timing
+  arm gemv M=32: first launch
+  arm gemv M=32: first launch done, timing
+  arm stock M=32: first launch
+  arm stock M=32: first launch done, timing
+32      256    313.37    313.55    393.13    1.255    1.001    no  1.967e-05  9.766e-04   gemv    313.28    1.000   yes   stock    340.06    1.085    no  1.404e-05
+  arm A M=48: first launch
+  arm A M=48: first launch done, timing
+  arm row M=48: first launch
+  arm row M=48: first launch done, timing
+  arm A2 M=48: first launch
+  arm A2 M=48: first launch done, timing
+  arm gemv M=48: first launch
+  arm gemv M=48: first launch done, timing
+  arm stock M=48: first launch
+  arm stock M=48: first launch done, timing
+48      384    462.22    461.63    474.22    1.026    0.999    no  3.441e-05  1.953e-03   gemv    461.13    0.998   yes   stock    400.25    0.866    no  3.625e-05
+  arm A M=64: first launch
+  arm A M=64: first launch done, timing
+  arm row M=64: first launch
+  arm row M=64: first launch done, timing
+  arm A2 M=64: first launch
+  arm A2 M=64: first launch done, timing
+  arm gemv M=64: first launch
+  arm gemv M=64: first launch done, timing
+  arm stock M=64: first launch
+  arm stock M=64: first launch done, timing
+64      512    614.07    613.89    532.77    0.868    1.000    no  2.919e-05  1.953e-03   gemv    613.43    0.999   yes   stock    407.91    0.664    no  3.529e-05

@@ -1,0 +1,298 @@
+# libr3 (VTP37 step 3a): the narrow 8-bit GEMM keeps its unguarded (`Full`) form when only the token count is ragged.
+#
+# libr4d instantiates `Full` only when N, K and the token count M are all whole tiles. `Full` drops three guards at
+# once: the weight-row guard, the K-segment guard and the token guard. At 17-31 tokens (6-8 decode streams at
+# speculation depth 3, nt = 2) M is ragged, so the kernel ran fully guarded, and on gfx1100 that costs more than doing
+# 32 tokens unguarded: 5120 x 5120 int8 100-103 us at M 17-31 against 83 us at M 32; 11264 x 5120 136-140 against
+# 125 (libr3 selftest --perfw8 --cold 256). Here the token guard is always kept (a scalar compare per staged row, per
+# scale and per output tile) and `Full` follows N and K alone, so a ragged token count no longer brings back the
+# weight-row and K guards. Output bits do not change: the same products are summed in the same order, and only rows
+# past M, which were never stored, are skipped.
+
+@@ find 1
+                            k_live && r < FN && (Full || (n0 + r) < nb));
+@@ replace
+                            k_live && r < FN && (n0 + r) < nb);   // libr3: the token guard always
+@@ end
+
+@@ find 1
+        return ((Full || tok < nb) && kb < nkb8) ? ((const float*)Sb)[(size_t)tok * sb_ld + kb]
+@@ replace
+        return (tok < nb && kb < nkb8) ? ((const float*)Sb)[(size_t)tok * sb_ld + kb]   // libr3
+@@ end
+
+@@ find 1
+                                        live && (Full || (n0 + r) < nb));
+@@ replace
+                                        live && (n0 + r) < nb);   // libr3: the token guard always
+@@ end
+
+
+
+@@ find 1
+            if (!Full && col >= nb) continue;
+@@ replace
+            if (col >= nb) continue;   // libr3: the token guard always
+@@ end
+
+@@ find 1
+    const bool full = ((uint32_t)N % fm == 0) && ((uint32_t)M % (nt * 16u) == 0) &&
+@@ replace
+    const bool full = ((uint32_t)N % fm == 0) &&   // libr3: tokens are always guarded, so M may be ragged
+@@ end
+
+# VTP37: keep the 256-K group's two 128-K WMMA units rolled for NT >= 2 on gfx1100.
+# Reduces the lifetime of weight/token prefetches across token tiles without changing
+# integer accumulation, scale folds or wave reduction. SB128 and NT1 keep full unrolling.
+@@ find 1
+#pragma unroll
+        for (uint32_t h_u = 0; h_u < kUG; ++h_u) {
+@@ replace
+#pragma unroll ((SB == 256u && NT >= 2u) ? 1u : kUG)  // libr3: SB256 multi-tile
+        for (uint32_t h_u = 0; h_u < kUG; ++h_u) {
+@@ end
+
+# Native gfx11 form of the K-parallel tiles' 128-K WMMA unit (gemm_i8_kpar_accum, gemm_i8_kpar2_accum and every kernel
+# built on them). Upstream 2.11 loads a token tile's 128 K as four 16-byte pieces a lane (the lower half-wave holds the
+# even 16-K steps whole, the upper the odd ones) and builds gfx12 B fragments with v_permlanex16; the compatibility layer
+# then moved both operands and the accumulator across lanes again for every WMMA.
+#   - B: each lane swaps its four dwords with its partner (v_permlanex16, as upstream) and so holds both steps' whole
+#     16-byte rows; the row is the gfx11 B operand in the k order bcg_bytes_12_to_11 gives the weight (k 0-3, 8-11, 4-7,
+#     12-15), a register reorder. No ds_bpermute for the activation.
+#   - A: the weight fragment (gfx12 tile order, as stored) goes through bcg_bytes_12_to_11.
+#   - the eight WMMAs of a 128-K unit sum in the gfx11 layout from zero; the sum moves to the gfx12 layout once and is
+#     added to the caller's accumulator (int32, exact, so a kRbBias start reads as upstream's). The 256-K group path
+#     keeps its sum in the gfx11 layout across the group (kpar_wmma11_128_gfx11_bc) and moves it once before the fold.
+@@ find 1
+/* Unpack four 16-byte activation loads (h=0 owns even 16-K steps, h=1 owns odd 16-K steps) into
+ * eight WMMA B fragments via four v_permlanex16 swaps, halving activation VMEM load instructions
+ * while keeping the exact same fragment register mapping. */
+__device__ __forceinline__ void kpar_unpack_b(const r4d_u32x4 (&v)[4], uint32_t h, i2v (&bf)[8]) {
+#pragma unroll
+    for (uint32_t p = 0u; p < 4u; ++p) {
+        const uint32_t s0 = h ? v[p][0] : v[p][2];
+        const uint32_t s1 = h ? v[p][1] : v[p][3];
+        const uint32_t r0 = r4d_xor_lane_u32<16>(s0);
+        const uint32_t r1 = r4d_xor_lane_u32<16>(s1);
+        bf[2u * p][0]      = (int)(h ? r0 : v[p][0]);
+        bf[2u * p][1]      = (int)(h ? r1 : v[p][1]);
+        bf[2u * p + 1u][0] = (int)(h ? v[p][2] : r0);
+        bf[2u * p + 1u][1] = (int)(h ? v[p][3] : r1);
+    }
+}
+
+__device__ __forceinline__ f8v kpar_wmma_128(const Stage8 (&a)[2], const r4d_u32x4 (&v)[4],
+                                             uint32_t h, f8v acc) {
+#pragma unroll
+    for (uint32_t p = 0u; p < 4u; ++p) {
+        const uint32_t s0 = h ? v[p][0] : v[p][2];
+        const uint32_t s1 = h ? v[p][1] : v[p][3];
+        const uint32_t r0 = r4d_xor_lane_u32<16>(s0);
+        const uint32_t r1 = r4d_xor_lane_u32<16>(s1);
+        i2v b0, b1;
+        b0[0] = (int)(h ? r0 : v[p][0]);
+        b0[1] = (int)(h ? r1 : v[p][1]);
+        b1[0] = (int)(h ? v[p][2] : r0);
+        b1[1] = (int)(h ? v[p][3] : r1);
+        acc = mma_i8(frag_of(a[p >> 1], (p & 1u) * 2u),      b0, acc);
+        acc = mma_i8(frag_of(a[p >> 1], (p & 1u) * 2u + 1u), b1, acc);
+    }
+    return acc;
+}
+@@ replace
+/* libr3 native (gfx11): the eight gfx11 B rows of a token tile's 128 K, row ks the whole 16-byte row of 16-K step ks
+ * in the k order bcg_bytes_12_to_11 gives the weight. h=0 lanes load the even steps, h=1 the odd ones; the partner's
+ * four dwords (v_permlanex16) supply the other step. */
+__device__ __forceinline__ void kpar_unpack_b(const r4d_u32x4 (&v)[4], uint32_t h, bcg_i4 (&bf)[8]) {
+#pragma unroll
+    for (uint32_t p = 0u; p < 4u; ++p) {
+        const bcg_i4 own = { (int)v[p][0], (int)v[p][2], (int)v[p][1], (int)v[p][3] };
+        const bcg_i4 oth = { (int)r4d_xor_lane_u32<16>(v[p][0]), (int)r4d_xor_lane_u32<16>(v[p][2]),
+                             (int)r4d_xor_lane_u32<16>(v[p][1]), (int)r4d_xor_lane_u32<16>(v[p][3]) };
+        bf[2u * p]      = h ? oth : own;
+        bf[2u * p + 1u] = h ? own : oth;
+    }
+}
+
+/* libr3 native: one 128-K unit, the sum in the gfx11 layout. */
+__device__ __forceinline__ bcg_i8 kpar_mma11_128_gfx11_bc(const Stage8 (&a)[2], const bcg_i4 (&bf)[8], bcg_i8 acc11) {
+    const unsigned lane = bcg_lane();
+#pragma unroll
+    for (uint32_t ks = 0u; ks < 8u; ++ks)
+        acc11 = __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(
+            true, bcg_bytes_12_to_11(__builtin_bit_cast(bcg_i2, frag_of(a[ks >> 2], ks & 3u)), lane),
+            true, bf[ks], acc11, false);
+    return acc11;
+}
+
+/* libr3 native: one 128-K unit added to a gfx12-layout accumulator. */
+__device__ __forceinline__ f8v kpar_mma_128_gfx11_bc(const Stage8 (&a)[2], const bcg_i4 (&bf)[8], f8v acc) {
+    const bcg_i8 s11 = kpar_mma11_128_gfx11_bc(a, bf, bcg_i8{0, 0, 0, 0, 0, 0, 0, 0});
+    return __builtin_bit_cast(f8v, __builtin_bit_cast(bcg_i8, acc) + bcg_acc_i32_11_to_12(s11, bcg_lane()));
+}
+
+__device__ __forceinline__ bcg_i8 kpar_wmma11_128_gfx11_bc(const Stage8 (&a)[2], const r4d_u32x4 (&v)[4],
+                                                  uint32_t h, bcg_i8 acc11) {
+    bcg_i4 bf[8];
+    kpar_unpack_b(v, h, bf);
+    return kpar_mma11_128_gfx11_bc(a, bf, acc11);
+}
+
+__device__ __forceinline__ f8v kpar_wmma_128(const Stage8 (&a)[2], const r4d_u32x4 (&v)[4],
+                                             uint32_t h, f8v acc) {
+    bcg_i4 bf[8];
+    kpar_unpack_b(v, h, bf);
+    return kpar_mma_128_gfx11_bc(a, bf, acc);
+}
+@@ end
+
+# The paired tile (kpar2) shares one B unpack across its two weight tiles; its WMMA loops use the native unit.
+@@ find 1
+            i2v bf[8];
+            kpar_unpack_b(bq[j & 1u], h, bf);
+            f8v r0 = rb_first<1>();
+#pragma unroll
+            for (uint32_t ks = 0u; ks < 8u; ++ks)
+                r0 = mma_i8(frag_of(a0[ks >> 2], ks & 3u), bf[ks], r0);
+@@ replace
+            bcg_i4 bf[8];
+            kpar_unpack_b(bq[j & 1u], h, bf);
+            const f8v r0 = kpar_mma_128_gfx11_bc(a0, bf, rb_first<1>());   // libr3 native
+@@ end
+
+@@ find 1
+            f8v r1 = rb_first<1>();
+#pragma unroll
+            for (uint32_t ks = 0u; ks < 8u; ++ks)
+                r1 = mma_i8(frag_of(a1[ks >> 2], ks & 3u), bf[ks], r1);
+@@ replace
+            const f8v r1 = kpar_mma_128_gfx11_bc(a1, bf, rb_first<1>());   // libr3 native
+@@ end
+
+@@ find 1
+            i2v bf[8];
+            kpar_unpack_b(bq[bj], h, bf);
+            f8v r0 = rb_first<1>();
+#pragma unroll
+            for (uint32_t ks = 0u; ks < 8u; ++ks)
+                r0 = mma_i8(frag_of(abuf[0][ks >> 2], ks & 3u), bf[ks], r0);
+@@ replace
+            bcg_i4 bf[8];
+            kpar_unpack_b(bq[bj], h, bf);
+            const f8v r0 = kpar_mma_128_gfx11_bc(abuf[0], bf, rb_first<1>());   // libr3 native
+@@ end
+
+@@ find 1
+            f8v r1 = rb_first<1>();
+#pragma unroll
+            for (uint32_t ks = 0u; ks < 8u; ++ks)
+                r1 = mma_i8(frag_of(abuf[1][ks >> 2], ks & 3u), bf[ks], r1);
+@@ replace
+            const f8v r1 = kpar_mma_128_gfx11_bc(abuf[1], bf, rb_first<1>());   // libr3 native
+@@ end
+
+# VTP37: the 256-K group keeps the iu8 sum in the gfx11 layout across its two 128-K units and converts once, before
+# upstream's scale fold.
+@@ find 1
+        f8v raw[NT];   /* int32 sums */
+#pragma unroll
+        for (uint32_t j = 0; j < NT; ++j) raw[j] = acc_zero();
+@@ replace
+        f8v raw[NT];   /* gfx12 layout for the scale fold */
+        bcg_i8 raw11[NT];   /* accumulate in the native gfx11 layout across this group */
+#pragma unroll
+        for (uint32_t j = 0; j < NT; ++j) raw11[j] = bcg_i8{0, 0, 0, 0, 0, 0, 0, 0};
+@@ end
+
+@@ find 1
+                raw[j] = kpar_wmma_128(ac, bq[j & 1u], h, raw[j]);
+@@ replace
+                raw11[j] = kpar_wmma11_128_gfx11_bc(ac, bq[j & 1u], h, raw11[j]);   // libr3 native
+@@ end
+
+@@ find 1
+#pragma unroll
+        for (uint32_t j = 0; j < NT; ++j) {
+            const float as = asc[j];
+@@ replace
+#pragma unroll
+        for (uint32_t j = 0; j < NT; ++j)
+            raw[j] = __builtin_bit_cast(f8v, bcg_acc_i32_11_to_12(raw11[j], lane));
+#pragma unroll
+        for (uint32_t j = 0; j < NT; ++j) {
+            const float as = asc[j];
+@@ end
+
+# K-parallel decode tiles: upstream 2.11 gives them an exact waves-per-EU (min = max), a VGPR cap sized on gfx1201. Through the
+# gfx11 compatibility forms the 256-K group kernels need more registers than that and spill on gfx1100 (68 to 240 VGPRs; kpar2 NT=2 48).
+# Keep upstream's figure as the upper bound and drop the lower one, as hc_read.hip does, so the compiler may use registers instead of
+# scratch. The launches, their grids and the arithmetic are upstream's.
+@@ find 2
+__global__ __launch_bounds__(KW * kWave) R4D_WAVES(kpar_waves(SB, NT, KW, SINGLE))
+@@ replace
+__global__ __launch_bounds__(KW * kWave) __attribute__((amdgpu_waves_per_eu(1, (kpar_waves(SB, NT, KW, SINGLE)))))
+@@ end
+@@ find 3
+__global__ __launch_bounds__(KW * kWave) R4D_WAVES(kpar2_waves(KW, NT))
+@@ replace
+__global__ __launch_bounds__(KW * kWave) __attribute__((amdgpu_waves_per_eu(1, (kpar2_waves(KW, NT)))))
+@@ end
+/* Group-256 decode with more token tiles than 128-K units a group (NT > kUG): the weight and token
+ * look-ahead rings do not fit the 256 VGPRs a wave can address and spill to scratch. Load each unit
+ * at the top of its own step there; the scale look-ahead stays. The boundary is the compiled
+ * kernel's: NT 1-2 fit with the look-ahead, NT 3-4 do not. */
+@@ find 1
+    constexpr uint32_t kBQ = NT > 1u ? 2u : 1u;
+    const uint32_t nunit = cols / kBlock;
+@@ replace
+    constexpr uint32_t kBQ = NT > 1u ? 2u : 1u;
+    constexpr bool kDropAhead_gfx11_bc = NT > kUG;
+    const uint32_t nunit = cols / kBlock;
+@@ end
+@@ find 1
+    if (kw_id < ngrp) {
+        aload(kw_id * kUG, ac);
+        qc = saload(kw_id);
+    }
+    if constexpr (CH::on) r4d_chain_wait_vec();
+    if (kw_id < ngrp) {
+        bload(0u, kw_id * kUG, bq[0]);
+@@ replace
+    if (kw_id < ngrp) {
+        if constexpr (!kDropAhead_gfx11_bc) aload(kw_id * kUG, ac);
+        qc = saload(kw_id);
+    }
+    if constexpr (CH::on) r4d_chain_wait_vec();
+    if (kw_id < ngrp) {
+        if constexpr (!kDropAhead_gfx11_bc) bload(0u, kw_id * kUG, bq[0]);
+@@ end
+@@ find 1
+            const uint32_t un = h_u + 1u < kUG ? u + 1u : (g + KW) * kUG;
+@@ replace
+            const uint32_t un = h_u + 1u < kUG ? u + 1u : (g + KW) * kUG;
+            if constexpr (kDropAhead_gfx11_bc) {
+                aload(u, ac);
+                bload(0u, u, bq[0]);
+            }
+@@ end
+@@ find 1
+                    if (un < nunit) {
+                        aload(un, an);
+@@ replace
+                    if (!kDropAhead_gfx11_bc && un < nunit) {
+                        aload(un, an);
+@@ end
+@@ find 1
+                    if (j + 1u == NT && un < nunit) bload(0u, un, bq[NT & 1u]);
+@@ replace
+                    if (!kDropAhead_gfx11_bc && j + 1u == NT && un < nunit) bload(0u, un, bq[NT & 1u]);
+@@ end
+
+# The launcher hands 49-64 tokens of a weight of 8192 rows and up to the narrow tile, a limit upstream measured on
+# gfx1201 at the 128 group. At IQ8R's 256 group on gfx1100 (N 14848, K 6656, per rank of a three-card Glimmer) that
+# step took about four times as long as the K-parallel one, which has no spills here: the 256 group stays K-parallel.
+@@ find 1
+    if (!split_pinned && M <= 64 && (M <= 48 || N < 8192) &&
+@@ replace
+    if (!split_pinned && M <= 64 && (wide || M <= 48 || N < 8192) &&
+@@ end

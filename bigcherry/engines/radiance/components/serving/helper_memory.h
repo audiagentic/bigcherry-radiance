@@ -1,0 +1,70 @@
+#pragma once
+// What each helper card really has for its expert arena, as the measuring helper reports it
+// (r3_moe_worker "card memory: N bytes free for the expert arena"). The derived budget (serving.cpp) counts only the
+// helper's own buffers against the card's reserve-mib; the plugin's scratch and the runtime can take more than that
+// reserve. One JSON object under the work root, "<layout>/helper<i>/<arch>": bytes. Every measuring start overwrites its
+// entries. A missing or unreadable file means nothing is recorded.
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <unistd.h>
+#include <nlohmann/json.hpp>
+
+namespace bc::serving::helper_memory {
+
+inline std::string key(const std::string& layout, size_t helper, const std::string& arch) {
+    return layout + "/helper" + std::to_string(helper) + "/" + arch;
+}
+
+inline nlohmann::json read(const std::filesystem::path& file) {
+    std::ifstream in(file);
+    auto records = in ? nlohmann::json::parse(in, nullptr, false) : nlohmann::json();
+    return records.is_object() ? records : nlohmann::json::object();
+}
+
+inline std::optional<uint64_t> recorded_room(const std::filesystem::path& file, const std::string& name) {
+    const auto records = read(file);
+    const auto it = records.find(name);
+    if (it == records.end() || !it->is_number_unsigned() || it->get<uint64_t>() == 0) return std::nullopt;
+    return it->get<uint64_t>();
+}
+
+// The derived budget, no larger than the recorded room.
+inline uint64_t capped_mib(uint64_t derived_mib, std::optional<uint64_t> room_bytes) {
+    const uint64_t room = room_bytes.value_or(0) >> 20;
+    return room && room < derived_mib ? room : derived_mib;
+}
+
+// The last report in a helper log; nothing when the helper did not get that far.
+inline std::optional<uint64_t> reported(const std::filesystem::path& log) {
+    std::ifstream in(log);
+    std::optional<uint64_t> room;
+    for (std::string line; std::getline(in, line);) {
+        unsigned long long n = 0;
+        if (std::sscanf(line.c_str(), "r3_moe_worker: card memory: %llu bytes free for the expert arena", &n) == 1)
+            room = n;
+    }
+    return room;
+}
+
+// Best effort: a record that cannot be written is measured again next time.
+inline void store(const std::filesystem::path& file, const std::string& name, uint64_t room_bytes) {
+    if (file.empty()) return;
+    auto records = read(file);
+    records[name] = room_bytes;
+    std::error_code error;
+    std::filesystem::create_directories(file.parent_path(), error);
+    const std::filesystem::path next = file.string() + "." + std::to_string(::getpid());
+    {
+        std::ofstream out(next, std::ios::trunc);
+        out << records.dump(2) << '\n';
+        if (!out) return;
+    }
+    std::filesystem::rename(next, file, error);
+}
+
+}  // namespace bc::serving::helper_memory

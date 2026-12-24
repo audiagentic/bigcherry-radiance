@@ -1,0 +1,26 @@
+# moe-remote: remote-MoE hand-off helper and mailbox plugin
+
+## Summary
+
+A separate `r3_moe_worker` process per helper card owns routed experts and computes their rows over a pinned-host mailbox with GPU-side signals. `libr3moe` is the engine-side plugin for the production `rad0002_moe_remote_handoff` hooks; `libr3` still owns the engine's kernel overrides.
+
+## Outcome
+
+The **engine hand-off patch** is validated in the Radiance production `serving-core` set; the component's individual settings retain their own states in `component.toml` (some are experimental/diagnostic rather than production defaults). See the [Flash-Next results](../../../../docs/reference/engines/radiance/models/qwen3.8-flash-next.md) for measured helper deployments.
+
+## Detail
+
+For live placement control, read [ADMISSION.md](ADMISSION.md): the per-step **admission ledger**, GPU consumption proof, safe lane/helper **drain**, placement quiescence and reopen, and same-placement **epoch cycles**. Draining gates admission and requires proof that the old placement has finished before a new epoch can begin; epoch cycles alone do **not** move expert ownership or migrate weights.
+
+`spec.experiment.placement.epoch_cycle_s` of the serving manifest (lab profile only) is **diagnostic-only**: absent (the default) disables periodic same-placement epoch cycles. A positive representable integer period in seconds exercises the drain/reopen protocol; it is not a normal serving policy or a live expert migration setting. See ADMISSION.md for semantics, limits and validation evidence.
+
+The helper receives its whole configuration as typed `HelperSettings` (`serving/v2/helper_settings.h`) on one inherited sealed descriptor (`r3_moe_worker --settings-fd FD --role helperN`; the owner computes them from the manifest it holds, `measuring` is a field): its strict reader refuses an unknown, missing or ill-typed member, a role that is not the process's own and an index outside the helper count before any GPU work. The lab scripts start one helper alone through `bc-serve helper-exec`. No helper `R3_*` environment variable is read; the one environment write is `GPU_MAX_HW_QUEUES`. The live placement policy is `spec.handoff.placement.live_policy`, the forced schedule `spec.experiment.placement.forced`. Setting descriptions and defaults are in `component.toml`. `R3_MOE_WORKER` enables the helper; `R3_MOE_WORKER_DEVICES` selects devices in the benchmark harness; `R3_MOE_WORKER_SHM` names the diagnostic shared-memory segment; `R3_MOE_WORKER_CPU` uses the CPU reference computation. Card-free component tests include `r3_moe_shm_test`, `r3_moe_backend_test`, `r3_moe_fp8_ref_test`, and the admission/epoch tests.
+
+Startup timing: each helper logs one `r3_moe_worker: bootstrap_stage_timing {json}` line when its bootstrap ends, before the `ready shm` line (`worker_bootstrap_timing.h`). Stages `map_wait` (waiting for the engine's layer map), `read` (buffered source-plane pread), `relayout` (CPU W4 relayout), `h2d` (synchronous per-plane copy), `table` (pointer tables), `layer_load` (the whole per-layer load, containing the four before it) and `seal`, each as `[bytes, calls, total_ns, max_ns]`, in `totals` and per layer. The engine logs one `libr3: layer_map_wait {json}` line (calls, total_ns, max_ns, per layer) with its first rank attach after the seal: its wait for helpers to consume the maps it publishes while declaring layers. Both are startup-only; nothing is timed on the decode path.
+
+## W4 expert rows
+
+The helper has no GEMM or GEMV kernel of its own for W4NL64 experts: every call goes through the card library's `moe_gemm_q` row. Each card's library carries
+an owned row over its stock row: libr2d-bc's `moe_gemm_w4a8_rows_bc` (gfx1030; Gemv, OutputLane and many-row forms), libr3d-bc's and libr4d-bc's
+`moe_gemm_w4a8_gemv_bc` (gfx1100, gfx1201). The streaming Gemv kernel is `moe_w4_gemv_rows.h`; the band of M a card runs it in is derived from the
+harness tables (`w4_gemv_bands/`, `tools/lab/radiance/w4_gemv_bands.py`). `r3_moe_worker --replay-sweep MODEL FILE...` replays captures in one process.
