@@ -1,0 +1,254 @@
+# moe-remote: the remote-MoE hand-off (RAD02, RCS04). The helper process r3_moe_worker computes routed experts for an engine
+# on another card family; libr3moe is the engine-side mailbox plugin (engine patch rad0002 declares the ops it fills). The
+# card types it runs on are engines/radiance/archs.yaml. Split from libr3.
+# Serving engine and handoff switches use typed manifest settings, not environment variables.
+schema = 1
+name = "moe-remote"
+engine = "radiance"
+# the cards the ENGINE itself serves (the build configures the engine for the union of the components targets); the helper and the mailbox plugin are built for
+# every card type in engines/radiance/archs.yaml (CMakeLists.txt)
+targets = ["gfx1100", "gfx1201"]
+built-against = "60883f8843138c6ba481adb0039cfbe724a920be"
+outputs = ["kernels/libr3moe.so", "helpers/libbc_moe_host.so", "helpers/r3_moe_worker"]
+
+# Built in the engine graph by native_build.cmake; no standalone ABI-only build.
+
+# Offline tests the bump gate builds and runs with ctest in the component's build tree.
+# Card-free tests, run by the pin-bump gate and PR CI (bigcherry component-tests). The GPU tests r3_route_compact_test
+# (RAD29) and r3_ticket_replay_test (RHP11) are registered with CTest, labelled gpu, and deliberately not declared: they
+# need a GPU, which the CI runner does not have, and run only under an explicit gpu lease. Any other registered test must
+# be declared here, or component-tests fails.
+[test]
+targets = ["r3_native_prequeue_contract_test", "r3_rank_launch_test", "r3_moe_mailbox_lifetime_test", "r3_moe_factory_bind_test", "r3_hook_identity_test", "r3_layer_map_wait_test", "r3_bootstrap_timing_test", "r3_helper_registration_test", "r3_hook_retire_test", "r3_generation_close_test", "r3_mailbox_trace_test", "r3_topology_v26_test", "r3_worker_topology_v26_test", "r3_v26_gpu_contract_test", "r3_moe_shm_test", "r3_moe_backend_test", "r3_worker_share_test", "r3_worker_heat_test", "r3_heat_source_test", "r3_policy_input_test", "r3_policy_live_test", "r3_policy_config_test", "r3_policy_driver_test", "r3_policy_effect_test", "r3_service_stats_test", "r3_policy_measure_test", "r3_policy_replay_test",
+           "r3_moe_epoch_test", "r3_combine_f16_test", "r3_combine_pool_test",
+           "r3_admission_ledger_test", "r3_mailbox_completion_test", "r3_owner_generation_test",
+           "r3_f3_route_contract_test", "r3_f3_completion_contract_test", "r3_f3_ticket_contract_test", "r3_f3_cancel_contract_test",
+           "r3_worker_slot_pool_test", "r3_worker_stop_cause_test", "r3_replay_bootstrap_test", "r3_combine_epoch_test",
+           "r3_forced_move_test", "r3_segment_version_test", "r3_helper_settings_test", "r3_helper_plugin_config_test", "r3_helper_plugin_set_test", "r3_policy_calibration_test", "r3_policy_derive_test", "r3_policy_probe_test", "r3_replay_memory_test", "r3_tp_exactly_once_test", "r3_worker_footprint_test", "r3_credited_heat_source_test", "r3_credited_heat_ring_test", "r3_native_helper_executor_iqr_test", "r3_native_helper_iqr_select_test", "r3_native_helper_iqr_declare_test", "r3_native_helper_mx_declare_test", "r3_native_helper_w4_declare_test", "r3_weight_footprint_test"]
+
+# Only active helper-side environment readers remain here. Engine-side
+# remote-MoE handoff, combine, telemetry, diagnostics and fuse-stage now
+# consume immutable typed v1 manifest fields (RSC11 S1).
+
+[setting.R3_MOE_WORKER_DEVICES]
+default = ""
+status = "experimental"
+summary = "harness-only: space-separated HIP device indices, one r3_moe_worker process each (e.g. \"0 1\"); the campaign adapter starts them before the server, sets R3_MOE_WORKER_INDEX and R3_MOE_WORKER_COUNT per helper, and stops them after it"
+
+[setting.R3_MOE_WORKER_LAYOUT]
+default = ""
+status = "experimental"
+summary = "harness-only: a named layout from the config's native YAML (`x-bigcherry` ranks, helpers and placement), resolved against the host's device inventory, instead of R3_MOE_WORKER_DEVICES. Settings the arm names itself win over what the layout and the card types imply (RAD23)"
+
+[setting.R3_MOE_WORKER_CPU]
+default = "0"
+status = "diagnostic"
+summary = "force the slice-2a fp32 host reference path instead of gfx1201 compute"
+manifest = "/spec/processes/helper_common/cpu/reference"
+
+[setting.R3_MOE_WORKER_MIB]
+default = "28672"
+status = "experimental"
+summary = "VRAM budget in MiB for cold full-expert units owned by the gfx1201 helper"
+manifest = "/spec/processes/helpers/[]/vram_budget_mib"
+
+[setting.R3_MOE_WORKER_PLUGINS]
+default = ""
+status = "experimental"
+summary = "the kernel libraries (under RADIANCE_HOME/kernels) this helper's card loads, comma separated in selection order (the first library with a matching row supplies it), e.g. libr4d-bc.so,libr4d.so; the last is the card's own library; required unless R3_MOE_WORKER_PLUGIN names a full path. Which files belong to which card type is engines/radiance/archs.yaml, set by the launcher and the harness (RAD23)"
+manifest = "/spec/processes/helpers/[]/plugins"
+
+[setting.R3_MOE_WORKER_FORMATS]
+default = ""
+status = "experimental"
+summary = "the expert weight formats this helper's card runs, comma separated (w4nl64, iq8r, iq2_xxs, iqr); required. Set from engines/radiance/archs.yaml by the launcher and the harness; a container whose format is not listed is refused before any expert is touched (RAD23)"
+manifest = "/spec/processes/helpers/[]/formats"
+
+[setting.R3_MOE_WORKER_MIBS]
+default = ""
+status = "experimental"
+summary = "VRAM budget in MiB of each helper, comma separated, one a helper (R3_MOE_WORKER_COUNT of them); empty gives every helper R3_MOE_WORKER_MIB. For helpers on cards of different sizes (RAD23)"
+manifest = "/spec/processes/helpers/[]/vram_budget_mib"
+
+[setting.R3_MOE_WORKER_PLACEMENT]
+default = "roundrobin"
+status = "experimental"
+summary = "how the heat ranking is dealt to the helpers: roundrobin (each takes its share, the default) or tail (helpers 0..N-2 take the ranking by R3_MOE_WORKER_SHARES up to their budgets and the last helper takes the coldest leftovers that fit its own budget) (RAD23)"
+activation = "r3_moe_worker: tail placement:"
+manifest = "/spec/handoff/placement/strategy"
+
+[setting.R3_MOE_WORKER_SHARES]
+default = ""
+status = "experimental"
+summary = "each helper's part of the expert ranking, comma separated non-negative weights one a helper (empty = equal); a weight of 0 gives a helper no experts (RAD23)"
+manifest = "/spec/processes/helpers/[]/share"
+
+[setting.R3_MOE_WORKER_ENGINE_RANKS]
+default = "2"
+status = "experimental"
+summary = "engine TP ranks the helper serves (RAD49): one request slot a (helper, rank); the helper always computes full expert width, and a layer's consumer rank (layer % ranks) publishes it and adds it once before the all-reduce"
+manifest = "/spec/processes/engine/scheduler/tp"
+
+[setting.R3_MOE_WORKER_COUNT]
+default = "1"
+status = "experimental"
+summary = "helpers sharing the segment: 2 = two XTX helpers behind a one-rank (R9700) engine, each owning half the candidates and serving its own rank slot"
+manifest = "/spec/processes/helpers"
+
+[setting.R3_MOE_WORKER_HEAT]
+default = ""
+status = "experimental"
+summary = "the expert heat file the owner map is planned from, with its declared form (handoff.heat_form): hot-first keys (max minus count) or raw counts. The hottest experts rank first for the helpers, or go to the engine when it reserves experts (RUM36)"
+manifest = "/spec/handoff/placement/heat_file"
+
+[setting.R3_MOE_WORKER_MOE_FORM]
+default = "0"
+status = "experimental"
+summary = "pin the helper's grouped MoE GEMM form (RAD06): 0 libr4d's choice by row count, 1 the 32-row prefill form, 2 the 16-row decode form (a helper's prefill rows are ~4.5 an owned expert)"
+activation = "r3_moe_worker: grouped MoE GEMM pinned to the"
+manifest = "/spec/processes/helper_common/kernels/moe_form"
+
+[setting.R3_MOE_WORKER_MOE_DOWN_TILE]
+default = ""
+status = "experimental"
+summary = "pin libr4d's down-projection tile in the helper (RAD06 gfx1100 sweep): 1 the 64/128-column tile, 2 the 256-column 16-wave tile; unset leaves libr4d's choice"
+activation = "r3_moe_worker: R3_MOE_WORKER_MOE_DOWN_TILE="
+manifest = "/spec/handoff/kernels/moe_down_tile"
+
+[setting.R3_MOE_WORKER_SPARSE_ACT]
+default = "1"
+status = "experimental"
+summary = "RAD23: on the large lane, a request copies only the activation rows the routes name (a row mask from the route list, then a masked copy) instead of every row; the activation read over the engine's mapped memory is ~1.5 ms of a 2048-row chunk on a card behind a PCIe 3.0 x4 link (3.57 GB/s measured), nearly all of the RX 6900 XT's fixed per-request floor. Exact: a row no route names is never read. 0 copies all rows"
+activation = "r3_moe_worker: R3_MOE_WORKER_SPARSE_ACT"
+manifest = "/spec/processes/helper_common/kernels/sparse_act"
+
+[setting.R3_MOE_WORKER_VECIO]
+default = "1"
+status = "validated"
+summary = "RAD06: the helper's activation copy (engine's mapped host memory into the lane) and result write (lane to mapped host memory) use 16-byte accesses instead of one byte and two bytes a thread; bit-identical, read per request; 0 keeps the scalar kernels"
+activation = "r3_moe_worker: R3_MOE_WORKER_VECIO on"
+evidence = ["docs/evidence/RAD06/R3_MOE_WORKER_VECIO.run.json"]
+manifest = "/spec/processes/helper_common/kernels/vecio"
+
+[setting.R3_MOE_WORKER_COMBINE_MIN_ROWS]
+default = "256"
+status = "experimental"
+summary = "RAD18: with R3_MOE_WORKER_COMBINE, the smallest large-lane step (rows) the helpers' rows are combined for; smaller steps keep the two-row merge"
+manifest = "/spec/processes/helper_common/combine/min_rows"
+
+[setting.R3_MOE_WORKER_COMBINE_THREADS]
+default = "8"
+status = "experimental"
+summary = "RAD18: with R3_MOE_WORKER_COMBINE, CPU threads in helper 0's combine pool (persistent, sleeping on futex words between steps; the calling thread is one of them)"
+manifest = "/spec/processes/helper_common/combine/threads"
+
+[setting.R3_MOE_WORKER_BALANCE]
+default = ""
+status = "evaluated"
+summary = "RAD06/RHP: with R3_MOE_WORKER_HEAT and two helpers, split the jointly owned experts between the helpers per layer by predicted cost (a layer waits for the slower helper) instead of alternating down the global heat ranking; the owned set is unchanged, only who owns which; deterministic so both helper processes compute the same map; offline prediction 3.5-5.6% of helper time (tools/lab/radiance/heat-placement/balance_score.py)"
+activation = "R3_MOE_WORKER_BALANCE: per-layer cost split"
+manifest = "/spec/processes/helper_common/placement/balance"
+
+[setting.R3_MOE_WORKER_BALANCE_SPEED]
+default = ""
+status = "evaluated"
+summary = "RAD06/RHP: with R3_MOE_WORKER_BALANCE, relative speeds of the two helpers as 's0,s1' (default 1,1); a helper's expert cost is divided by its speed, so a slower card takes less (helper 1 measured ~8-10% slower)"
+manifest = "/spec/processes/helper_common/placement/balance_speeds_milli"
+
+[setting.R3_MOE_WORKER_TRACE]
+default = ""
+status = "diagnostic"
+summary = "RAD06: every Nth finished request a helper lane prints its critical-path stamps as a TRACE line on stderr: the engine's local work between publish and wait (local_us), the engine's wait for this helper (wait_us) and the helper GPU's own request time (helper_gpu_us), each within one device's wall clock; the stamps are nine stores to the mapped request slot (five at publish, two in the engine's wait, two on the helper) and are always written, so this only enables the printing (compare an arm with R3_MOE_WORKER_TRACE=0 against the build without stamps for their cost); read with tools/lab/radiance/heat-placement/trace_report.py"
+activation = "TRACE,lane"
+manifest = "/spec/experiment/diagnostics/lanes/trace_level"
+
+[setting.R3_MOE_WORKER_POWER_SAVE]
+default = "1"
+status = "experimental"
+summary = "RAD20: helper GPU power save between inference bursts (default on). On: each small lane releases and drains its pre-queued GPU waits when a burst ends and the helper opens hardware queues only for the lanes it serves, so the helper GPU idles (~10 W on an XTX instead of ~95 W). 0: waits stay armed between bursts and a queue is opened for every protocol lane, keeping MES and the command processor awake for ~0.3% faster decode dispatch at ~85 W more per helper GPU at idle. Lane threads sleep on the burst futex either way"
+activation = "r3_moe_worker: R3_MOE_WORKER_POWER_SAVE"
+manifest = "/spec/processes/helper_common/runtime/power_save"
+
+[setting.R3_MOE_WORKER_PREQUEUE]
+default = "auto"
+status = "experimental"
+summary = "Native helper prequeue (ENG11): auto uses the device-side mailbox front and finish where the helper qualifies (a core built with the rad0102 device weight-table ownership patch, IQ8R or W4NL64 helpers with power save, no forced moves or placement policy); off never. RUM47 step B checked greedy tokens and cancellation on one static Qwen4 layout; managed DFlash2 throughput and live placement are outside that result."
+activation = "r3_moe_worker: native prequeue"
+manifest = "/spec/processes/helper_common/runtime/prequeue"
+
+[setting.R3_MOE_SWEEP_FAST]
+default = ""
+status = "diagnostic"
+summary = "RAD06 replay-sweep harness only: print a sum_abs checksum instead of running the CPU reference (r3_moe_worker --replay-sweep); never set while serving"
+activation = "sweep_sum layer"
+manifest = "/spec/experiment/diagnostics/kernels/sweep_fast"
+
+[setting.R3_MOE_WORKER_CAPTURE]
+default = ""
+status = "diagnostic"
+summary = "directory: the helper writes real large-lane requests (layer slot map, routes, bf16 activations) there for `r3_moe_worker --replay MODEL FILE` (RAD06 kernel tuning on real request shapes)"
+manifest = "/spec/experiment/diagnostics/lanes/capture_file"
+
+[setting.R3_MOE_WORKER_CAPTURE_EVERY]
+default = "37"
+status = "diagnostic"
+summary = "with R3_MOE_WORKER_CAPTURE: capture every Nth large-lane request"
+manifest = "/spec/experiment/diagnostics/lanes/capture_every"
+
+[setting.R3_MOE_WORKER_CAPTURE_MAX]
+default = "16"
+status = "diagnostic"
+summary = "with R3_MOE_WORKER_CAPTURE: at most this many request files"
+manifest = "/spec/experiment/diagnostics/lanes/capture_max"
+
+[setting.R3_MOE_WORKER_INDEX]
+default = "0"
+status = "experimental"
+summary = "this helper's index under R3_MOE_WORKER_COUNT: 0 creates the segment, 1 attaches to it"
+manifest = "/spec/processes/helpers/[]/role"
+
+[setting.R3_MOE_WORKER_SMALL_ROWS]
+default = "64"
+status = "experimental"
+summary = "helper small-lane size: steps up to this many rows run on GPU work the helper pre-queues at this fixed size (no host in the loop)"
+manifest = "/spec/handoff/transport/small_rows"
+
+[setting.R3_MOE_WORKER_SMALL_LANES]
+default = ""
+status = "experimental"
+summary = "RAD12: up to four ascending pre-queued small-lane sizes, e.g. 4,8,16,24; a step takes the first lane that fits its rows, else the large lane. Replaces the single R3_MOE_WORKER_SMALL_ROWS size when set. At three and four concurrent streams (12 and 16 rows with MTP) the 8-row lane sends the step to the large lane; a lane padded to 24 costs a 4-row step about 25%; the classes avoid both"
+activation = "r3_moe_worker: R3_MOE_WORKER_SMALL_LANES on"
+manifest = "/spec/processes/helper_common/lanes/small_lanes"
+
+[setting.R3_MOE_WORKER_PLUGIN]
+default = ""
+status = "diagnostic"
+summary = "override the kernel plugin the helper loads through the rad_plugin ABI (default: libr4d.so on gfx1201, libr3d-bc.so then libr3d.so on gfx1100)"
+manifest = "/spec/experiment/diagnostics/kernels/plugin_override"
+
+[setting.R3_MOE_WORKER_TEST_STOP_AT]
+default = ""
+status = "diagnostic"
+summary = "Test only (RAD24 kill test): <point>:<helper index> makes that helper stop itself with SIGSTOP at <point> so a test can SIGKILL it there. Points: park_drain (a small lane has flagged kParkDraining, before re-checking the burst). Never set in a real run"
+activation = "r3_moe_worker: test stop at"
+manifest = "/spec/experiment/diagnostics/lanes/test_stop_at"
+
+[setting.R3_MOE_WORKER_CPU_SET]
+default = "auto"
+status = "production"
+summary = "PWR03: auto pins the helper's small-lane threads (they wait on the GPU through every decode step) to the CPU's efficiency cores when the kernel reports them (cpu_capacity asymmetry, else the hybrid PMU's list) and changes nothing on a CPU without them; the large lane and the CPU combine pool stay on every core (pinning the whole process slowed prefill ~9% with combine on). all leaves every thread on every CPU. On the bench host (4 E-cores) CPU package power fell 77 -> 42 W in decode and 83 -> 52 W in prefill with unchanged speed (pwr03-ecore-ab.sh)"
+activation = "r3_moe_worker: R3_MOE_WORKER_CPU_SET auto - small lanes"
+manifest = "/spec/processes/helper_common/cpu/affinity"
+
+# Names crossing the Radiance build/runtime boundary. The core coupling gate
+# checks literals and source inventory; RUM02-07 own the eventual migration.
+[coupling]
+upstream-headers = ["r4d_plugin.h", "rad_abi.h", "rad_abi_layout.h", "rad_block_moe_q.h", "rad_build.h", "rad_device.h", "rad_encoding.h", "rad_format.h"]
+upstream-files = ["abi/rad_abi.h", "arch/common/rad_block_moe_q.h", "core/build/rad_build.h", "abi/rad_abi_layout.h", "abi/rad_device.h", "abi/rad_encoding.h", "abi/rad_format.h", "libr4d/CMakeLists.txt", "libr4d/r4d_fwht.h", "libr4d/r4d_plugin.h", "libr4d/r4d_q8.h"]
+upstream-source-globs = []
+patch-provided-files = []
+protocol-flags = ["--role", "--settings-fd"]
+owned-flags = ["--compare", "--describe", "--layer", "--replay", "--replay-sweep", "--rows", "--synthetic-protect"]
+runtime-env = ["GPU_MAX_HW_QUEUES", "R3_MOE_PROBE"]
+wire-constants = ["kernel-shared/mailbox/moe_remote_shm.h::kMagic = 0x31454f4d33485253", "kernel-shared/mailbox/moe_remote_shm.h::kVersion = 29", "kernel-shared/mailbox/moe_remote_shm.h::kPage = 4096", "kernel-shared/mailbox/moe_remote_shm.h::kMaxTopK = 16", "kernel-shared/mailbox/moe_remote_shm.h::kMaxRows = 4096", "kernel-shared/mailbox/moe_remote_shm.h::kMaxLayers = 128"]
+abi-version = 52

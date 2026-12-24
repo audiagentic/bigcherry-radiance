@@ -1,0 +1,114 @@
+# Calibration seeds for the serving resource plan (RSC03). Each entry is one parameter of a derivation rule in
+# serving.cpp, never a resolved budget: the rule turns it into MiB from the detected facts, the model's own sizes
+# (radiance --plan-memory) and the layout. A seed is fitted to the measurements named in its evidence; RHP12's
+# auto-calibration refits an entry by writing the same key, with a narrower match, to the calibration cache
+# (bc-serve --calibration FILE), which wins over a seed of equal or lesser specificity. Calibration fills only these
+# parameters: it never overrides a site hard cap or floor.
+#
+#   key       the rule parameter (calibration.<rule>.<parameter>)
+#   match     model (container model_name), layout and objective it applies to; an absent field matches any
+#   value     the parameter, in the unit the key names
+#   seeded    the date of the measurement it was fitted to
+#   evidence  the runs and readings, decode and prefill separately
+schema_version: 1
+entry:
+
+  # Host RAM reserve: what start-up leaves free after every planned consumer, max(floor_mib, ceil(total_fraction_ppm x
+  # MemTotal / 1000000)). Fractions are integer ppm, as in the serving manifest v1 (a value is an integer, a string or a boolean).
+  - key: "calibration.host_reserve.floor_mib"
+    value: 4096
+    seeded: "2026-11-02"
+    evidence: "run kv-tier/host-pool2 on flashnext-4gpu (91 GiB host): host pool 9 GiB + host KV tier 12 GiB left 4 GiB available and served (post-fill prefill 1,901 -> 3,165 tok/s, KV-loan collapse avoided); a 32 GiB tier with the n-gram table on disk left 0 GiB available, refused"
+
+  - key: "calibration.host_reserve.total_fraction_ppm"
+    value: 50000
+    seeded: "2026-11-02"
+    evidence: "the 4 GiB that served on a 91 GiB host is 4.4% of MemTotal; 5% scales that margin to larger hosts"
+
+  # Engine KV backing floor (ppm): the share of the KV ceiling (max_sessions x max_context) the engine card's KV must back before it keeps
+  # experts local. Latency keeps experts engine-local down to this floor; what does not fit still goes to the tail before
+  # the host pool. Throughput takes no floor: it keeps no experts local while the tail has room.
+  - key: "calibration.kv_backing_floor.fraction_ppm"
+    match: {layout: "flashnext-4gpu", objective: "latency"}
+    value: 500000
+    seeded: "2026-11-02"
+    evidence: "run tail-size on flashnext-4gpu, tail 4/8/14 GiB: KV backing 53/64/71% of 8 x 262144; 6-stream decode 364/361/354 tok/s; short-prompt TTFT 1.36/1.67/2.18 s; 219K prefill 3,389/3,464/3,591 tok/s; 8-session prefill 2,422/2,520/3,028 tok/s (no tail, run rad42-fix: 2,452); latency takes the smallest tail point, about 50%"
+
+  - key: "calibration.kv_backing_floor.fraction_ppm"
+    match: {layout: "flashnext-4gpu", objective: "balanced"}
+    value: 600000
+    seeded: "2026-11-02"
+    evidence: "run tail-size on flashnext-4gpu: the 8 GiB tail point (64% backing) keeps decode within 1% of the smallest tail (361 vs 364 tok/s) and TTFT at 1.67 s, with 8-session prefill +4% (2,520 vs 2,422 tok/s); balanced takes about 60%"
+
+  # Checkpoint store share: how host RAM left after every fixed consumer and the reserve is split between the host KV tier
+  # and the engine's checkpoint store. "tier_first" gives the tier its target (calibration.host_kv_tier.target_mib) first and
+  # the store the remainder, between its floor and the checkpoint policy's want, as the engine's own auto-size does;
+  # "want" plans the store's want first and the tier the rest; "floor" plans only the floor. Explain shows want and floor
+  # whichever applies, so the trade-off stays visible.
+  # Refit criterion: RHP12's retained-session cohort (step time and prefix resume after a long fill) decides whether to move
+  # toward "want".
+  - key: "calibration.checkpoint_share"
+    value: "tier_first"
+    seeded: "2026-11-02"
+    evidence: "reproduces today's launch (no regression): with the 9 GiB host pool and the 12 GiB host KV tier the engine auto-sized 43 snapshots of 112.48 MiB (4.72 GiB) of a want of 72 (9 a sequence for 8 x 262144 at a 4096 interval), the tier having been placed first (run rsc03-plan step 2, 2026-11-02); with the tier off it sized all 72 (7.91 GiB, run host-pool); planning the want first would itself change today's behaviour"
+
+  # The host KV tier's target under checkpoint_share = tier_first: finished sessions' KV kept in pinned host memory.
+  - key: "calibration.host_kv_tier.target_mib"
+    match: {layout: "flashnext-4gpu"}
+    value: 12288
+    seeded: "2026-11-02"
+    evidence: "today's launch (HOST_KV_MIB=12288): the 9 GiB pool plus a 12 GiB tier took post-fill prefill from 1,901 to 3,165 tok/s (the KV-loan collapse avoided), and 6-stream decode after an ~1M-token session fill from 52.8 to 46.9 ms a step, with the n-gram table kept in RAM; a 32 GiB tier (n-gram table on disk) left 0 GiB free and is refused by the reserve"
+
+  # Host ledger margin: memory the ledger leaves unplanned beyond the reserve, so what the host loses between the manifest being
+  # written and the engine's own host-room check (page cache, swap, other users) does not stop the start or starve the run.
+  - key: "calibration.host_ledger_margin.mib"
+    value: 1024
+    seeded: "2026-11-06"
+    evidence: "RSC08 S3 hardware gate on the Flash-Next layout (runs/rsc08-s3-gate): with the helpers' and the engine's start-up memory counted, the host still lost 273 and about 280 MiB between the manifest write and the engine's own host-room check in three of four starts; one start planned to 75 MiB spare fell 205 MiB short at that check and stopped. 1024 MiB is about 3.6 x the largest observed unexplained loss, chosen as a safety ratio (a judgement, not a derivation); the refit replaces it (RSC03: a start that fails the engine's host-room check stores its observed shortfall with the cache entry and retries once with the margin raised to it)"
+
+  # RHP16: service objectives in measured units, never a guessed time/byte threshold.
+  # A transaction may consume two measured effect windows: copying and settling.
+  - key: "calibration.live_policy.transaction_effect_windows"
+    value: 2
+    seeded: "2026-11-05"
+    evidence: "RHP16 service objective: one measured effect window for copying, one for settling"
+
+  # Tolerate one false reversion per one hundred empirical quiet comparisons.
+  - key: "calibration.live_policy.false_revert_rate_ppm"
+    value: 10000
+    seeded: "2026-11-05"
+    evidence: "RHP16 service objective: false revert in 1 percent of quiet comparisons; match a measured empirical noise quantile"
+
+  # While no calibration record exists for a layout the helper calibrates the policy from the live heat. The heat file is
+  # rewritten once per period; a probe accepts a heat observation up to (1 + this many) periods old, so that many missed
+  # writes are tolerated before the feed counts as stale.
+  - key: "calibration.live_policy.calibration_missed_heat_writes"
+    value: 1
+    seeded: "2026-11-22"
+    evidence: "RHP16 calibration: one missed heat write tolerated before the feed is stale (declared objective, not measured)"
+
+  # A --calibration TOML cache may contain [[live_policy_record]] entries with
+  # plan_cache_key, layout, objective, seeded, evidence, the measured fields
+  # in live_policy.cpp, optional abort_quiescent_ns, and an optional 'absent'
+  # inline table of measurement-name -> explicit unmeasured reason. The lab helper
+  # emits a JSON evidence line; the running bc-serve session validates and atomically
+  # appends the TOML record. Partial records never enable production live policy.
+
+  # Helper combine threads: the ceiling of the pool that adds every helper's rows on helper 0. bc-serve resolves
+  # helper.combine_threads as min(this, the CPUs in its affinity set) unless a layer sets it, and refuses an explicit value
+  # above that count.
+  - key: "calibration.combine_threads.max"
+    value: 8
+    seeded: "2026-11-20"
+    evidence: "run eng05-combine-threads (flashnext-4gpu, helper.combine_threads 2/4/8/12/16, two launches each, placement policy off, 20-CPU host): the helper's own combine stage costs 922/926 us a step at 2 threads, 707/687 at 4, 588/571 at 8, 591/591 at 12 and 671/750 at 16, so the knee is 8 (no gain at 12, worse at 16); decode step time does not move with it (1 stream 25.74-25.87 ms across all ten launches, 6 streams and 8 sessions within +-1.2 ms with no trend), so the combine is off the step's critical path and 8 is the cheapest point on the plateau"
+
+  # The tail helper's share of its derived budget (parts per million): the largest the slowest head can keep pace with. The
+  # rule (serving/tail_budget.h) turns fitted per-card service times into this when they are present
+  # (calibration.helper.<arch>.service_fixed_us, .service_ns_per_route, with calibration.helper_tail.window_tail_routes and
+  # .window_head_routes; the helper prints the fit at exit); this entry is the measured share for a layout whose own fits are
+  # not recorded. A layout with neither keeps the tail's full budget. An explicit budget-mib on the tail group overrides both.
+  - key: "calibration.helper_tail.budget_fraction_ppm"
+    match: {layout: "flashnext-4gpu"}
+    value: 250000
+    seeded: "2026-12-16"
+    evidence: "flashnext-4gpu release 2090.25.0, one fresh plan per tail budget, cold 27K prompt twice, single-stream decode, eight streams. Tail owns 100% (4,941 experts, 11.66 GiB) / 75% / 50% / 25% (1,235, 2.92 GiB) / 10% (494, 1.17 GiB): cold TTFT 9.25,9.11 / 8.38,8.61 / 7.67,7.64 / 7.17,7.10 / 7.10,7.04 s; decode step 24.0 / 23.55 / 23.26 / 23.19 / 22.98 ms; eight streams 214-218 / 221 / 228 / 242 / 240 tok/s. The tail was the slowest helper in 81% of prefill layer-chunks and 73% of decode layers at 100%. The knee is 25%: TTFT -23%, decode step -3.4%, eight streams +11%; below it flat. Host pool grew 5.85 -> 14.59 GiB at 25%, slab slots 1,049 -> 575 at 10%"

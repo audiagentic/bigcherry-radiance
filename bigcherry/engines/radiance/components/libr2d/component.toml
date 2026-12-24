@@ -1,0 +1,20 @@
+# Pinned upstream RDNA2 kernels, built unchanged for the gfx1030 helper.
+schema = 1
+name = "libr2d"
+engine = "radiance"
+targets = ["gfx1030"]
+built-against = "60883f8843138c6ba481adb0039cfbe724a920be"
+outputs = ["kernels/libr2d.so", "kernels/libgeneric_gfx1030.so"]
+
+[build]
+configure = { RADIANCE_SRC = "{engine_source}" }
+
+[coupling]
+upstream-headers = ["rad_abi.h"]
+upstream-files = ["abi/rad_abi.h", "libr2d/CMakeLists.txt", "libgeneric/gen_rows.cpp"]
+upstream-source-globs = ["libr2d/*", "libgeneric/*"]
+patch-provided-files = []
+protocol-flags = []
+owned-flags = []
+runtime-env = []
+abi-version = 52

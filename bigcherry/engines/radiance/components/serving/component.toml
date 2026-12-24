@@ -1,0 +1,27 @@
+# CPU-only serving configuration (RSC01).
+schema = 1
+name = "serving"
+engine = "radiance"
+# Existing engine targets; this component itself has no GPU code.
+targets = ["gfx1100", "gfx1201"]
+built-against = "60883f8843138c6ba481adb0039cfbe724a920be"
+outputs = ["bin/bc-serve", "bin/bc-release", "data/archs.yaml", "data/calibration.yaml", "data/helper_profile.yaml"]
+
+[build]
+configure = { RADIANCE_SRC = "{engine_source}" }
+
+[test]
+targets = ["bc_lab_trace_experiment_test", "bc_limits_test", "bc_session_host_start_test", "bc_feature_state_test", "bc_helper_vram_test", "bc_yaml_reader_test", "bc_data_files_test", "bc_expert_split_test", "bc_config_init_test", "bc_engine_identity_test", "bc_serving_test", "bc_session_test_part1", "bc_session_test_part2", "bc_session_test_part3", "bc_session_test_part4", "bc_contract_identity_test", "bc_session_guards_test", "bc_stored_manifest_cache_test", "bc_session_stored_test", "bc_stored_manifest_test", "bc_records_migrate_test", "bc_manifest_power_test", "bc_resources_parity_test", "bc_session_callback_guard", "bc_power_transaction_test", "bc_callback_boundary_abi_test", "bc_callback_boundary_cpp17_test", "bc_live_policy_test", "bc_live_policy_ingest_test", "bc_live_policy_migrate_test", "bc_calibration_watch_test", "bc_calibration_status_test", "bc_tail_budget_test", "bc_context_limit_test", "bc_helper_memory_test", "bc_jcs_test", "bc_contract_test", "bc_contract_check", "bc_s5_refusal_test", "bc_experts_test", "bc_owner_map_test", "bc_learned_placement_test", "bc_v2_s8_test", "bc_v2_p1_test", "bc_v2_p1_live_test", "bc_v2_p1_producer_test", "bc_v2_native_measurement_test", "bc_v2_runtime_receipt_test", "bc_v2_runtime_receipt_live_test", "bc_release_install_test", "bc_serving_v3_wire_test", "bc_serving_v3_writer_test", "bc_owner_plan_layouts_test"]
+
+# Names crossing the Radiance build/runtime boundary. The core coupling gate
+# checks literals and source inventory; RUM02-07 own the eventual migration.
+[coupling]
+upstream-headers = ["rad_abi.h", "rad_encoding.h", "rad_format.h", "rad_types.h"]
+upstream-files = ["abi/rad_abi.h", "abi/rad_encoding.h", "abi/rad_format.h", "abi/rad_types.h"]
+upstream-source-globs = []
+patch-provided-files = []
+protocol-flags = ["--bc-admission-fd", "--bc-heat-launch-nonce", "--bc-step-phase-dir", "--manifest", "--measuring", "--plan-memory", "--plan-memory-ranks", "--role", "--settings-fd"]
+owned-flags = ["--allow-downgrade", "--allow-power-apply", "--apply", "--root", "--prefix-cache-save", "--autodiagnose", "--bc-inspect-native-config", "--bc-profile-fd", "--behaviour", "--calib-corpus", "--calib-dir", "--calib-layers", "--calibration", "--calibration-store", "--calibration-records", "--config", "--configs", "--detect", "--diagnose", "--diagnose-baseline", "--diagnose-concurrency", "--diagnose-corpus", "--diagnose-prefill", "--diagnose-runs", "--diagnose-tokens", "--draft-hybrid", "--dry-run", "--engine-binary", "--expected-dev", "--expected-ino", "--expected-manifest-digest", "--explain", "--help", "--json", "--kld-corpus", "--kld-lora", "--kld-lora-sources", "--kld-out", "--kld-record", "--kld-ref", "--kld-top", "--lab-experiment", "--layouts-from", "--list", "--model-root", "--name", "--native-config", "--preempt-wait-ms", "--processes-exited", "--profile", "--record-dir", "--run-dir", "--run-id", "--sched-max-wait-ms", "--schema", "--set", "--site", "--step-phase-trace", "--store", "--strict-production-features", "--sys-root", "--validate", "--work-root"]
+runtime-env = ["BC_WORK_ROOT", "GPU_DEVICE_ORDINAL", "HIP_PATH", "HIP_VISIBLE_DEVICES", "R3_ATTN_NATIVE", "R3_MOE_AHALF", "R3_MOE_FP16", "R3_MOE_NATIVE", "R3_MOE_WORKER_FUSESTAGE", "R3_MOE_WORKER_MASK_ONLY", "RADIANCE_HOME", "RADIANCE_KERNELS", "ROCR_VISIBLE_DEVICES"]
+abi-version = 52
+option-registry = "contract/serving.toml"

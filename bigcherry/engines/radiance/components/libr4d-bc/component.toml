@@ -1,0 +1,24 @@
+# RUM32: BigCherry's overlay on upstream libr4d for gfx1100 and gfx1201: the shared FP8 quantiser row built from upstream source that is included, and the owned IQR rows
+# (the IQR overlay that was a separate plugin before RUM42 step 7; origins.toml names each owned unit).
+schema = 1
+name = "libr4d-bc"
+engine = "radiance"
+targets = ["gfx1201"]
+built-against = "60883f8843138c6ba481adb0039cfbe724a920be"
+outputs = ["kernels/libr4d-bc.so"]
+
+[build]
+configure = { RADIANCE_SRC = "{engine_source}" }
+
+[test]
+targets = ["libr4d_bc_built_plugin_tests"]
+
+[coupling]
+upstream-headers = ["rad_abi.h", "rad_abi_layout.h", "rad_op_schemas.h", "r4d_plugin.h", "r4d_quant_act_fp8.hip", "r4d_args.h", "r4d_chain.h", "r4d_emit.h", "r4d_fp8_wmma.h", "r4d_fwht.h", "r4d_iqr.h", "r4d_iqr_dec.h", "r4d_q8.h", "r4d_keyed.h"]
+upstream-files = ["abi/rad_abi.h", "abi/rad_abi_layout.h", "abi/rad_op_schemas.h", "libr4d/r4d.h", "libr4d/r4d_args.h", "libr4d/r4d_chain.h", "libr4d/r4d_emit.h", "libr4d/r4d_fp8_wmma.h", "libr4d/r4d_fwht.h", "libr4d/r4d_plugin.h", "libr4d/r4d_quant_args.h", "libr4d/r4d_quant_act_fp8.hip", "libr4d/r4d_shapes.cpp", "libr4d/r4d_iqr.h", "libr4d/r4d_iqr_dec.h", "libr4d/r4d_q8.h", "libr4d/r4d_keyed.h", "libr4d/r4d_keyed.hip", "libr4d/r4d_moe.hip", "libr4d/r4d_layout.cpp", "libr4d/r4d_fp8_layout.cpp", "libr4d/r4d_iqr_layout.cpp", "libr4d/r4d_fuse.cpp", "libr4d/r4d_hsimd.cpp", "libr4d/r4d_hsimd_kernels.cpp"]
+upstream-source-globs = ["libr4d/r4d_quant_act_fp8.hip", "libr4d/r4d_shapes.cpp", "libr4d/r4d_keyed.hip", "libr4d/r4d_iqr_layout.cpp", "libr4d/r4d_fuse.cpp", "libr4d/r4d_hsimd.cpp", "libr4d/r4d_hsimd_kernels.cpp"]
+patch-provided-files = []
+protocol-flags = []
+owned-flags = []
+runtime-env = []
+abi-version = 52

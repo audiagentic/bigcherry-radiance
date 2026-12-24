@@ -1,0 +1,14 @@
+LIBR4D_BC_1 {
+    global:
+        rad_*;
+        bc_*;
+        r4d_moe_gemm_pin_prefill;
+        r4d_moe_gemm_pin_down_tile;
+        _Z*bc_8a8_*;
+        _Z*bc_card_is_gfx11v;
+        __hip_cuid_*;
+        _Z8r4d_emitI*;
+        _ZN7r4d_iqr4wordERKNS_4FormE;
+    local:
+        *;
+};

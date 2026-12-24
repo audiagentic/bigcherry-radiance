@@ -1,0 +1,2 @@
+# libr4d-bc compiles libr4d units from a copy in the build tree (engines/radiance/rewrite/r3_rewrite.py): no textual rule applies to every file.
+# The block rules are in native/.

@@ -1,0 +1,170 @@
+# Native gfx11 form of the 8-bit prefill tile's int8 instantiations (gemm_i8a8_tiled and its rb8 / rb32 / IQR twins).
+#
+# Why: through the compatibility layer every iu8 WMMA moves both operands (2 x 2 dwords) and the whole accumulator
+# across lanes, 16 cross-lane moves per WMMA, so the tile ran at 28 TFLOP/s of the ~246 the gfx11 integer WMMA
+# allows (rad-kbench, gemm_nt_q at i8a8h, N=34816 K=5120 M=2048, one RX 7900 XTX).
+#
+# libr4d: the weight (WMMA A) arrives in gfx12 fragment order from global; the activation (B) is staged in shared
+# memory as bytes and read as an 8-byte fragment; the int32 accumulator is the gfx12 layout through the K loop.
+#
+# Native (upstream 2.3 int8-only body):
+#   - the accumulator stays in the gfx11 layout through a scale block's 128 or 256 K (an int32 sum, exact) and is moved to
+#     the gfx12 layout once per block, in front of the unchanged fold; the WMMA takes it as its C operand.
+#   - the activation fragment is read from shared memory as the gfx11 row (16 bytes of the staged row, two 8-byte
+#     reads), in the k order bcg_bytes_12_to_11 gives the weight, so both operands carry the same permutation of K;
+#     nothing is moved across lanes for it.
+#   - the weight fragment is converted to the gfx11 row once per K step and reused by the kPTA activation tiles.
+#   - 2.11: the K step loop is upstream's (three k steps, then the last one peeled around the next tile's LDS store) and
+#     the accumulator starts at upstream's bias (rb_first<kBiasAcc>, the same value in every slot, so the layout move
+#     keeps it); only the operand and WMMA forms are native.
+
+# The native step reads its own gfx11 activation rows, so upstream's gfx12 fragment reader and its offset go.
+@@ find 1
+    const uint32_t b_off = (arow + frag_c(lane)) * P + frag_k0(lane);
+    auto st_a = [&](uint8_t* __restrict__ lds, Stage8 r) {
+        const uint4 v = r.v, w = r.w;
+        uint8_t* const dst = lds + st_off;
+        *(uint2*)(dst +  0u) = make_uint2(v.x, v.y);
+        *(uint2*)(dst +  8u) = make_uint2(v.z, v.w);
+        *(uint2*)(dst + 16u) = make_uint2(w.x, w.y);
+        *(uint2*)(dst + 24u) = make_uint2(w.z, w.w);
+    };
+    auto ld_b = [&](const uint8_t* __restrict__ lds, uint32_t j, uint32_t ks) -> i2v {
+        const uint2 v = *(const uint2*)(lds + b_off + j * (16u * P) + ks * kK);
+        i2v f;
+        f[0] = (int)v.x;
+        f[1] = (int)v.y;
+        return f;
+    };
+@@ replace
+    auto st_a = [&](uint8_t* __restrict__ lds, Stage8 r) {
+        const uint4 v = r.v, w = r.w;
+        uint8_t* const dst = lds + st_off;
+        *(uint2*)(dst +  0u) = make_uint2(v.x, v.y);
+        *(uint2*)(dst +  8u) = make_uint2(v.z, v.w);
+        *(uint2*)(dst + 16u) = make_uint2(w.x, w.y);
+        *(uint2*)(dst + 24u) = make_uint2(w.z, w.w);
+    };
+@@ end
+
+@@ find 1
+#pragma unroll
+        for (uint32_t ks = 0; ks < kPFK / kK - 1u; ++ks) {
+            i2v bf[kPTA];
+#pragma unroll
+            for (uint32_t j = 0; j < kPTA; ++j) bf[j] = ld_b(s_a[H % 2u], j, ks);
+#pragma unroll
+            for (uint32_t i = 0; i < kPTW; ++i) {
+                const i2v af = frag_of(cur[i], ks);
+#pragma unroll
+                for (uint32_t j = 0; j < kPTA; ++j)
+                    raw[i][j] = mma_i8(af, bf[j],
+                                       (H == 0u && ks == 0u) ? rb_first<kBiasAcc ? 1 : 0>() : raw[i][j]);
+            }
+        }
+        {
+            constexpr uint32_t ks = kPFK / kK - 1u;
+            i2v bf[kPTA];
+#pragma unroll
+            for (uint32_t j = 0; j < kPTA; ++j) bf[j] = ld_b(s_a[H % 2u], j, ks);
+            raw[0][0] = mma_i8(frag_of(cur[0], ks), bf[0], raw[0][0]);
+            if constexpr (kStageNext) {
+                st_a(s_a[(H + 1u) % 2u], pa);
+                if constexpr (kWrSas) s_as[(kb + 1u) % 2u][tid % kBM] = scn;
+            }
+#pragma unroll
+            for (uint32_t i = 0; i < kPTW; ++i) {
+                const i2v af = frag_of(cur[i], ks);
+#pragma unroll
+                for (uint32_t j = 0; j < kPTA; ++j)
+                    if (i != 0u || j != 0u) raw[i][j] = mma_i8(af, bf[j], raw[i][j]);
+            }
+        }
+@@ replace
+        // libr3 native: gfx11 rows for both operands, the accumulator in the gfx11 layout
+        auto ld_b11 = [&](uint32_t j, uint32_t ks) -> bcg_i4 {
+            const uint8_t* const rowp = s_a[H % 2u] + (size_t)(arow + j * 16u + (lane & 15u)) * P + ks * kK;
+            const uint2 v0 = *(const uint2*)rowp, v1 = *(const uint2*)(rowp + 8);
+            return bcg_i4{ (int)v0.x, (int)v1.x, (int)v0.y, (int)v1.y };
+        };
+        auto a11_of = [&](uint32_t i, uint32_t ks) -> bcg_i4 {
+            const i2v af = frag_of(cur[i], ks);
+            return bcg_bytes_12_to_11(bcg_i2{ af[0], af[1] }, lane);
+        };
+        auto mma11 = [](bcg_i4 a11, bcg_i4 b11, f8v c) -> f8v {
+            return __builtin_bit_cast(f8v, __builtin_amdgcn_wmma_i32_16x16x16_iu8_w32(
+                true, a11, true, b11, __builtin_bit_cast(bcg_i8, c), false));
+        };
+#pragma unroll
+        for (uint32_t ks = 0; ks < kPFK / kK - 1u; ++ks) {
+            bcg_i4 b11[kPTA];
+#pragma unroll
+            for (uint32_t j = 0; j < kPTA; ++j) b11[j] = ld_b11(j, ks);
+#pragma unroll
+            for (uint32_t i = 0; i < kPTW; ++i) {
+                const bcg_i4 a11 = a11_of(i, ks);
+#pragma unroll
+                for (uint32_t j = 0; j < kPTA; ++j)
+                    raw[i][j] = mma11(a11, b11[j],
+                                      (H == 0u && ks == 0u) ? rb_first<kBiasAcc ? 1 : 0>() : raw[i][j]);
+            }
+        }
+        {
+            constexpr uint32_t ks = kPFK / kK - 1u;
+            bcg_i4 b11[kPTA], a11[kPTW];
+#pragma unroll
+            for (uint32_t j = 0; j < kPTA; ++j) b11[j] = ld_b11(j, ks);
+#pragma unroll
+            for (uint32_t i = 0; i < kPTW; ++i) a11[i] = a11_of(i, ks);
+            raw[0][0] = mma11(a11[0], b11[0], raw[0][0]);
+            if constexpr (kStageNext) {
+                st_a(s_a[(H + 1u) % 2u], pa);
+                if constexpr (kWrSas) s_as[(kb + 1u) % 2u][tid % kBM] = scn;
+            }
+#pragma unroll
+            for (uint32_t i = 0; i < kPTW; ++i)
+#pragma unroll
+                for (uint32_t j = 0; j < kPTA; ++j)
+                    if (i != 0u || j != 0u) raw[i][j] = mma11(a11[i], b11[j], raw[i][j]);
+        }
+@@ end
+
+@@ find 1
+        if constexpr (kTPB == 2u) {
+            tile(kb, PrefillHalf<0u>{}, std::true_type{}, has_next_c, w0, w1);
+            tile(kb, PrefillHalf<1u>{}, has_next_c, std::false_type{}, w1, w0);
+        } else {
+            tile(kb, PrefillHalf<0u>{}, std::true_type{}, std::false_type{}, w0, w1);
+            tile(kb, PrefillHalf<1u>{}, std::true_type{}, std::false_type{}, w1, w0);
+            tile(kb, PrefillHalf<2u>{}, std::true_type{}, has_next_c, w0, w1);
+            tile(kb, PrefillHalf<3u>{}, has_next_c, std::false_type{}, w1, w0);
+        }
+@@ replace
+        if constexpr (kTPB == 2u) {
+            tile(kb, PrefillHalf<0u>{}, std::true_type{}, has_next_c, w0, w1);
+            tile(kb, PrefillHalf<1u>{}, has_next_c, std::false_type{}, w1, w0);
+        } else {
+            tile(kb, PrefillHalf<0u>{}, std::true_type{}, std::false_type{}, w0, w1);
+            tile(kb, PrefillHalf<1u>{}, std::true_type{}, std::false_type{}, w1, w0);
+            tile(kb, PrefillHalf<2u>{}, std::true_type{}, has_next_c, w0, w1);
+            tile(kb, PrefillHalf<3u>{}, has_next_c, std::false_type{}, w1, w0);
+        }
+        // libr3 native: the block's sums are in the gfx11 layout; the fold reads the gfx12 one
+#pragma unroll
+        for (uint32_t i = 0; i < kPTW; ++i)
+#pragma unroll
+            for (uint32_t j = 0; j < kPTA; ++j)
+                raw[i][j] = __builtin_bit_cast(f8v, bcg_acc_i32_11_to_12(__builtin_bit_cast(bcg_i8, raw[i][j]), lane));
+@@ end
+
+# The gfx1100 back edge can skip the compiler-generated LGKM wait after
+# staging the next INT8 activation tile. Drain LDS stores before each
+# workgroup barrier, including on subsequent scale blocks.
+@@ find 1
+        constexpr bool kStageNext = (H + 1u < kTPB);
+        lds_barrier();
+@@ replace
+        constexpr bool kStageNext = (H + 1u < kTPB);
+        asm volatile("s_waitcnt lgkmcnt(0)" ::: "memory");
+        lds_barrier();
+@@ end

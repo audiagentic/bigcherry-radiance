@@ -1,0 +1,5 @@
+# shared-native: gfx1100
+# libr3d-bc builds libr4d units unchanged unless a unit has a block file in native/; the one textual rule below is libr3's (components/libr3/rewrites.txt, same line).
+# gfx12 splits the wait counters and names the store one s_wait_storecnt; gfx11 waits on the same counter with s_waitcnt_vscnt. The all-reduce units, the fused quantiser unit
+# and the headers they include use it after a peer store. Exit: RUM42 (upstream guards the wait by architecture, then this file goes).
+asm volatile("s_wait_storecnt 0x0" ::: "memory") ==> asm volatile("s_waitcnt_vscnt null, 0x0" ::: "memory")

@@ -1,0 +1,71 @@
+[row.gemm_iq8r_multi_m16_bc]
+plan = "KSR11"
+hold = "rad0109 is experimental and the only caller"
+
+[row.rmsnorm_rope_roundtrip_fp8_bf16_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.rmsnorm_rope_roundtrip_fp4_bf16_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.ds41_attn_sparse_sink_d512_bf16_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.gemm_nt_ggml_qk256_gemv_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.gemm_nt_ggml_qk32_gemv_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.gemm_nt_ggml_qk256_tiled_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.gemm_nt_ggml_qk32_tiled_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.moe_gemm_ggml_qk256_gemv_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.moe_gemm_ggml_qk32_gemv_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.moe_gemm_ggml_qk256_tiled_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.moe_gemm_ggml_qk32_tiled_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.logits_gemm_ggml_qk256_gemv_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.logits_gemm_ggml_qk32_gemv_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.logits_gemm_ggml_qk256_tiled_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.logits_gemm_ggml_qk32_tiled_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.embed_lookup_ggml_qk256_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"
+
+[row.embed_lookup_ggml_qk32_bc]
+plan = "KSR11"
+hold = "owner: DeepSeek is deferred, keep the code"

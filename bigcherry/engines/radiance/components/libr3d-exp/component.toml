@@ -1,0 +1,23 @@
+schema = 1
+experimental = true
+name = "libr3d-exp"
+engine = "radiance"
+targets = ["gfx1100"]
+built-against = "60883f8843138c6ba481adb0039cfbe724a920be"
+outputs = ["kernels/libr3d-exp.so"]
+
+[build]
+configure = { RADIANCE_SRC = "{engine_source}" }
+
+[test]
+targets = ["libr3d_exp_rows"]
+
+[coupling]
+upstream-headers = ["rad_op_schemas.h", "rad_abi.h", "rad_abi_layout.h", "r4d_plugin.h", "r4d_args.h", "r4d_ds41_elem.inc", "r4d_ds41_sparse.inc", "r4d_ds41_ggml.inc", "rad_row_macros.h"]
+upstream-files = ["libr4d/r4d_fuse.cpp", "kernelcommon/rad_gpu_fuse.h", "libr4d/r4d_shapes.cpp", "libr4d/r4d_fp8_layout.cpp", "abi/rad_abi.h", "abi/rad_abi_layout.h", "abi/rad_op_schemas.h", "libr4d/r4d_plugin.h", "libr4d/r4d_hsimd.cpp", "libr4d/r4d_hsimd_kernels.cpp", "libr4d/r4d_gemm_i8a8.hip", "libr4d/r4d_iqr_layout.cpp", "libr4d/r4d_gemm_8a8_prefill.h", "libr4d/r4d_layout.cpp", "libr4d/r4d_args.h", "libr4d/r4d_ds41_elem.hip", "libr4d/r4d_ds41_elem.inc", "libr4d/r4d_ds41_sparse.hip", "libr4d/r4d_ds41_sparse.inc", "libr4d/r4d_ds41_ggml.hip", "libr4d/r4d_ds41_ggml.inc", "libr4d/r4d_ds41_ggml_mr.hip", "libr4d/r4d_ggml_wmma.hip", "libr4d/r4d_ds41_ggml_layout.cpp", "kernelcommon/rad_row_macros.h", "libquant/lq_ggml_planes.cpp", "libquant/lq_ggml_dequant.cpp", "libquant/lq_ggml_tables.cpp"]
+upstream-source-globs = ["libr4d/r4d_fuse.cpp", "libr4d/r4d_shapes.cpp", "libr4d/r4d_fp8_layout.cpp", "libr4d/r4d_plugin.h", "libr4d/r4d_hsimd.cpp", "libr4d/r4d_hsimd_kernels.cpp", "libr4d/r4d_gemm_i8a8.hip", "libr4d/r4d_gemm_8a8_prefill.h", "libr4d/r4d_layout.cpp", "libr4d/r4d_args.h"]
+patch-provided-files = ["libr4d/bc_b16_prefill_impl.h", "libr4d/bc_b16_decode_impl.h", "libr4d/bc_ar_share.h"]
+protocol-flags = []
+owned-flags = []
+runtime-env = []
+abi-version = 52

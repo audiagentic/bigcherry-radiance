@@ -1,0 +1,11 @@
+# gfx1100. The fused A/B tail loop branches from the factor stores back
+# to its first barrier without a drain in both chained and direct kernels.
+@@ find 1
+        for (int ab_t = kAbBatch; ab_t < len; ++ab_t) {
+          lds_barrier();
+@@ replace
+        for (int ab_t = kAbBatch; ab_t < len; ++ab_t) {
+          // Retire this wave's LDS writes before the workgroup reuses the tile.
+          asm volatile("s_waitcnt lgkmcnt(0)" ::: "memory");
+          lds_barrier();
+@@ end

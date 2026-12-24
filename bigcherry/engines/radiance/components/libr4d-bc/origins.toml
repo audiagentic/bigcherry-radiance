@@ -1,0 +1,50 @@
+# The upstream units this component owns (whole-unit strategy: a three-way merge of upstream changes into the owned copy).
+# `bigcherry pin-triage` reads this file and reports, per unit, what upstream did to the origin path between the last
+# integrated commit and the target ref. After integrating (or deciding to skip) upstream's change, set last-integrated.
+
+[[unit]]
+# v2.5.0: the decode-wait fence is integrated. Not integrated: the row-f32 prefill tile folding at RB 0 instead of RB 32 (a
+# change to the tile and its header that the owned copy's fused tile also touches; to be measured before adoption).
+name = "r4d_gemm_iqr"
+upstream-path = "libr4d/r4d_gemm_iqr.hip"
+owned-source = "../kernel-shared/iqr/bc_iqr_gemm.hip"
+base-commit = "b6b8751cccb0e834a13ae9e5afca824ee9a487aa"
+# 2.12.0: Keep owned m64 dispatch. Defer the IQ6 six-row specialization pending a direct speed win.
+# docs/evidence/RUM64/README.md records the m64 and gated overlay check.
+last-integrated = "45bdf760b6269c60f172a84ff5cad84107717569"
+strategy = "whole-unit"
+# KSR11 folds the kept dense forms into one unit. The gated operation stays upstream.
+base-rows = ["gemm_iqr_nt_m64", "gemm_iqr_tiled"]
+overlay-rows = ["bc_gemm_iqr_nt_m64", "bc_gemm_iqr_tiled"]
+architectures = ["gfx1100", "gfx1201"]
+
+# The header the unit includes is shared with the int8 rows, so it is not owned whole: a copy extracted for this family (upstream's text
+# with rad0061's f32-scale edits and the retired rad0065's Fused edits, plus libr3's gfx11 blocks), reviewed structurally at a bump.
+[[unit]]
+name = "r4d_gemm_8a8_prefill.h"
+upstream-path = "libr4d/r4d_gemm_8a8_prefill.h"
+owned-source = "../kernel-shared/iqr/bc_gemm_8a8_prefill.h"
+base-commit = "b6b8751cccb0e834a13ae9e5afca824ee9a487aa"
+# 2.11.0 reviewed, not taken: upstream restructured the prefill tile; the owned copy keeps the earlier structure (follow-up: re-extract).
+last-integrated = "127f164786e107d2c93c7021d9711db1c06a4a43"
+strategy = "extracted-family"
+base-rows = []
+overlay-rows = []
+architectures = ["gfx1100", "gfx1201"]
+
+# The host rules the owned GEMM asks of the int8 unit (the narrow tile's wave count, its split-K rule, the finisher's counters): extracted
+# from r4d_gemm_i8a8.hip so nothing is read from another library (RCS29 S03b). Not owned whole: the unit itself is built by libr3d-bc.
+# The R4D_F8_MWLOG log and the selftest's split-waves pin are left out. Reviewed structurally at a bump.
+[[unit]]
+name = "r4d_8a8_host_helpers"
+upstream-path = "libr4d/r4d_gemm_i8a8.hip"
+owned-source = "../kernel-shared/iqr/bc_8a8_host.cpp"
+base-commit = "e96d7d3f0f510e583c915d0cf1e2752199064b24"
+# 2.11.0 reviewed: the extracted host rules (narrow_mw, narrow_fk) are unchanged upstream.
+# 2.12.0: The occupancy change is outside the extracted narrow and split-K rules. No helper edits.
+# docs/evidence/RUM64/README.md records the m64 and gated overlay check.
+last-integrated = "45bdf760b6269c60f172a84ff5cad84107717569"
+strategy = "extracted-family"
+base-rows = []
+overlay-rows = []
+architectures = ["gfx1100", "gfx1201"]

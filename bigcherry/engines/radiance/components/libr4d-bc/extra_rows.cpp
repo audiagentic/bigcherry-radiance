@@ -1,0 +1,58 @@
+// libr4d-bc's own rows beside the shared one (registry.cpp), for gfx1201: the IQR GEMM family (kernel-shared/iqr, which libr3d-bc compiles too for gfx1100)
+// and the owned W4NL64 Gemv row. A row here wins where its constraints hold (radiance's plugin hierarchy: the first plugin with a matching row supplies
+// it) and the base library serves everything else. The op schemas are the base's (this component declares none of its own beyond the rows' ops).
+#include "rad_abi.h"
+#include "rad_abi_layout.h"
+#include "r4d_plugin.h"
+
+int bc_iqr_row_count();                  // kernel-shared/iqr/iqr_rows.cpp
+const RadKernelInfo* bc_iqr_row_at(int);
+extern "C" int r4d_rad_gemm_i8a8_m16(const RadArgs* a, RadStream s);          // libr4d's int8 GEMM unit, built with native/*.rw
+extern "C" int64_t r4d_rad_gemm_i8a8_m16_scratch(const RadArgs* a);
+namespace bc_w4_gemv { const RadKernelInfo* row(const RadKernelInfo* base); }   // w4_gemv_row.hip
+
+namespace {
+
+/* libr4d's moe_gemm_w4a8 row (r4d_rows.cpp): the base of the owned Gemv row below, compiled into this library from the pinned source and never listed in the row table, so
+ * everything outside the Gemv band is served by it through that row, and libr4d.so is not asked for it. Constraints, hooks and scratch are libr4d's. */
+const RadConstraint kMoeW4[] = {
+    RAD_CGE("M", 1), RAD_CDIV("N", 64), RAD_CDIV("K", 128), RAD_CGE("n_expert", 1), RAD_CLE("n_expert", 65536),
+    RAD_CGE("top_k", 1), RAD_CEQ("group", 128),
+    RAD_CIN("dtype", "w4a8 w4a8h w4nla8h w4nl64a8h w4nl32a8h w5nl64a8h w6nl64a8h"),
+};
+const RadKernelInfo kMoeW4Base = {
+    "moe_gemm_w4a8", "moe_gemm_q", "moe", "", "", "",
+    RAD_DOMAIN_DEVICE, R4D_PRIO_ONLY, kMoeW4, (int)(sizeof(kMoeW4) / sizeof(kMoeW4[0])), nullptr, 0, nullptr, nullptr, nullptr,
+    r4d_rad_moe_gemm_w4a8, r4d_rad_moe_gemm_w4a8_scratch, r4d_rad_layout_moe_w4, r4d_rad_relayout_moe_w4, nullptr, r4d_rad_unrelayout_moe_w4, nullptr, 0,
+};
+
+/* libr4d's gemm_iq8r_nt_m16 (r4d_rows.cpp): the same launcher, constraints and stored-form hooks over the unit as rewritten here, so the K-parallel
+ * tile above 32 tokens does not spill. */
+const RadConstraint kIq8rM16[] = { RAD_CLE("M", 64), RAD_CDIV("K", 256), RAD_CDIV("N", 16), RAD_CEQ("group", R4D_I8_GROUP_WIDE), RAD_CIN("dtype", "i8a8h") };
+const RadKernelInfo kIq8rM16Row = {
+    "gemm_iq8r_nt_m16_bc", "gemm_nt_q", "gemm",
+    "libr4d's gemm_iq8r_nt_m16 with fewer waves and rolled group units above 32 tokens",
+    "M <= 64; K a multiple of 256; N a multiple of 16",
+    "as libr4d's gemm_iq8r_nt_m16, bit for bit",
+    RAD_DOMAIN_DEVICE, R4D_PRIO_GEMM_I8_M16, kIq8rM16, (int)(sizeof(kIq8rM16) / sizeof(kIq8rM16[0])), nullptr, 0, nullptr,
+    nullptr, nullptr, r4d_rad_gemm_i8a8_m16, r4d_rad_gemm_i8a8_m16_scratch, r4d_rad_layout_i8_block, r4d_rad_relayout_i8_block, nullptr,
+    r4d_rad_unrelayout_i8_block, nullptr, 0,
+};
+
+}  // namespace
+
+// The rows follow the shared row in the plugin's table: the IQR family, the owned Gemv row over libr4d's moe_gemm_w4a8 (kMoeW4Base), the IQ8R GEMM.
+int bc_extra_row_count() { return bc_iqr_row_count() + 2; }
+const RadKernelInfo* bc_extra_row_at(int i) {
+    if (i < 0) return nullptr;
+    if (i < bc_iqr_row_count()) return bc_iqr_row_at(i);
+    if (i == bc_iqr_row_count()) return bc_w4_gemv::row(&kMoeW4Base);
+    return i == bc_iqr_row_count() + 1 ? &kIq8rM16Row : nullptr;
+}
+// The IQR rows keep the overlay's answers (concurrent 0, chain 0). The Gemv row and the IQ8R GEMM answer libr4d's for the rows they stand in front of
+// (r4d_rows.cpp: concurrent 1, chain 2).
+int bc_extra_row_concurrent(int i) { return i >= bc_iqr_row_count() ? 1 : 0; }
+int bc_extra_row_chain(int i) { return i >= bc_iqr_row_count() ? 2 : 0; }
+// The Gemv row's op, moe_gemm_q: libr4d declares the same schema (both come from Radiance's builder), which the loader accepts as a re-declaration.
+int bc_extra_op_count() { return 1; }
+const char* bc_extra_op_at(int i) { return i == 0 ? "moe_gemm_q" : nullptr; }

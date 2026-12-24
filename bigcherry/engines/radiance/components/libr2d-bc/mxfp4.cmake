@@ -1,0 +1,18 @@
+# Enable the helper rows only when the architecture can publish latent activations.
+set(latent "${RADIANCE_SRC}/arch/mistrallarge5/rad_block_latent_moe.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${latent}")
+if(EXISTS "${latent}")
+  file(STRINGS "${latent}" grouped_helper REGEX "NCK06_LATENT_PUBLISH")
+endif()
+if(grouped_helper)
+  foreach(unit r4d_moe_mxfp4 r4d_nemochonk_elem_bf16)
+    set(wrapper "${CMAKE_CURRENT_BINARY_DIR}/units/${unit}.hip")
+    file(GENERATE OUTPUT "${wrapper}" CONTENT "#include <${unit}.hip>\n")
+    set_source_files_properties("${wrapper}" PROPERTIES COMPILE_OPTIONS "-include;r3_compat.h")
+    list(APPEND mxfp4_units "${wrapper}")
+  endforeach()
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../kernel-shared/mxfp4/mxfp4_shape.cmake")
+  mxfp4_shape("${r4d}")
+  set_source_files_properties(extra_rows.cpp had_quant_act_fp8.hip PROPERTIES COMPILE_DEFINITIONS BC_MXFP4=1
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}")
+endif()

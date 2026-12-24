@@ -1,0 +1,286 @@
+# libr3d-bc's copy of libr3's rewrite of the grouped MoE unit (RCS29 S13): the native E4M3 W4 form the gfx1100 MoE helper serves, and the activation
+# tile's allocation extent in shared memory (measured: docs/evidence/2026-12-07-rcs29-moe-w4i8-ab). The blocks are libr3's, unchanged.
+# Native gfx11 w4nl64a8h MoE inner loop for libr3.
+#
+# Pinned 1.3.0 does not feed int8 activations to this row: Aq is RAD_F8E4M3 and w4nl64a8h expands its nonlinear
+# nibble codebook to exact E4M3 bytes before WMMA. The compatibility form widens each 8-byte gfx12 fragment to
+# bf16, exchanges the partner half into a gfx11 row, runs gfx11 bf16 WMMA with C=0, then exchanges the product back
+# and adds the caller accumulator on every K step. R3_MOE_NATIVE=1 keeps full 16-code rows and the accumulator in
+# gfx11 ownership through each scale group, converting the accumulator once before the unchanged scale fold.
+# IU8 is deliberately not used: doing so would require requantising the E4M3 activation/codebook product and would
+# no longer be the pinned kernel's bit-for-bit arithmetic.
+#
+# Bits 4–7 select the gfx11 form. Upstream uses bit 3 for the activation scale group.
+@@ find 1
+     * b >> 1), bits 8+ `parts`. */
+    const uint32_t a_sorted = mode & 1u, cshift = (mode >> 1) & 3u, parts = mode >> 8;
+@@ replace
+     * b >> 1), bits 8+ `parts`. */
+    const uint32_t a_sorted = mode & 1u, cshift = (mode >> 1) & 3u, parts = (mode >> 8) & 0xffffu;
+    // 0 = upstream, 1 = native bf16, 2..9 = native f16 (probe plus staging choice).
+    const uint32_t r3_form = (mode >> 24) & 15u;   // above upstream's skip_mod6 (bits 4..6) and parts
+    const bool r3n = !I8 && W4 == 2 && r3_form != 0;
+    const bool r3h = r3n && r3_form >= 2;
+    const uint32_t r3_probe = r3h ? (r3_form - 2u) >> 1 : 0u;
+    const bool r3_ahalf = r3h && (r3_form & 1u);
+@@ end
+
+@@ find 1
+            auto kstep = [&](uint32_t ks, f8v (&acc)[WM][WN], bool fresh = false) {
+                i2v af[WM], bf[WN];
+#pragma unroll
+                for (uint32_t i = 0; i < WM; ++i) {
+                    if (SK && r0 + (wgm * WM + i) * 16 >= re) continue;
+                    af[i] = frag<FK>(s_a, (wgm * WM + i) * 16, ks, lane);
+                }
+#pragma unroll
+                for (uint32_t j = 0; j < WN; ++j)
+                    bf[j] = frag<FK>(s_b, (wgn * WN + j) * 16, ks, lane);
+#pragma unroll
+                for (uint32_t i = 0; i < WM; ++i) {
+                    if (SK && r0 + (wgm * WM + i) * 16 >= re) continue;
+#pragma unroll
+                    for (uint32_t j = 0; j < WN; ++j)
+                        acc[i][j] = mma8<I8>(af[i], bf[j], fresh ? acc_zero() : acc[i][j]);
+                }
+            };
+@@ replace
+            auto kstep = [&](uint32_t ks, f8v (&acc)[WM][WN], bool fresh = false) {
+                if (r3h) {
+                    r3_v16h af[WM], bf[WN];
+                    auto frag16 = [&](const uint8_t* lds, uint32_t row0) {
+                        if (r3_probe == 2u) {
+                            const r3_u4u c = *reinterpret_cast<const r3_u4u*>(
+                                lds + (size_t)(row0 + (lane & 15u)) * lds_pitch<FK>() + ks);
+                            r3_u8 o = {c[0], c[1], c[2], c[3], c[0], c[1], c[2], c[3]};
+                            return __builtin_bit_cast(r3_v16h, o);
+                        }
+                        return r3_fp8_frag_bytes(lds, lds_pitch<FK>(), row0, ks, lane);
+                    };
+#pragma unroll
+                    for (uint32_t i = 0; i < WM; ++i) {
+                        if (SK && r0 + (wgm * WM + i) * 16 >= re) continue;
+                        af[i] = r3_ahalf ? r3_fp8_frag_f16<FK>(s_a, (wgm * WM + i) * 16, ks, lane)
+                                         : frag16(s_a, (wgm * WM + i) * 16);
+                    }
+#pragma unroll
+                    for (uint32_t j = 0; j < WN; ++j)
+                        bf[j] = frag16(s_b, (wgn * WN + j) * 16);
+#pragma unroll
+                    for (uint32_t i = 0; i < WM; ++i) {
+                        if (SK && r0 + (wgm * WM + i) * 16 >= re) continue;
+#pragma unroll
+                        for (uint32_t j = 0; j < WN; ++j) {
+                            if (r3_probe == 1u) {
+                                /* keep both fragments live without the WMMA */
+                                const r3_u8 ua = __builtin_bit_cast(r3_u8, af[i]);
+                                const r3_u8 ub = __builtin_bit_cast(r3_u8, bf[j]);
+                                acc[i][j][0] += __builtin_bit_cast(float, ua[0] ^ ub[1] ^ ua[5] ^ ub[6]);
+                            } else {
+                                acc[i][j] = r3_wmma_f16_native(af[i], bf[j], fresh ? acc_zero() : acc[i][j]);
+                            }
+                        }
+                    }
+                } else if (r3n) {
+                    r3_v16bf af[WM], bf[WN];
+#pragma unroll
+                    for (uint32_t i = 0; i < WM; ++i) {
+                        if (SK && r0 + (wgm * WM + i) * 16 >= re) continue;
+                        af[i] = r3_row16_e4m3_to_bf16(
+                            s_a + (size_t)((wgm * WM + i) * 16 + (lane & 15u)) * lds_pitch<FK>() + ks);
+                    }
+#pragma unroll
+                    for (uint32_t j = 0; j < WN; ++j)
+                        bf[j] = r3_row16_e4m3_to_bf16(
+                            s_b + (size_t)((wgn * WN + j) * 16 + (lane & 15u)) * lds_pitch<FK>() + ks);
+#pragma unroll
+                    for (uint32_t i = 0; i < WM; ++i) {
+                        if (SK && r0 + (wgm * WM + i) * 16 >= re) continue;
+#pragma unroll
+                        for (uint32_t j = 0; j < WN; ++j)
+                            acc[i][j] = r3_wmma_bf16_native(af[i], bf[j], fresh ? acc_zero() : acc[i][j]);
+                    }
+                } else {
+                    i2v af[WM], bf[WN];
+#pragma unroll
+                    for (uint32_t i = 0; i < WM; ++i) {
+                        if (SK && r0 + (wgm * WM + i) * 16 >= re) continue;
+                        af[i] = frag<FK>(s_a, (wgm * WM + i) * 16, ks, lane);
+                    }
+#pragma unroll
+                    for (uint32_t j = 0; j < WN; ++j)
+                        bf[j] = frag<FK>(s_b, (wgn * WN + j) * 16, ks, lane);
+#pragma unroll
+                    for (uint32_t i = 0; i < WM; ++i) {
+                        if (SK && r0 + (wgm * WM + i) * 16 >= re) continue;
+#pragma unroll
+                        for (uint32_t j = 0; j < WN; ++j)
+                            acc[i][j] = mma8<I8>(af[i], bf[j], fresh ? acc_zero() : acc[i][j]);
+                    }
+                }
+            };
+@@ end
+
+@@ find 1
+            {
+                /* The forms differ only in what the weight scale varies over:
+@@ replace
+            if (r3n) {
+#pragma unroll
+                for (uint32_t i = 0; i < WM; ++i)
+#pragma unroll
+                    for (uint32_t j = 0; j < WN; ++j) raw[i][j] = r3_acc_native_to_gfx12(raw[i][j]);
+#pragma unroll
+                for (uint32_t q = 0; q + 1 < kSubT; ++q)
+#pragma unroll
+                    for (uint32_t i = 0; i < WM; ++i)
+#pragma unroll
+                        for (uint32_t j = 0; j < WN; ++j) rx[q][i][j] = r3_acc_native_to_gfx12(rx[q][i][j]);
+                if (r3h) {
+#pragma unroll
+                    for (uint32_t i = 0; i < WM; ++i)
+#pragma unroll
+                        for (uint32_t j = 0; j < WN; ++j) raw[i][j] = raw[i][j] * r3_fp8_f16_unscale;
+#pragma unroll
+                    for (uint32_t q = 0; q + 1 < kSubT; ++q)
+#pragma unroll
+                        for (uint32_t i = 0; i < WM; ++i)
+#pragma unroll
+                            for (uint32_t j = 0; j < WN; ++j) rx[q][i][j] = rx[q][i][j] * r3_fp8_f16_unscale;
+                }
+            }
+            {
+                /* The forms differ only in what the weight scale varies over:
+@@ end
+
+@@ find 1
+    const uint32_t mode = (a_sorted ? 1u : 0u) | (cshift << 1) | ((uint32_t)(skip_mod6 + 1) << 4) |
+                          (a_group != (long long)kBlock ? 8u : 0u) | ((uint32_t)parts << 8);
+@@ replace
+    const auto r3_settings = r3_moe_settings();
+    const bool r3_native = !I8 && W4 == 2 && r3_settings.native;
+    const uint32_t r3_form = !r3_native ? 0u : !r3_settings.fp16 ? 1u :
+        2u + 2u * (r3_settings.moe_probe & 3u) + (r3_settings.ahalf ? 1u : 0u);
+    if (r3_form && parts > 0xFFFF) return R4D_NO(RAD_E_SHAPE);
+    const uint32_t mode = (a_sorted ? 1u : 0u) | (cshift << 1) | ((uint32_t)(skip_mod6 + 1) << 4) |
+                          (a_group != (long long)kBlock ? 8u : 0u) | ((uint32_t)parts << 8) | (r3_form << 24);
+@@ end
+
+
+# The sorted down-projection has its own decode kernel. The production M=1/few-row path takes it,
+# so R3_MOE_NATIVE must carry the same native ownership through that kernel too.
+@@ find 1
+    const uint32_t cshift = (mode >> 1) & 3u, parts = mode >> 8, ash = (mode >> 3) & 1u;
+
+    __shared__ uint8_t  s_a[FM * lds_pitch<FK>()];
+@@ replace
+    const uint32_t cshift = (mode >> 1) & 3u, parts = (mode >> 8) & 0xffffu, ash = (mode >> 3) & 1u;
+    const bool r3n = !I8 && W4 == 2 && ((mode >> 24) & 15u) != 0; /* down-decode */
+
+    __shared__ uint8_t  s_a[FM * lds_pitch<FK>()];
+@@ end
+
+@@ find 1
+        auto kstep = [&](uint32_t ks, f8v& acc, bool fresh = false) {
+            const i2v af = frag<FK>(s_a, 0, ks, lane);
+            const i2v bf = frag<FK>(s_b, wave * 16, ks, lane);
+            acc = mma8<I8>(af, bf, fresh ? acc_zero() : acc);
+        };
+@@ replace
+        auto kstep = [&](uint32_t ks, f8v& acc, bool fresh = false) {
+            if (r3n) {
+                const r3_v16bf af = r3_row16_e4m3_to_bf16(
+                    s_a + (size_t)(lane & 15u) * lds_pitch<FK>() + ks);
+                const r3_v16bf bf = r3_row16_e4m3_to_bf16(
+                    s_b + (size_t)(wave * 16 + (lane & 15u)) * lds_pitch<FK>() + ks);
+                acc = r3_wmma_bf16_native(af, bf, fresh ? acc_zero() : acc);
+            } else {
+                const i2v af = frag<FK>(s_a, 0, ks, lane);
+                const i2v bf = frag<FK>(s_b, wave * 16, ks, lane);
+                acc = mma8<I8>(af, bf, fresh ? acc_zero() : acc);
+            }
+        };
+@@ end
+
+@@ find 1
+        {
+            float as[8];
+#pragma unroll
+            for (uint32_t t = 0; t < 8; ++t) as[t] = s_as[acc_row(lane, t)];
+@@ replace
+        if (r3n) {
+            raw = r3_acc_native_to_gfx12(raw);
+#pragma unroll
+            for (uint32_t q = 0; q + 1 < kSub; ++q) rx[q] = r3_acc_native_to_gfx12(rx[q]);
+        }
+        {
+            float as[8];
+#pragma unroll
+            for (uint32_t t = 0; t < 8; ++t) as[t] = s_as[acc_row(lane, t)];
+@@ end
+
+@@ find 1
+                stage8_store<FK>(s_a, r, sk, kUL ? stage8_keep(apre[p], aok[p]) : apre[p]);
+@@ replace
+                if (r3_ahalf) r3_fp8_stage_f16<FK>(s_a, r, sk, 8u, kUL ? stage8_keep(apre[p], aok[p]) : apre[p]);
+                else stage8_store<FK>(s_a, r, sk, kUL ? stage8_keep(apre[p], aok[p]) : apre[p]);
+@@ end
+
+@@ find 1
+    __shared__ uint8_t s_a[FM * lds_pitch<FK>()];
+    __shared__ uint8_t s_b[FN * lds_pitch<FK>()];
+@@ replace
+    __shared__ uint8_t s_a[FM * r3_fp8_f16_pitch<FK>()];   /* libr3: room for the activation tile as halves (R3_MOE_AHALF) */
+    __shared__ uint8_t s_b[FN * lds_pitch<FK>()];
+@@ end
+
+# The configuration interface is shared with the card-free loader tests.
+@@ find 1
+#include "r4d_gemm_args.h"
+@@ replace
+#include "r4d_gemm_args.h"
+#include "r3_moe_settings.h"
+#include "moe_i8_tile.h"
+@@ end
+
+# The int8 expert weight is stored in tiles (moe_i8_tile.h; the layout hooks are moe_i8_tile_layout.cpp): a K pass of a block's rows is one
+# contiguous run instead of rows a whole K row apart. Only the address of each load changes; the bytes, the staging and the math are the row-major
+# kernel's. The E4M3 expert weight (I8 false) and the W4 forms keep their own layouts.
+@@ find 1
+                ew_b8[p] = stage8_load_w<true>(wr + sk, true);
+@@ replace
+                ew_b8[p] = bc_i8_tile::is_tiled<I8, FN, FK>()
+                    ? stage8_load_w<true>(ew_wp + bc_i8_tile::offset(ew_ok[p] ? wn0 + r : 0u, sk, C.k), true)
+                    : stage8_load_w<true>(wr + sk, true);
+@@ end
+
+@@ find 1
+                    bpre8[p] = stage8_load_w<UW>(wr + cc + sk, kUL || ok);
+@@ replace
+                    bpre8[p] = bc_i8_tile::is_tiled<I8, FN, FK>()
+                        ? stage8_load_w<UW>(Wp + bc_i8_tile::offset(kUL && !ok ? wn0 : wn0 + r, cc + sk, K), kUL || ok)
+                        : stage8_load_w<UW>(wr + cc + sk, kUL || ok);
+@@ end
+
+@@ find 1
+                bpre8[p] = stage8_load_w<UW>(Wp + (size_t)(wn0 + r) * w_ld + cc + sk, ok);
+@@ replace
+                bpre8[p] = bc_i8_tile::is_tiled<I8, FN, FK>()
+                    ? stage8_load_w<UW>(Wp + bc_i8_tile::offset(wn0 + r, cc + sk, K), ok)
+                    : stage8_load_w<UW>(Wp + (size_t)(wn0 + r) * w_ld + cc + sk, ok);
+@@ end
+
+# radiance 2.10's int8 expert kernels (moe_i8_sdot_gu_kernel, moe_i8_pf_kernel) read the weight plane row-major; this
+# library stores it tiled (moe_i8_tile.h), so they are not taken: both cases run the moe_gemm_q path, which reads the tiles.
+@@ find 1
+            if (!a_sorted && form == 0 && g_moe_down_dec_pin == 0 &&
+@@ replace
+            if (!a_sorted && form == 0 && g_moe_down_dec_pin == 0 && false /* r3: stored tiled */ &&
+@@ end
+
+@@ find 1
+                if (form == 0 && wide_n && tpin == 0 && g_moe_down_mt_pin <= 0 &&
+@@ replace
+                if (false /* r3: stored tiled */ && form == 0 && wide_n && tpin == 0 && g_moe_down_mt_pin <= 0 &&
+@@ end
+

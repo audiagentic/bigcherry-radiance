@@ -1,0 +1,57 @@
+# RUM32: one measured M>=65 IQ8R tiled row; include pristine native sources.
+schema = 1
+name = "libr3d-bc"
+engine = "radiance"
+targets = ["gfx1100"]
+built-against = "60883f8843138c6ba481adb0039cfbe724a920be"
+outputs = ["kernels/libr3d-bc.so"]
+
+[build]
+configure = { RADIANCE_SRC = "{engine_source}" }
+
+# Switches the plugin (or the patched libr4d units it builds) still reads; serving sets them from typed manifest fields.
+[setting.R3_MOE_NATIVE]
+default = "1"
+status = "experimental"
+summary = "native w4nl64 MoE inner loop; -6% call time, Flash-Next quality neutral (KLD unchanged). On by default in the r3_moe_worker processes (main() sets 1 unless the variable is set, 2bf231e3: prefill 2,518 -> 2,665 tok/s, decode 91.4/95.6 -> 108.2/108.8); the engine process (a gfx1100 TP rank) takes the same default when it is unset, and 0 turns it off everywhere"
+manifest = "/spec/processes/engine/kernels/moe_native"
+
+[test]
+targets = ["libr3d_bc_built_plugin_tests"]
+
+[coupling]
+upstream-headers = ["r4d_chain.h", "r4d_emit.h", "r4d_fp8_wmma.h", "r4d_fwht.h", "r4d_iqr.h", "r4d_iqr_dec.h", "r4d_keyed.h", "r4d_q8.h", "r4d_quant_act_fp8.hip", "rad_op_schemas.h", "rad_abi.h", "r4d_fuse.cpp", "rad_abi_layout.h", "r4d_plugin.h", "r4d_args.h", "r4d_hc_bf16.hip", "r4d_shapes.cpp", "r4d_fp8_layout.cpp", "rad_row_macros.h"]
+upstream-files = ["libr4d/r4d_chain.h", "libr4d/r4d_emit.h", "libr4d/r4d_fp8_wmma.h", "libr4d/r4d_fwht.h", "libr4d/r4d_iqr.h", "libr4d/r4d_iqr_dec.h", "libr4d/r4d_keyed.h", "libr4d/r4d_q8.h", 
+  "libr3d/r3d_moe_gemm_common.h", "libr3d/r3d_moe_tab.h", "libr3d/r3d_fp8_dequant.h",
+  "arch/mistrallarge5/mistrallarge5.cpp", "libr3d/r3d_moe_gemm_mxfp4a8.hip", "libr4d/r4d_moe_mxfp4.hip", "libr4d/r4d_gdp.hip", "libr4d/r4d_nemochonk_elem_bf16.hip",
+  "libr4d/r4d_router_sigmoid.hip", "libr4d/r4d_nemotron_bf16.hip", "libr4d/r4d_attn_embed_h64_bf16.hip",
+  "abi/rad_abi.h", "abi/rad_abi_layout.h", "abi/rad_builder.h",
+  "abi/rad_op_schemas.h", "libr4d/r4d_rows.cpp",
+  "libr3d/r3d_i8_gemm_rows.h", "libr3d/r3d_plugin.h",
+  "libhalo/halo_fp8_layout.cpp",
+  "libr3d/r3dh_chain.h", "libr3d/r3dh.h", "libr3d/r3dh_launch.h",
+  "libr3d/r3dh_fp8_args.h", "libr3d/r3dh_wmma.h", "libr3d/r3dh_gdn_wmma.h",
+  "libr3d/r3dh_args.h", "libr3d/r3dh_fp8_frag.h", "libr3d/r3dh_enc.h",
+  "libr3d/r3d_shapes.cpp",
+  "libr3d/r3dh_fp8_wmma.h",
+  "libr4d/r4d_plugin.h", "libr4d/r4d_hc_bf16.hip", "libr4d/r4d_shapes.cpp", "libr4d/r4d_fp8_layout.cpp", "libr4d/r4d_hsimd.cpp", "libr4d/r4d_hsimd_kernels.cpp",
+  "libr4d/r4d_gemm_i8a8.hip", "libr4d/r4d_moe_iqr.hip", "libr4d/r4d_iqr_layout.cpp", "libr4d/r4d_moe.hip", "libr4d/r4d_fused_quant.hip", "libr4d/r4d_ar_entry.hip", "libr4d/r4d_ar_gather_2rank.hip", "libr4d/r4d_ar_oneshot_2rank_exact.hip", "libr4d/r4d_ar_oneshot_2rank_wht6.hip", "libr4d/r4d_ar_ln_had_quant_i8.hip", "libr4d/r4d_ar_oneshot_Nrank_exact.hip", "libr4d/r4d_ar_gather_Nrank.hip", "libr4d/r4d_ar_twoshot_Nrank_exact.hip", "kernelcommon/rad_ar_entry.h", "libr4d/r4d_attn_paged_h256_gqa6.hip", "libr4d/r4d_attn_paged_h256_gqa8_bs4.hip", "libr4d/r4d_gdn_chunk_scan_k128_v128_c64_bf16.hip", "libr4d/r4d_gdn_recurrent_update_k128_v128_bf16_fp32state.hip", "libr4d/r4d_vit_bf16.hip", "libr4d/r4d_gemm_bf16_nt_m16.hip", "libr4d/r4d_gemm_bf16_nt_m64.hip", "libr4d/r4d_gemm_w2a8_nt.hip", "libr4d/r4d_prefetch.hip", "libr4d/r4d_model_bf16.hip", "libr4d/r4d_qk_norm_rope_gate.hip", "libr4d/r4d_quant_act_fp8.hip", "libr4d/r4d_attn_paged_gqa8.hip", "libr4d/r4d_attn_gqa3.h", "libr4d/r4d_attn_paged_h128_gqa3.hip", "libr4d/r4d_attn_paged_h128_gqa4.hip", "libr4d/r4d_attn_paged_h128_gqa2w.hip", "libr4d/r4d_attn_paged_h128_gqa8w.hip", "libr4d/r4d_attn_paged_h256_gqa2.hip", "libr4d/r4d_fuse.cpp", "kernelcommon/rad_gpu_fuse.h", "libr4d/r4d_dt16.h", "libr4d/bc_b16_prefill_impl.h", "libr4d/bc_b16_decode_impl.h", "libr4d/r4d_attn_prefill_h256_gqa6.hip", "libr4d/r4d_attn_decode_h256_gqa6.hip", "libr4d/r4d_gemm_8a8_prefill.h", "libr4d/r4d_keyed.hip", "libr4d/r4d_layout.cpp", "libr4d/r4d_args.h",
+
+  "kernelcommon/rad_row_macros.h",
+
+  "libr3d/r3d.h", "libr3d/r3d_args.h", "libr3d/r3d_common.h",
+  "libr3d/r3d_launch.h", "libr3d/r3d_fwht.h", "libr3d/r3d_codecs.h",
+]
+upstream-source-globs = [
+  "arch/mistrallarge5/mistrallarge5.cpp", "libr4d/r4d_rows.cpp", "libr3d/r3d_moe_gemm_mxfp4a8.hip", "libr4d/r4d_moe_mxfp4.hip", "libr4d/r4d_gdp.hip", "libr4d/r4d_nemochonk_elem_bf16.hip",
+  "libr4d/r4d_router_sigmoid.hip", "libr4d/r4d_nemotron_bf16.hip", "libr4d/r4d_attn_embed_h64_bf16.hip",
+  "libhalo/halo_fp8_layout.cpp",
+  "libr3d/r3d_shapes.cpp", "libr3d/r3d_attn_prefill_h256.hip", "libr3d/r3d_attn_decode_h256.hip",
+  "libr4d/r4d_plugin.h", "libr4d/r4d_hc_bf16.hip", "libr4d/r4d_shapes.cpp", "libr4d/r4d_fp8_layout.cpp", "libr4d/r4d_hsimd.cpp", "libr4d/r4d_hsimd_kernels.cpp",
+  "libr4d/r4d_gemm_i8a8.hip", "libr4d/r4d_gemm_8a8_prefill.h", "libr4d/r4d_keyed.hip", "libr4d/r4d_layout.cpp", "libr4d/r4d_args.h",
+]
+patch-provided-files = ["libr4d/bc_b16_prefill_impl.h", "libr4d/bc_b16_decode_impl.h", "libr4d/bc_ar_share.h"]
+protocol-flags = []
+owned-flags = []
+runtime-env = []
+abi-version = 52

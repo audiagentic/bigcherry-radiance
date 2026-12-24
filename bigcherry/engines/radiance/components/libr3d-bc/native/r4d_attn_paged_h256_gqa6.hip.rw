@@ -1,0 +1,93 @@
+# The launch sites of the paged attention unit, kept from libr3's rewrite (RCS29 S08a, transitional). The choice between the gfx11 native
+# instantiation and the original one lives inside the static template prefill_launch, which also owns the geometry checks, the split count,
+# the grid, CHK() and prefill_combine(); an owned launcher would copy all of that, so these blocks edit the instantiation choice in place.
+# The native form is the default and the attn_native serving setting turns it off (read per launch through bc_engine_settings_snapshot(), the
+# one accessor call this plugin makes). No measured gain is recorded for attn_native here: if native=0 and native=1 are equal on the served
+# graph the blocks are dropped at the engine level. Exit: RUM42 steps 2 (instantiation-option hook upstream; setting passed by the engine).
+#
+# libr3 runtime selector for the gfx1100 native prefill-attention instantiation, for the plain and the KV-split launch.
+@@ find 1
+#include <algorithm>
+using std::max;
+@@ replace
+#include <algorithm>
+#include "bc_engine_settings.h"
+using std::max;
+@@ end
+
+# The plain launch uses the pinned signature or the ABI44 typed layout signature.
+@@ find 1 or 0
+    hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                KVP, P_OPT | XOPT>),
+                       grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ replace
+    if (bc_engine_settings_snapshot().attn_native)
+        hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                    KVP, (P_OPT & ~R3KL) | XOPT | R3X>),
+                           grid, dim3(P_NWARPS * 32), 0, s, *a);
+    else
+        hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                    KVP, P_OPT | XOPT>),
+                           grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ end
+
+@@ find 1 or 0
+    hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                KVP, P_OPT | XOPT, 0, Layout>),
+                       grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ replace
+    if (bc_engine_settings_snapshot().attn_native)
+        hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                    KVP, (P_OPT & ~R3KL) | XOPT | R3X, 0, Layout>),
+                           grid, dim3(P_NWARPS * 32), 0, s, *a);
+    else
+        hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                    KVP, P_OPT | XOPT, 0, Layout>),
+                           grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ end
+
+# Keep the source's CAN_SPLIT predicate, including its exclusion of the E4M3 product legs.
+@@ find 1
+    const int splits = (CAN_SPLIT && a->scratch && a->splits > 1) ? a->splits : 1;
+@@ replace
+    /* The e4m3 legs (QK8/PV8) are gfx12 fp8 fragment maps, so those launches keep upstream's form (they are never
+     * split either). The native form serves the plain and the KV-split launch alike: the kernel converts its
+     * accumulator to the layout the partial store expects (r4d_attn_prefill_h256_gqa6.hip.rw). */
+    constexpr int R3X = (XOPT & (O_QK8 | O_PV8)) ? 0 : O_R3NATIVE;
+    /* RAD53: the native form drops O_KLATE. Its native fragments and accumulator leave no room for the next tile's
+     * wide K: on the fp8 and k6_v4 caches KLATE takes the spill from 336/376 to 816/832 bytes a lane (240 VGPRs,
+     * 6 waves either way). bf16 and fp8_v4 never take KLATE, so they compile unchanged. */
+    constexpr int R3KL = R3X ? O_KLATE : 0;
+    const int splits = (CAN_SPLIT && a->scratch && a->splits > 1) ? a->splits : 1;
+@@ end
+
+# The split launch uses the same two signatures.
+@@ find 1 or 0
+            hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                        KVP, P_OPT | XOPT | O_PSPLIT>),
+                               grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ replace
+            if (bc_engine_settings_snapshot().attn_native)
+                hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                            KVP, (P_OPT & ~R3KL) | XOPT | R3X | O_PSPLIT>),
+                                   grid, dim3(P_NWARPS * 32), 0, s, *a);
+            else
+                hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                            KVP, P_OPT | XOPT | O_PSPLIT>),
+                                   grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ end
+
+@@ find 1 or 0
+            hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                        KVP, P_OPT | XOPT | O_PSPLIT, 0, Layout>),
+                               grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ replace
+            if (bc_engine_settings_snapshot().attn_native)
+                hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                            KVP, (P_OPT & ~R3KL) | XOPT | R3X | O_PSPLIT, 0, Layout>),
+                                   grid, dim3(P_NWARPS * 32), 0, s, *a);
+            else
+                hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                            KVP, P_OPT | XOPT | O_PSPLIT, 0, Layout>),
+                                   grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ end

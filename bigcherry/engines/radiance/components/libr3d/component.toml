@@ -1,0 +1,22 @@
+# Upstream libr3d, unchanged, for the gfx11 cards: no BigCherry source, only the build of the pinned engine's own libr3d
+# directory with the RDNA3 target the stock engine build leaves out (RUM34/R11: the release must carry the upstream rows
+# that replace libr3's, so that libr3 rows can be deleted against a shipped alternative).
+schema = 1
+name = "libr3d"
+engine = "radiance"
+targets = ["gfx1100"]
+built-against = "60883f8843138c6ba481adb0039cfbe724a920be"
+outputs = ["kernels/libr3d.so"]
+
+[build]
+configure = { RADIANCE_SRC = "{engine_source}" }
+
+[coupling]
+upstream-headers = []
+upstream-files = ["libr3d/CMakeLists.txt"]
+upstream-source-globs = ["libr3d/*.hip", "libr3d/*.cpp"]
+patch-provided-files = []
+protocol-flags = []
+owned-flags = []
+runtime-env = []
+abi-version = 52

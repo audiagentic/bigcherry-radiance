@@ -1,0 +1,21 @@
+LIBR3D_BC_1 {
+    global:
+        rad_plugin_abi_version;
+        rad_plugin_abi_layout;
+        rad_plugin_info;
+        rad_kernel_schema_count;
+        rad_kernel_schema_at;
+        rad_kernel_count;
+        rad_kernel_at;
+        rad_kernel_concurrent;
+        rad_kernel_collective;
+        rad_kernel_chain;
+        rad_plugin_uses_generic;
+        rad_plugin_freed;
+        bc_r4d_configure_helper;
+        bc_r4d_helper_config;
+        r4d_moe_gemm_pin_prefill;
+        r4d_moe_gemm_pin_down_tile;
+    local:
+        *;
+};

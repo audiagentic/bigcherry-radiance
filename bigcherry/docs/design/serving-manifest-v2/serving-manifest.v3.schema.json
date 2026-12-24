@@ -1,0 +1,3360 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:bigcherry:serving-manifest:v3",
+  "title": "BigCherry ServingManifest v3 (wire)",
+  "description": "A serving manifest bigcherry/v3 document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "apiVersion",
+    "kind",
+    "metadata",
+    "spec",
+    "provenance"
+  ],
+  "properties": {
+    "apiVersion": {
+      "description": "Contract identity; exactly `bigcherry/v3`.",
+      "const": "bigcherry/v3"
+    },
+    "kind": {
+      "description": "Document kind; exactly `ServingManifest`.",
+      "const": "ServingManifest"
+    },
+    "metadata": {
+      "description": "Identity of this resolved serving instance and its producer.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "instance_id",
+        "producer",
+        "contract_version",
+        "content_digest"
+      ],
+      "properties": {
+        "instance_id": {
+          "description": "Canonical lowercase UUIDv4, created once per resolved serving instance; every process of one launch reads the same ID.",
+          "type": "string",
+          "maxLength": 36,
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "producer": {
+          "description": "The executable that resolved this manifest.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "build_sha256"
+          ],
+          "properties": {
+            "name": {
+              "description": "Producer name; exactly `bc-serve`.",
+              "const": "bc-serve"
+            },
+            "build_sha256": {
+              "description": "SHA-256 of the installed bc-serve executable (64 lowercase hex).",
+              "$ref": "#/$defs/hex64"
+            }
+          }
+        },
+        "contract_version": {
+          "description": "Contract version; exactly 3, matching the apiVersion suffix.",
+          "const": 3
+        },
+        "content_digest": {
+          "description": "`sha256:` + JCS SHA-256 of the manifest with this member removed (spec §8).",
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "spec": {
+      "description": "The resolved serving configuration. `experiment` is present only when the profile is `lab`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "intent",
+        "facts",
+        "calibration",
+        "resources",
+        "processes",
+        "plan",
+        "native_config"
+      ],
+      "properties": {
+        "intent": {
+          "description": "What the operator asked for: model, layout and service policy.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "model",
+            "layout",
+            "power",
+            "service"
+          ],
+          "properties": {
+            "model": {
+              "description": "Model container path the engine loads (`--model`).",
+              "type": "string",
+              "minLength": 1
+            },
+            "layout": {
+              "description": "Named GPU layout, taken from the config's native YAML (`x-bigcherry` ranks, helpers and placement).",
+              "type": "string",
+              "minLength": 1
+            },
+            "power": {
+              "description": "Operator-selected named power policy and role patches.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "profile",
+                "role_overrides"
+              ],
+              "properties": {
+                "profile": {
+                  "description": "Power profile name.",
+                  "$ref": "#/$defs/powerProfileName"
+                },
+                "role_overrides": {
+                  "description": "Per-role nonempty power overrides; empty map is allowed.",
+                  "type": "object",
+                  "required": [],
+                  "propertyNames": {
+                    "$ref": "#/$defs/powerRole"
+                  },
+                  "additionalProperties": {
+                    "description": "One nonempty override.",
+                    "$ref": "#/$defs/powerPatch"
+                  }
+                }
+              }
+            },
+            "service": {
+              "description": "Service objective and policy.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "profile",
+                "objective",
+                "max_sessions",
+                "max_context_tokens",
+                "retention",
+                "quality"
+              ],
+              "properties": {
+                "profile": {
+                  "description": "`production`, or `lab`, which alone permits `spec.experiment`.",
+                  "enum": [
+                    "production",
+                    "lab"
+                  ]
+                },
+                "objective": {
+                  "description": "Service objective that selects calibration and derivations.",
+                  "enum": [
+                    "latency",
+                    "balanced",
+                    "throughput"
+                  ]
+                },
+                "max_sessions": {
+                  "description": "Concurrent sessions served (`--max-num-seqs`).",
+                  "$ref": "#/$defs/positive",
+                  "default": 256
+                },
+                "max_context_tokens": {
+                  "description": "Longest session in tokens (`--max-model-len`).",
+                  "$ref": "#/$defs/positive"
+                },
+                "retention": {
+                  "description": "Whether finished sessions' prefix state is kept for reuse.",
+                  "enum": [
+                    "keep",
+                    "discard"
+                  ]
+                },
+                "quality": {
+                  "description": "Numerical quality policy: baseline, or strict reference-equivalent paths.",
+                  "enum": [
+                    "baseline",
+                    "strict"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "facts": {
+          "description": "Detected host and GPU facts the resolution used.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "host",
+            "gpus"
+          ],
+          "properties": {
+            "source": {
+              "description": "Detector that produced these facts.",
+              "type": "string",
+              "minLength": 1
+            },
+            "host": {
+              "description": "Host facts.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "memory",
+                "cpu"
+              ],
+              "properties": {
+                "memory": {
+                  "description": "Host memory limits.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "total_mib",
+                    "available_mib",
+                    "swap_total_mib",
+                    "shm_available_mib",
+                    "cgroup_limits",
+                    "pin_cap_mib",
+                    "memlock_limit_mib"
+                  ],
+                  "properties": {
+                    "total_mib": {
+                      "description": "MemTotal, MiB.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "available_mib": {
+                      "description": "MemAvailable at resolution, MiB.",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "swap_total_mib": {
+                      "description": "SwapTotal, MiB.",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "shm_available_mib": {
+                      "description": "Free space in /dev/shm, MiB.",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "cgroup_limits": {
+                      "description": "Memory limits of each enclosing cgroup, innermost first.",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "path",
+                          "room_mib"
+                        ],
+                        "properties": {
+                          "path": {
+                            "description": "cgroup path.",
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "room_mib": {
+                            "description": "Room left under that cgroup's limit, MiB.",
+                            "$ref": "#/$defs/uint"
+                          }
+                        }
+                      },
+                      "minItems": 0
+                    },
+                    "pin_cap_mib": {
+                      "description": "amdgpu pinned-memory cap, MiB; null when the driver sets none.",
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/uint"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "memlock_limit_mib": {
+                      "description": "RLIMIT_MEMLOCK, MiB; null when unlimited.",
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/uint"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "cpu": {
+                  "description": "Host CPU facts.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "count"
+                  ],
+                  "properties": {
+                    "count": {
+                      "description": "Online CPUs.",
+                      "$ref": "#/$defs/positive"
+                    }
+                  }
+                }
+              }
+            },
+            "gpus": {
+              "description": "Detected GPUs, in KFD order.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "bdf",
+                  "arch",
+                  "hip_ordinal",
+                  "vram"
+                ],
+                "properties": {
+                  "bdf": {
+                    "description": "PCI address.",
+                    "$ref": "#/$defs/bdf"
+                  },
+                  "arch": {
+                    "description": "GPU architecture (gfx target).",
+                    "type": "string",
+                    "maxLength": 32,
+                    "pattern": "^gfx[0-9a-f]+$"
+                  },
+                  "hip_ordinal": {
+                    "description": "HIP device ordinal (KFD node order).",
+                    "$ref": "#/$defs/uint"
+                  },
+                  "vram": {
+                    "description": "VRAM facts.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "total_mib",
+                      "available_mib"
+                    ],
+                    "properties": {
+                      "total_mib": {
+                        "description": "VRAM size, MiB.",
+                        "$ref": "#/$defs/positive"
+                      },
+                      "available_mib": {
+                        "description": "Unused VRAM at resolution, MiB.",
+                        "$ref": "#/$defs/uint"
+                      }
+                    }
+                  }
+                }
+              },
+              "minItems": 1,
+              "maxItems": 32
+            }
+          }
+        },
+        "calibration": {
+          "description": "Selected calibrated parameters, each with its evidence.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "value",
+              "source",
+              "seeded",
+              "evidence"
+            ],
+            "properties": {
+              "key": {
+                "description": "Calibrated parameter; its value's type is fixed per key (contract `calibration_key` table).",
+                "enum": [
+                  "host_reserve.floor_mib",
+                  "host_reserve.total_fraction_ppm",
+                  "kv_backing_floor.fraction_ppm",
+                  "checkpoint_share",
+                  "host_kv_tier.target_mib",
+                  "host_ledger_margin.mib",
+                  "handoff.max_rows",
+                  "handoff.small_rows",
+                  "handoff.moe_down_tile",
+                  "handoff.histogram_period_s",
+                  "handoff.live_cadence_ns"
+                ]
+              },
+              "value": {
+                "description": "The parameter's value: an unsigned integer, a string or a boolean, as its key requires.",
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ]
+              },
+              "source": {
+                "description": "`seed` (committed calibration) or `cache` (measured on this host).",
+                "enum": [
+                  "seed",
+                  "cache"
+                ]
+              },
+              "seeded": {
+                "description": "Date the evidence was recorded (YYYY-MM-DD).",
+                "type": "string",
+                "format": "date"
+              },
+              "evidence": {
+                "description": "Where the evidence for this value is recorded.",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "host_reserve.floor_mib"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "$ref": "#/$defs/uint"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "host_reserve.total_fraction_ppm"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "exclusiveMaximum": 1000000
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "kv_backing_floor.fraction_ppm"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "exclusiveMaximum": 1000000
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "checkpoint_share"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "enum": [
+                        "tier_first",
+                        "want",
+                        "floor",
+                        "resumable"
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "host_kv_tier.target_mib"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "$ref": "#/$defs/uint"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "host_ledger_margin.mib"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "$ref": "#/$defs/uint"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "handoff.max_rows"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "$ref": "#/$defs/positive"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "handoff.small_rows"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "$ref": "#/$defs/positive"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "handoff.moe_down_tile"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "handoff.histogram_period_s"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "$ref": "#/$defs/positive"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "handoff.live_cadence_ns"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "$ref": "#/$defs/positive"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "resources": {
+          "description": "Derived resource allocation.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "host"
+          ],
+          "properties": {
+            "host": {
+              "description": "Host memory allocation (RSC03 ledger).",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "pool_mib",
+                "kv_mib",
+                "reserve_mib"
+              ],
+              "properties": {
+                "pool_mib": {
+                  "description": "Pinned host pool for experts and the KV tier, MiB (`--host-pool-mib`).",
+                  "$ref": "#/$defs/uint"
+                },
+                "kv_mib": {
+                  "description": "Host KV tier, MiB (`--prefix-cache-mib`).",
+                  "$ref": "#/$defs/uint"
+                },
+                "kv_tier_verify": {
+                  "description": "What the engine checks of what the host KV tier gives back (`--kv-tier-verify`, managed patch rad0081): the host copy's sum on restore, of no entry, a sample or every one. bc-serve writes it exactly when `kv_mib` is not 0.",
+                  "enum": [
+                    "off",
+                    "sample",
+                    "all"
+                  ]
+                },
+                "reserve_mib": {
+                  "description": "Host memory held back for the system, MiB (`--host-headroom-mib`).",
+                  "$ref": "#/$defs/positive",
+                  "default": 4096
+                },
+                "checkpoint_slots": {
+                  "description": "Prefix checkpoint slots (`--checkpoint-slots`), derived from the measured plan: present when `plan.state` is `measured`, absent when it is `unmeasured`.",
+                  "$ref": "#/$defs/uint"
+                }
+              }
+            }
+          }
+        },
+        "handoff": {
+          "description": "The one shared remote-MoE handoff configuration. Present exactly when `processes.helpers` is not empty (amendment 12).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "transport",
+            "placement",
+            "telemetry",
+            "kernels"
+          ],
+          "properties": {
+            "transport": {
+              "description": "Shared-memory transport between the engine and helpers.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "shm",
+                "max_rows",
+                "small_rows",
+                "skip_owned"
+              ],
+              "properties": {
+                "shm": {
+                  "description": "POSIX shared-memory name of the handoff segment.",
+                  "type": "string",
+                  "maxLength": 255,
+                  "pattern": "^/[A-Za-z0-9][A-Za-z0-9._-]*$"
+                },
+                "max_rows": {
+                  "description": "Largest row batch a request carries.",
+                  "$ref": "#/$defs/positive"
+                },
+                "small_rows": {
+                  "description": "Row count at or below which a request uses a small lane.",
+                  "$ref": "#/$defs/positive"
+                },
+                "skip_owned": {
+                  "description": "The engine skips experts a helper owns.",
+                  "type": "boolean"
+                }
+              }
+            },
+            "placement": {
+              "description": "Expert placement policy.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "strategy",
+                "heat_file",
+                "heat_form",
+                "live_policy_state"
+              ],
+              "properties": {
+                "strategy": {
+                  "description": "Owner assignment: `tail` (the tail helper takes the cold end) or `roundrobin`.",
+                  "enum": [
+                    "tail",
+                    "roundrobin"
+                  ]
+                },
+                "heat_file": {
+                  "description": "Expert heat file the owner map is planned from.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "heat_form": {
+                  "description": "How `heat_file` ranks experts: `hot-first` keys are max minus the route count, so the hottest expert has the smallest key (the shipped seeds, made by heat-invert.py); `counts` keys are raw route counts, which the owner converts to the same order. Declared, never inferred.",
+                  "enum": [
+                    "hot-first",
+                    "counts"
+                  ]
+                },
+                "engine_resident_units": {
+                  "description": "Routed experts the engine ranks keep resident, the hottest first; helpers own only the rest (0 = helpers rank every expert). Derived from the measured expert plane, never set by an operator.",
+                  "$ref": "#/$defs/uint"
+                },
+                "live_policy_state": {
+                  "description": "Immutable RHP18 policy startup decision; runtime degradation belongs to receipts.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "requested",
+                    "configured",
+                    "reason_code",
+                    "reason_detail",
+                    "calibration_key",
+                    "record_identity",
+                    "effect_gate",
+                    "histogram_period_s",
+                    "cadence_ns",
+                    "max_heat_age_ns"
+                  ],
+                  "properties": {
+                    "requested": {
+                      "description": "Policy requested on, off, not applicable, or calibrating: no calibration record exists for this layout, so the helper measures the live heat and derives the policy in session.",
+                      "enum": [
+                        "on",
+                        "off",
+                        "not_applicable",
+                        "calibrating"
+                      ]
+                    },
+                    "configured": {
+                      "description": "Whether requested policy was configured at startup.",
+                      "type": "boolean"
+                    },
+                    "reason_code": {
+                      "description": "Machine-readable reason code.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "reason_detail": {
+                      "description": "Detailed startup reason.",
+                      "type": "string",
+                      "minLength": 0
+                    },
+                    "calibration_key": {
+                      "description": "Exact matching calibration key, empty when not applicable.",
+                      "type": "string",
+                      "minLength": 0
+                    },
+                    "record_identity": {
+                      "description": "Qualified calibration record identity, empty if none.",
+                      "type": "string",
+                      "minLength": 0
+                    },
+                    "effect_gate": {
+                      "description": "Selected effect-gate mechanism.",
+                      "type": "boolean"
+                    },
+                    "histogram_period_s": {
+                      "description": "Heat histogram emission period in seconds; 0 when no histogram is written.",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "cadence_ns": {
+                      "description": "Effective migration cadence in nanoseconds.",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "max_heat_age_ns": {
+                      "description": "Maximum accepted heat age in nanoseconds.",
+                      "$ref": "#/$defs/uint"
+                    }
+                  }
+                },
+                "live_policy": {
+                  "description": "Live expert placement from the runtime heat map (RHP). Present: the helper runs the policy; absent: no policy thread. Every member is explicit (no defaults); needs one engine rank and a live histogram file, and excludes `experiment.placement.forced`.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "effect_gate",
+                    "accept_unwatermarked_heat",
+                    "cadence_ns",
+                    "max_moves",
+                    "max_moved_bytes",
+                    "min_residency_ns",
+                    "max_heat_age_ns",
+                    "min_samples",
+                    "abort_cooldown_ns",
+                    "learned_eligibility_ttl_ns",
+                    "effect_window_samples",
+                    "effect_min_quiet_windows",
+                    "effect_revert_ttl_ns",
+                    "margin_ppm",
+                    "half_life_observations_milli",
+                    "effect_noise_multiplier_milli",
+                    "protected_layers"
+                  ],
+                  "properties": {
+                    "effect_gate": {
+                      "description": "A move must pass the measured effect gate before it stays.",
+                      "type": "boolean"
+                    },
+                    "accept_unwatermarked_heat": {
+                      "description": "Accept a histogram file heat source that carries no coherent observation watermark.",
+                      "type": "boolean"
+                    },
+                    "cadence_ns": {
+                      "description": "Time between policy evaluations, ns.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "max_moves": {
+                      "description": "Most experts one policy epoch may move.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "max_moved_bytes": {
+                      "description": "Most device bytes one policy epoch may move.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "min_residency_ns": {
+                      "description": "Shortest time an expert stays where a move put it, ns.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "max_heat_age_ns": {
+                      "description": "Oldest heat observation the policy accepts, ns.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "min_samples": {
+                      "description": "Fewest observations an expert needs before it can move.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "abort_cooldown_ns": {
+                      "description": "Quiet time after an aborted move, ns.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "learned_eligibility_ttl_ns": {
+                      "description": "How long a learned eligibility answer is trusted, ns.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "effect_window_samples": {
+                      "description": "Observations in one effect-gate window.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "effect_min_quiet_windows": {
+                      "description": "Quiet windows the effect gate needs before it accepts a move.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "effect_revert_ttl_ns": {
+                      "description": "How long a move can be reverted by the effect gate, ns.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "margin_ppm": {
+                      "description": "Relative heat gain a move must show, ppm (0 < margin < 1).",
+                      "type": "integer",
+                      "minimum": 1,
+                      "exclusiveMaximum": 1000000
+                    },
+                    "half_life_observations_milli": {
+                      "description": "Heat decay half-life in observations, thousandths.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "effect_noise_multiplier_milli": {
+                      "description": "Effect-gate noise multiplier, thousandths.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "protected_layers": {
+                      "description": "Model-global layer ids the policy never moves, strictly ascending; empty means none.",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/uint"
+                      },
+                      "minItems": 0,
+                      "maxItems": 512,
+                      "uniqueItems": true
+                    }
+                  }
+                },
+                "live_calibration": {
+                  "description": "Present only when live_policy_state.requested is calibrating (and then live_policy is absent): the declared, non-measured inputs the helper needs to calibrate the live policy from the live heat. Every member is an objective the owner declares in calibration.toml; none is measured.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "effect_windows",
+                    "false_revert_rate_ppm",
+                    "max_heat_age_ns"
+                  ],
+                  "properties": {
+                    "effect_windows": {
+                      "description": "Declared objective: effect windows one transaction is judged over (calibration.live_policy.transaction_effect_windows).",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "false_revert_rate_ppm": {
+                      "description": "Declared objective: tolerated false-revert rate, ppm (calibration.live_policy.false_revert_rate_ppm).",
+                      "type": "integer",
+                      "minimum": 1,
+                      "exclusiveMaximum": 1000000
+                    },
+                    "max_heat_age_ns": {
+                      "description": "Oldest heat observation a calibration probe accepts, ns: the heat period times one plus the declared number of missed heat writes tolerated (calibration.live_policy.calibration_missed_heat_writes).",
+                      "$ref": "#/$defs/positive"
+                    }
+                  }
+                }
+              }
+            },
+            "telemetry": {
+              "description": "Expert-use telemetry.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "histogram_file",
+                "period_s"
+              ],
+              "properties": {
+                "histogram_file": {
+                  "description": "Live expert histogram file; null disables it.",
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "period_s": {
+                  "description": "Histogram period, seconds.",
+                  "$ref": "#/$defs/uint"
+                }
+              }
+            },
+            "kernels": {
+              "description": "Handoff kernel selection.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "moe_down_tile"
+              ],
+              "properties": {
+                "moe_down_tile": {
+                  "description": "MoE down-projection tile mode (0, 1 or 2).",
+                  "enum": [
+                    0,
+                    1,
+                    2
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "processes": {
+          "description": "Per-process settings.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "engine",
+            "helpers"
+          ],
+          "properties": {
+            "engine": {
+              "description": "Engine process settings.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "device",
+                "runtime",
+                "server",
+                "scheduler",
+                "execution"
+              ],
+              "properties": {
+                "device": {
+                  "description": "Engine GPUs.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "gpus"
+                  ],
+                  "properties": {
+                    "gpus": {
+                      "description": "Engine GPU addresses, in rank order.",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/bdf"
+                      },
+                      "minItems": 1
+                    },
+                    "headroom_mib": {
+                      "description": "VRAM left unclaimed on every engine card, MiB (`--gpu-headroom-mib`; amendment 11).",
+                      "$ref": "#/$defs/uint",
+                      "default": 96
+                    },
+                    "rank_devices": {
+                      "description": "Engine GPU addresses in rank order, given to the engine when its world holds more than one card type, so each rank loads its own architecture's kernel code (`--rank-devices`, BigCherry rad0016; amendment 18). Derived from the layout's engine groups; absent for a uniform world.",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/bdf"
+                      },
+                      "minItems": 2
+                    },
+                    "allow_mixed_arch": {
+                      "description": "Present means the planner may build one engine's tensor-parallel group across GPU architectures when the model names neither `cards` nor `rank_devices` (`--allow-mixed-arch`, BigCherry rad0099; default off, upstream's one-architecture rule). Each rank then loads its own architecture's code through the explicit rank path.",
+                      "enum": [
+                        "on"
+                      ]
+                    }
+                  }
+                },
+                "runtime": {
+                  "description": "Engine runtime.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "radiance_home",
+                    "kernels"
+                  ],
+                  "properties": {
+                    "radiance_home": {
+                      "description": "Radiance install root (`--radiance-home`).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "kernels": {
+                      "description": "Kernel libraries in search order (`--kernels`).",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "minItems": 1
+                    }
+                  }
+                },
+                "server": {
+                  "description": "HTTP server.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "port"
+                  ],
+                  "properties": {
+                    "port": {
+                      "description": "TCP port (`--port`).",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 65535
+                    }
+                  }
+                },
+                "scheduler": {
+                  "description": "Scheduler sizes.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "tp",
+                    "max_num_batched_tokens",
+                    "checkpoint_interval"
+                  ],
+                  "properties": {
+                    "tp": {
+                      "description": "Tensor-parallel ranks (`--tp`).",
+                      "$ref": "#/$defs/positive",
+                      "default": 1
+                    },
+                    "max_num_batched_tokens": {
+                      "description": "Tokens per step (`--max-num-batched-tokens`).",
+                      "$ref": "#/$defs/positive",
+                      "default": 2048
+                    },
+                    "checkpoint_interval": {
+                      "description": "Tokens between prefix checkpoints (`--checkpoint-interval`).",
+                      "$ref": "#/$defs/uint"
+                    }
+                  }
+                },
+                "execution": {
+                  "description": "Execution choices.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "placement",
+                    "ngram_placement",
+                    "kv_cache_dtype",
+                    "num_speculative_tokens",
+                    "rope_scaling",
+                    "prefix_resume"
+                  ],
+                  "properties": {
+                    "placement": {
+                      "description": "Weight placement mode (`--placement`).",
+                      "enum": [
+                        "expert_tiered",
+                        "all_vram",
+                        "layer_offload",
+                        "auto"
+                      ]
+                    },
+                    "ngram_placement": {
+                      "description": "N-gram table placement (`--ngram-placement`).",
+                      "enum": [
+                        "ram",
+                        "disk",
+                        "vram",
+                        "auto"
+                      ]
+                    },
+                    "kv_cache_dtype": {
+                      "description": "KV cache data type (`--kv-cache-dtype`).",
+                      "enum": [
+                        "bf16",
+                        "fp8",
+                        "bf16_i8",
+                        "i8"
+                      ]
+                    },
+                    "num_speculative_tokens": {
+                      "description": "Speculative tokens per step (`--num-speculative-tokens`).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "rope_scaling": {
+                      "description": "RoPE scaling specification (`--rope-scaling`).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "prefix_resume": {
+                      "description": "Prefix resume policy (`--prefix-resume`).",
+                      "enum": [
+                        "nearest",
+                        "exact"
+                      ]
+                    },
+                    "tp_wire": {
+                      "description": "Cross-rank all-reduce payload (`--tp-wire`; amendment 11): `exact`, or `wht6`, a lossy 6-bit transform.",
+                      "enum": [
+                        "exact",
+                        "wht6"
+                      ]
+                    },
+                    "no_prefix_cache": {
+                      "description": "Present means prefix caching is disabled (`--no-prefix-cache`; amendment 11). Not the host KV tier size (`resources.host.kv_mib`, `--prefix-cache-mib`): that tier stays configurable with caching on.",
+                      "enum": [
+                        "on"
+                      ]
+                    }
+                  }
+                },
+                "sampling": {
+                  "description": "Default sampling for requests that set none (amendment 13). Every member is optional and binds to one engine flag; an absent member leaves the engine's own default.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [],
+                  "properties": {
+                    "default_max_tokens": {
+                      "description": "Engine flag `--default-max-tokens` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "dry_allowed_length": {
+                      "description": "Engine flag `--dry-allowed-length` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "dry_base": {
+                      "description": "Engine flag `--dry-base` (amendment 13). Value text as the flag takes it (F).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dry_multiplier": {
+                      "description": "Engine flag `--dry-multiplier` (amendment 13). Value text as the flag takes it (F).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "dry_penalty_last_n": {
+                      "description": "Engine flag `--dry-penalty-last-n` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "dry_sequence_breakers": {
+                      "description": "Engine flag `--dry-sequence-breakers` (amendment 13). Value text as the flag takes it (JSON).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "frequency_penalty": {
+                      "description": "Engine flag `--frequency-penalty` (amendment 13). Value text as the flag takes it (F).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "generation_config": {
+                      "description": "Engine flag `--generation-config` (amendment 13). Value text as the flag takes it (PATH).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "max_n": {
+                      "description": "Engine flag `--max-n` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "max_tokens_cap": {
+                      "description": "Engine flag `--max-tokens-cap` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "min_p": {
+                      "description": "Engine flag `--min-p` (amendment 13). Value text as the flag takes it (F).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "presence_penalty": {
+                      "description": "Engine flag `--presence-penalty` (amendment 13). Value text as the flag takes it (F).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "repeat_last_n": {
+                      "description": "Engine flag `--repeat-last-n` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "repetition_penalty": {
+                      "description": "Engine flag `--repetition-penalty` (amendment 13). Value text as the flag takes it (F).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "temp": {
+                      "description": "Engine flag `--temp` (amendment 13). Value text as the flag takes it (F).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "top_k": {
+                      "description": "Engine flag `--top-k` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "top_p": {
+                      "description": "Engine flag `--top-p` (amendment 13). Value text as the flag takes it (F).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "typical_p": {
+                      "description": "Engine flag `--typical-p` (amendment 13). Value text as the flag takes it (F).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "xtc_probability": {
+                      "description": "Engine flag `--xtc-probability` (amendment 13). Value text as the flag takes it (F).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "xtc_threshold": {
+                      "description": "Engine flag `--xtc-threshold` (amendment 13). Value text as the flag takes it (F).",
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "limits": {
+                  "description": "HTTP server identity, transport and request limits (amendment 13). Every member is optional and binds to one engine flag; an absent member leaves the engine's own default.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [],
+                  "properties": {
+                    "api_key": {
+                      "description": "Engine flag `--api-key` (amendment 13). Value text as the flag takes it (KEY).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "host": {
+                      "description": "Engine flag `--host` (amendment 13). Value text as the flag takes it (ADDR).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "http_threads": {
+                      "description": "Engine flag `--http-threads` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "keep_alive_timeout": {
+                      "description": "Engine flag `--keep-alive-timeout` (amendment 13). Value text as the flag takes it (S).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "max_body_mib": {
+                      "description": "Engine flag `--max-body-mib` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "max_queued_requests": {
+                      "description": "Engine flag `--max-queued-requests` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "max_stop_bytes": {
+                      "description": "Engine flag `--max-stop-bytes` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "max_stop_strings": {
+                      "description": "Engine flag `--max-stop-strings` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "no_cors": {
+                      "description": "Engine flag `--no-cors` (amendment 13). Present means the flag is given.",
+                      "enum": [
+                        "on"
+                      ]
+                    },
+                    "read_timeout": {
+                      "description": "Engine flag `--read-timeout` (amendment 13). Value text as the flag takes it (S).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retry_after": {
+                      "description": "Engine flag `--retry-after` (amendment 13). Value text as the flag takes it (S).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "served_model_name": {
+                      "description": "Engine flag `--served-model-name` (amendment 13). Value text as the flag takes it (NAME).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "write_timeout": {
+                      "description": "Engine flag `--write-timeout` (amendment 13). Value text as the flag takes it (S).",
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "chat": {
+                  "description": "Chat template and reasoning behaviour (amendment 13). Every member is optional and binds to one engine flag; an absent member leaves the engine's own default.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [],
+                  "properties": {
+                    "chat_template_kwargs": {
+                      "description": "Engine flag `--chat-template-kwargs` (amendment 13). Value text as the flag takes it (JSON).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "override_chat_template": {
+                      "description": "Engine flag `--override-chat-template` (amendment 13). Value text as the flag takes it (PATH).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "reasoning_effort": {
+                      "description": "Engine flag `--reasoning-effort` (amendment 13). Value text as the flag takes it (S).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "reasoning_effort_map": {
+                      "description": "Engine flag `--reasoning-effort-map` (amendment 13). Value text as the flag takes it (MAP).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "reasoning_format": {
+                      "description": "Engine flag `--reasoning-format` (amendment 13). Value text as the flag takes it (MODE).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "thinking_token_budget": {
+                      "description": "Engine flag `--thinking-token-budget` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    }
+                  }
+                },
+                "lora": {
+                  "description": "LoRA adapters and control vectors (amendment 13). Every member is optional and binds to one engine flag; an absent member leaves the engine's own default.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [],
+                  "properties": {
+                    "control_vector": {
+                      "description": "Engine flag `--control-vector` (amendment 13). Value text as the flag takes it (MODE).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "lora_dir": {
+                      "description": "Engine flag `--lora-dir` (amendment 13). Value text as the flag takes it (DIR).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "lora_target_modules": {
+                      "description": "Engine flag `--lora-target-modules` (amendment 13). Value text as the flag takes it (LIST).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "max_lora_rank": {
+                      "description": "Engine flag `--max-lora-rank` (amendment 13). Value text as the flag takes it (R).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "max_loras": {
+                      "description": "Engine flag `--max-loras` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    }
+                  }
+                },
+                "vision": {
+                  "description": "Image and video input limits and placement (amendment 13). Every member is optional and binds to one engine flag; an absent member leaves the engine's own default.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [],
+                  "properties": {
+                    "image_max_pixels": {
+                      "description": "Engine flag `--image-max-pixels` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "image_min_pixels": {
+                      "description": "Engine flag `--image-min-pixels` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "image_tokens": {
+                      "description": "Engine flag `--image-tokens` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "max_source_pixels": {
+                      "description": "Engine flag `--max-source-pixels` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "mm_max_patches": {
+                      "description": "Engine flag `--mm-max-patches` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "video_fps": {
+                      "description": "Engine flag `--video-fps` (amendment 13). Value text as the flag takes it (F).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "video_max_frame_tokens": {
+                      "description": "Engine flag `--video-max-frame-tokens` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "video_max_frames": {
+                      "description": "Engine flag `--video-max-frames` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "video_max_pixels": {
+                      "description": "Engine flag `--video-max-pixels` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "video_min_frames": {
+                      "description": "Engine flag `--video-min-frames` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "video_min_pixels": {
+                      "description": "Engine flag `--video-min-pixels` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "vision_tower_placement": {
+                      "description": "Engine flag `--vision-tower-placement` (amendment 13). Value text as the flag takes it (WHERE).",
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "tuning": {
+                  "description": "Prefill, tensor-parallel, expert, draft and cache tuning (amendment 13). Every member is optional and binds to one engine flag; an absent member leaves the engine's own default.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [],
+                  "properties": {
+                    "busy_prefill_chunk": {
+                      "description": "Engine flag `--busy-prefill-chunk` (amendment 13). Value text as the flag takes it (MODE).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "checkpoint_policy": {
+                      "description": "Engine flag `--checkpoint-policy` (amendment 13). Value text as the flag takes it (NAME).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "draft_coupling": {
+                      "description": "Engine flag `--draft-coupling` (amendment 13). Value text as the flag takes it (MODE).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "draft_expert_placement": {
+                      "description": "Engine flag `--draft-expert-placement` (amendment 13). Value text as the flag takes it (PLACEMENT).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "draft_model": {
+                      "description": "Engine flag `--draft-model` (amendment 13). Value text as the flag takes it (PATH).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "draft_short_from": {
+                      "description": "Engine flag `--draft-short-from` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "draft_window": {
+                      "description": "Engine flag `--draft-window` (amendment 13). Value text as the flag takes it (MODE).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "embedding_placement": {
+                      "description": "Engine flag `--embedding-placement` (amendment 13). Value text as the flag takes it (WHERE).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "expert_pin_top": {
+                      "description": "Engine flag `--expert-pin-top` (amendment 13). Value text as the flag takes it (F).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "expert_profile": {
+                      "description": "Engine flag `--expert-profile` (amendment 13). Value text as the flag takes it (FILE).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "expert_stats": {
+                      "description": "Engine flag `--expert-stats` (amendment 13). Value text as the flag takes it (FILE).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "expert_route_record": {
+                      "description": "Engine flag `--expert-route-record` (BigCherry rad0044; amendment 21). Value text as the flag takes it (FILE): write the experts each token's router chose, per routed layer, at shutdown.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "expert_route_replay": {
+                      "description": "Engine flag `--expert-route-replay` (BigCherry rad0045; amendment 22). Value text as the flag takes it (FILE): take each token's experts from a route recorded by `expert_route_record` instead of the router's own choice.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "live": {
+                      "description": "Engine flag `--live` (amendment 13). Present means the flag is given.",
+                      "enum": [
+                        "on"
+                      ]
+                    },
+                    "p2p": {
+                      "description": "Engine flag `--p2p` (amendment 13). Value text as the flag takes it (MODE).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "prefill_governor": {
+                      "description": "Prefill admission and order policy, `kind=arrival|cap|budget;key=value;...` (rad0036, VTP42). `cap`: `max_seqs` prefills with more than `long_tokens` left at once; `budget`: prompt left in flight within `factor` x the largest request; common `order=arrival|remaining` and `age_ms`. Unset is arrival, the engine's own order; the engine rejects an invalid spec at start.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "prefill_interleave": {
+                      "description": "Engine flag `--prefill-interleave` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "prefill_span": {
+                      "description": "Engine flag `--prefill-span` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "prefix_cache_ttl": {
+                      "description": "Engine flag `--prefix-cache-ttl` (amendment 13). Value text as the flag takes it (S).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "state_cache_dtype": {
+                      "description": "Engine flag `--state-cache-dtype` (amendment 13). Value text as the flag takes it (T).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "tp_attn_split": {
+                      "description": "Engine flag `--tp-attn-split` (amendment 13). Value text as the flag takes it (MODE).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "tp_wire_min_kb": {
+                      "description": "Engine flag `--tp-wire-min-kb` (amendment 13).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "weight_prefetch": {
+                      "description": "Engine flag `--weight-prefetch` (amendment 13). Value text as the flag takes it (MODE).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "weights_disk_tier": {
+                      "description": "Engine flag `--weights-disk-tier` (amendment 13). Present means the flag is given.",
+                      "enum": [
+                        "on"
+                      ]
+                    },
+                    "expert_split": {
+                      "description": "Explicit whole routed-expert counts in rank order (native --expert-split). The architecture validates the list and its support against the loaded model.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "tp_ownership": {
+                      "description": "Uneven tensor-parallel split, one count a rank in rank order: `kv=..;ffn=..[;q=..][;lk=..;lv=..]` (`--tp-ownership`, BigCherry rad0018; amendment 18). The engine checks it against the loaded model.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "pipelined_prefill": {
+                      "description": "Pipelined one-sequence prefill, all-reduces on the second lane (`--pipelined-prefill`, BigCherry rad0020; amendment 18): `auto` (the plugin's rule), `on`, `off`.",
+                      "enum": [
+                        "auto",
+                        "on",
+                        "off"
+                      ]
+                    },
+                    "pipelined_prefill_min_rows": {
+                      "description": "The narrowest pipelined prefill step, rows; 0 is the plugin's own (`--pipelined-prefill-min-rows`, BigCherry rad0020; amendment 18).",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "tune_pin": {
+                      "description": "Kernel tune pin, radiance's own `RADIANCE_TUNE` text: `op:key=value[,key=value][;op:...]`, stated as `x-bigcherry.tuning.tune-pin` and exported to the engine process only. The engine refuses an axis or value a kernel does not offer.",
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "diagnostics": {
+                  "description": "Debug switches that change what the engine does (amendment 13). Every member is optional and binds to one engine flag; an absent member leaves the engine's own default.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [],
+                  "properties": {
+                    "debug_accept_reference_kernels": {
+                      "description": "Engine flag `--debug-accept-reference-kernels` (amendment 13). Present means the flag is given.",
+                      "enum": [
+                        "on"
+                      ]
+                    },
+                    "debug_placement": {
+                      "description": "Engine flag `--debug-placement` (amendment 13). Present means the flag is given.",
+                      "enum": [
+                        "on"
+                      ]
+                    },
+                    "probe_buffers": {
+                      "description": "Buffer probe: the declared buffers whose first row the engine prints at every step, as comma-separated names, each optionally `name:rows` (`pre_attn,post,comb`), stated as `x-bigcherry.diagnostics.probe-buffers` and exported to the engine process only as `RADIANCE_DUMP_BUF`. It prints only at log level `trace` (`diagnostics.log-level`); at a lower level the engine prints nothing for it.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1024,
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_.]*(:[0-9]+)?(,[A-Za-z_][A-Za-z0-9_.]*(:[0-9]+)?)*$"
+                    },
+                    "log_level": {
+                      "description": "Engine log level (`error`, `warn`, `info`, `debug` or `trace`), stated as `x-bigcherry.diagnostics.log-level` and exported to the engine process only as `RADIANCE_LOG`. An absent member leaves the engine's own default (`info`).",
+                      "type": "string",
+                      "maxLength": 5,
+                      "pattern": "^(error|warn|info|debug|trace)$"
+                    },
+                    "op_oracle": {
+                      "description": "Op oracle: compare the device ops the engine issues against libref on the issued shapes, as `*` for every op or comma-separated op names, stated as `x-bigcherry.diagnostics.op-oracle` and exported to the engine process only as `RADIANCE_OP_ORACLE`. A step takes minutes. An absent member leaves the oracle off.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256,
+                      "pattern": "^(\\*|[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*)*)$"
+                    },
+                    "op_oracle_from": {
+                      "description": "First issue index the op oracle considers (`x-bigcherry.diagnostics.op-oracle-from`, engine `RADIANCE_OP_ORACLE_FROM`). Meaningful only with `op_oracle`.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 9,
+                      "pattern": "^[0-9]+$"
+                    },
+                    "op_oracle_max": {
+                      "description": "The most checks the op oracle makes (`x-bigcherry.diagnostics.op-oracle-max`, engine `RADIANCE_OP_ORACLE_MAX`). Meaningful only with `op_oracle`.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 9,
+                      "pattern": "^[0-9]+$"
+                    },
+                    "aql_stamp": {
+                      "description": "Dispatch times: the engine times every dispatch of one pass in N on its first card with the command processor's timestamps, kernel plugins' launches included, and appends a line per dispatch (pass, sequence, queue, kernel, start and end in ns) to the file `aql_stamp_out` names. Stated as `x-bigcherry.diagnostics.aql-stamp` and exported to the engine process only as `RADIANCE_AQL_STAMP`. Nothing is synchronised, so the gaps between dispatches are the run's own. An absent member leaves the timing off.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 9,
+                      "pattern": "^[0-9]+$"
+                    },
+                    "aql_stamp_out": {
+                      "description": "The file the dispatch times are appended to (`x-bigcherry.diagnostics.aql-stamp-out`, engine `RADIANCE_AQL_STAMP_OUT`): an absolute path. Meaningful only with `aql_stamp`; without it the engine writes `/tmp/radiance-stamps-<pid>.csv`.",
+                      "type": "string",
+                      "minLength": 2,
+                      "maxLength": 512,
+                      "pattern": "^/[A-Za-z0-9_./-]+$"
+                    }
+                  }
+                },
+                "kernels": {
+                  "description": "Engine-process kernel switches that were environment variables (amendment 14). Every member is optional; an absent member leaves the kernel's own default. The engine sets the matching variable from the member at start (rad0009).",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [],
+                  "properties": {
+                    "attn_native": {
+                      "description": "Native gfx11 prefill attention (`R3_ATTN_NATIVE`).",
+                      "type": "boolean"
+                    },
+                    "moe_native": {
+                      "description": "Native w4nl64 MoE inner loop in the engine process (`R3_MOE_NATIVE`; an unset engine reads off).",
+                      "type": "boolean"
+                    },
+                    "moe_fp16": {
+                      "description": "Grouped MoE GEMM widens E4M3 operands to f16 in the engine process (`R3_MOE_FP16`).",
+                      "type": "boolean"
+                    },
+                    "moe_ahalf": {
+                      "description": "Grouped MoE GEMM stages its activation tile as half in the engine process (`R3_MOE_AHALF`).",
+                      "type": "boolean"
+                    },
+                    "fuse_stage": {
+                      "description": "Stage a decode-sized step (at most 16 rows) in the publish kernel itself (`R3_MOE_WORKER_FUSESTAGE`; amendment 15).",
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            },
+            "helper_common": {
+              "description": "Settings shared by every helper; per-role and lab patches apply on top (spec §2.2). Present exactly when `processes.helpers` is not empty (amendment 12).",
+              "$ref": "#/$defs/helperCommon"
+            },
+            "helpers": {
+              "description": "Helper processes, ordered helper0, helper1, ...; a helper's index is its position. Empty for an engine-only configuration (amendment 12).",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role",
+                  "gpu",
+                  "vram_budget_mib",
+                  "plugins",
+                  "formats",
+                  "tier",
+                  "share"
+                ],
+                "properties": {
+                  "role": {
+                    "description": "Role name, `helper<index>`.",
+                    "type": "string",
+                    "maxLength": 32,
+                    "pattern": "^helper(?:0|[1-9][0-9]*)$"
+                  },
+                  "gpu": {
+                    "description": "The helper's GPU address.",
+                    "$ref": "#/$defs/bdf"
+                  },
+                  "vram_budget_mib": {
+                    "description": "VRAM the helper may use, MiB.",
+                    "$ref": "#/$defs/positive"
+                  },
+                  "plugins": {
+                    "description": "Kernel libraries the helper loads, in selection order (the first with a matching row supplies it); the last is the card's own library.",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  },
+                  "formats": {
+                    "description": "Expert weight formats the helper serves.",
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "w4nl64",
+                        "iq8r",
+                        "iq2_xxs",
+                        "iqr",
+                        "mxfp4_up"
+                      ]
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  },
+                  "tier": {
+                    "description": "`head` or `tail` helper tier.",
+                    "enum": [
+                      "head",
+                      "tail"
+                    ]
+                  },
+                  "share": {
+                    "description": "Relative share of owned experts.",
+                    "$ref": "#/$defs/uint"
+                  },
+                  "settings": {
+                    "description": "This role's partial override of `helper_common`.",
+                    "$ref": "#/$defs/helperPatch"
+                  }
+                }
+              },
+              "minItems": 0,
+              "maxItems": 4
+            }
+          }
+        },
+        "plan": {
+          "description": "Measured and planned state the engine and helpers verify at start-up.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "power",
+            "owner_map",
+            "state"
+          ],
+          "properties": {
+            "power": {
+              "description": "S10-resolved immutable per-BDF power plan.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "mode",
+                "profile",
+                "profile_digest",
+                "devices",
+                "cpu"
+              ],
+              "properties": {
+                "mode": {
+                  "description": "Observe never writes; apply requires settings inside the probed ranges.",
+                  "enum": [
+                    "observe",
+                    "apply"
+                  ]
+                },
+                "profile": {
+                  "description": "Echo of intent.power.profile; semantic equality is checked by S10.",
+                  "$ref": "#/$defs/powerProfileName"
+                },
+                "profile_digest": {
+                  "description": "Digest of immutable resolved named profile content.",
+                  "$ref": "#/$defs/digest"
+                },
+                "devices": {
+                  "description": "Selected engine BDFs (one per TP rank) and helper BDFs.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "role",
+                      "bdf",
+                      "settings"
+                    ],
+                    "properties": {
+                      "role": {
+                        "description": "Device role.",
+                        "$ref": "#/$defs/powerRole"
+                      },
+                      "bdf": {
+                        "description": "Device BDF.",
+                        "$ref": "#/$defs/bdf"
+                      },
+                      "settings": {
+                        "description": "Immutable resolved settings; empty when no power change applies.",
+                        "$ref": "#/$defs/powerSettings"
+                      }
+                    }
+                  },
+                  "minItems": 1,
+                  "maxItems": 32
+                },
+                "cpu": {
+                  "description": "Reserved CPU policy; observe-only until an owned CPU controller exists.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "settings"
+                  ],
+                  "properties": {
+                    "settings": {
+                      "description": "Closed empty CPU settings map; no CPU writes permitted by v2.",
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {}
+                    }
+                  }
+                }
+              }
+            },
+            "resource_inputs": {
+              "description": "S8/S10 engine-measured resource ledger input; each value must carry origin evidence. Present exactly when `plan.state` is `measured`: the measuring start has no engine measurement yet.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "host_embedding_bytes",
+                "unowned_expert_bytes",
+                "staging_bytes",
+                "ngram_bytes",
+                "checkpoint_bytes",
+                "resident_other_bytes",
+                "kv_bytes_per_token",
+                "context_target_tokens",
+                "retention_target_tokens",
+                "mem_available_bytes",
+                "cgroup_headroom_bytes",
+                "pin_available_bytes",
+                "owner_map_digest",
+                "host_pool_margin_calibration",
+                "helper_footprints"
+              ],
+              "properties": {
+                "host_embedding_bytes": {
+                  "description": "Engine-measured host embedding footprint.",
+                  "$ref": "#/$defs/uint"
+                },
+                "unowned_expert_bytes": {
+                  "description": "Engine-measured unowned expert footprint.",
+                  "$ref": "#/$defs/uint"
+                },
+                "unowned_expert_resident_bytes": {
+                  "description": "Part of the unowned expert footprint the engine card keeps in VRAM beside the preferred KV; present only when the layout has no helpers and the card keeps all of it (the host pool then holds none).",
+                  "$ref": "#/$defs/uint"
+                },
+                "host_pool_limit_mib": {
+                  "description": "Host room per rank in MiB when the measured host cannot pin the entire preferred expert pool. Later measurements can lower this ceiling by the measured shortfall. Replay uses the final ceiling.",
+                  "$ref": "#/$defs/uint"
+                },
+                "staging_bytes": {
+                  "description": "Measured staging allocation.",
+                  "$ref": "#/$defs/uint"
+                },
+                "ngram_bytes": {
+                  "description": "Measured n-gram allocation.",
+                  "$ref": "#/$defs/uint"
+                },
+                "checkpoint_bytes": {
+                  "description": "Measured checkpoint allocation.",
+                  "$ref": "#/$defs/uint"
+                },
+                "resident_other_bytes": {
+                  "description": "Other resident host allocation.",
+                  "$ref": "#/$defs/uint"
+                },
+                "kv_bytes_per_token": {
+                  "description": "Measured KV bytes per token.",
+                  "$ref": "#/$defs/uint"
+                },
+                "context_target_tokens": {
+                  "description": "Context admission target in tokens.",
+                  "$ref": "#/$defs/positive"
+                },
+                "retention_target_tokens": {
+                  "description": "Retention admission target in tokens; 0 when the configuration has no host KV tier (amendment 19).",
+                  "$ref": "#/$defs/uint"
+                },
+                "mem_available_bytes": {
+                  "description": "Live MemAvailable at plan resolution.",
+                  "$ref": "#/$defs/uint"
+                },
+                "cgroup_headroom_bytes": {
+                  "description": "Live effective cgroup headroom.",
+                  "$ref": "#/$defs/uint"
+                },
+                "pin_available_bytes": {
+                  "description": "Live pinnable memory headroom.",
+                  "$ref": "#/$defs/uint"
+                },
+                "owner_map_digest": {
+                  "description": "Must equal the measured initial owner map digest.",
+                  "$ref": "#/$defs/hex64"
+                },
+                "host_pool_margin_calibration": {
+                  "description": "One host_ledger_margin.mib calibration, from seed or measured cache record.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "key",
+                    "source",
+                    "evidence",
+                    "mib"
+                  ],
+                  "properties": {
+                    "key": {
+                      "description": "Host ledger calibration key.",
+                      "const": "host_ledger_margin.mib"
+                    },
+                    "source": {
+                      "description": "Seed floor or cache-refit provenance.",
+                      "enum": [
+                        "seed",
+                        "cache"
+                      ]
+                    },
+                    "evidence": {
+                      "description": "Evidence record identity.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "mib": {
+                      "description": "Actual selected margin in MiB.",
+                      "$ref": "#/$defs/uint"
+                    }
+                  }
+                },
+                "helper_footprints": {
+                  "description": "Complete non-expert helper footprints read from worker_footprint.h.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "role",
+                      "bdf",
+                      "lanes_bytes",
+                      "pointer_banks_bytes",
+                      "slot_map_bytes",
+                      "incoming_slot_bytes",
+                      "total_bytes"
+                    ],
+                    "properties": {
+                      "role": {
+                        "description": "Selected helper role.",
+                        "$ref": "#/$defs/powerRole"
+                      },
+                      "bdf": {
+                        "description": "Selected helper BDF.",
+                        "$ref": "#/$defs/bdf"
+                      },
+                      "lanes_bytes": {
+                        "description": "Lane allocation.",
+                        "$ref": "#/$defs/uint"
+                      },
+                      "pointer_banks_bytes": {
+                        "description": "Pointer bank allocation.",
+                        "$ref": "#/$defs/uint"
+                      },
+                      "slot_map_bytes": {
+                        "description": "Slot map allocation.",
+                        "$ref": "#/$defs/uint"
+                      },
+                      "incoming_slot_bytes": {
+                        "description": "Incoming slot allocation.",
+                        "$ref": "#/$defs/uint"
+                      },
+                      "total_bytes": {
+                        "description": "Total non-expert memory footprint.",
+                        "$ref": "#/$defs/uint"
+                      }
+                    }
+                  },
+                  "minItems": 0,
+                  "maxItems": 32
+                }
+              }
+            },
+            "owner_map": {
+              "description": "Initial expert ownership; the live mailbox epochs own later placement (spec §4).",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "owner_map_sha256",
+                "helpers"
+              ],
+              "properties": {
+                "owner_map_sha256": {
+                  "description": "Digest of all helpers' owned sets in helper order (spec §4).",
+                  "$ref": "#/$defs/hex64"
+                },
+                "helpers": {
+                  "description": "Owned sets, aligned by index with `processes.helpers`; empty exactly when there are no helpers.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "owned_sha256",
+                      "count",
+                      "bytes",
+                      "experts"
+                    ],
+                    "properties": {
+                      "owned_sha256": {
+                        "description": "Digest of this helper's owned set (spec §4).",
+                        "$ref": "#/$defs/hex64"
+                      },
+                      "count": {
+                        "description": "Number of owned experts; equals `experts.length`.",
+                        "$ref": "#/$defs/uint"
+                      },
+                      "bytes": {
+                        "description": "Device bytes of the owned experts.",
+                        "$ref": "#/$defs/uint"
+                      },
+                      "experts": {
+                        "description": "Owned `[layer, expert]` pairs in selection order.",
+                        "type": "array",
+                        "items": {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "$ref": "#/$defs/uint"
+                            },
+                            {
+                              "$ref": "#/$defs/uint"
+                            }
+                          ],
+                          "items": false,
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "minItems": 0
+                      }
+                    }
+                  },
+                  "minItems": 0,
+                  "maxItems": 4
+                }
+              }
+            },
+            "state": {
+              "description": "`measured`: `engine_memory` is present and every start path accepts the manifest. `unmeasured`: the owner map and settings only, for the one measuring start that produces the plan (`engine_memory` absent); every serving start refuses it.",
+              "enum": [
+                "measured",
+                "unmeasured"
+              ]
+            },
+            "engine_memory": {
+              "description": "The engine's measured memory plan and its cache identity (spec §5).",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "cache_version",
+                "cache_key",
+                "model_identity",
+                "engine_identity",
+                "expected"
+              ],
+              "properties": {
+                "cache_version": {
+                  "description": "Plan cache format; exactly 1.",
+                  "const": 1
+                },
+                "cache_key": {
+                  "description": "Plan cache key (spec §5.1).",
+                  "$ref": "#/$defs/hex64"
+                },
+                "model_identity": {
+                  "description": "Model container identity.",
+                  "$ref": "#/$defs/hex64"
+                },
+                "engine_identity": {
+                  "description": "Radiance binary and runtime identity.",
+                  "$ref": "#/$defs/hex64"
+                },
+                "expected": {
+                  "description": "The measured plan the live plan is checked against (spec §5.2).",
+                  "$ref": "#/$defs/enginePlan"
+                }
+              }
+            }
+          }
+        },
+        "experiment": {
+          "description": "Lab-only experiments; forbidden when the profile is `production`.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "placement": {
+              "description": "Live placement experiment.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "mode"
+              ],
+              "properties": {
+                "mode": {
+                  "description": "`observe` (no change) or `forced_churn` (requires `forced`).",
+                  "enum": [
+                    "observe",
+                    "forced_churn"
+                  ]
+                },
+                "forced": {
+                  "description": "The forced placement schedule (RHP11 validation): one proposal per step, in order, the whole list `repeat` times. Required by mode `forced_churn`, forbidden by `observe`.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "repeat",
+                    "steps"
+                  ],
+                  "properties": {
+                    "repeat": {
+                      "description": "How many times the step list is issued.",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000
+                    },
+                    "pace_requests": {
+                      "description": "Pacing: a proposal is issued only once the helpers' completed lane requests (the sum over lanes of `done_sequence`) have advanced by at least this many since the previous proposal was issued; the first waits for this many after the serving gate opens. Spreads the schedule across a run's work. Absent: no pacing, each proposal is issued as soon as the previous transaction finished.",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 4294967295
+                    },
+                    "steps": {
+                      "description": "Ordered placement steps.",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "kind",
+                          "a_layer",
+                          "a_expert"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "description": "`move` one expert to `destination`; `swap` two named experts; `auto_swap` the first eligible distinct pair, excluding the previous transaction (`a_layer`, `a_expert` carry its x, y).",
+                            "enum": [
+                              "move",
+                              "swap",
+                              "auto_swap"
+                            ]
+                          },
+                          "a_layer": {
+                            "description": "Layer of the first expert (for `auto_swap`, x).",
+                            "$ref": "#/$defs/uint"
+                          },
+                          "a_expert": {
+                            "description": "First expert (for `auto_swap`, y).",
+                            "$ref": "#/$defs/uint"
+                          },
+                          "destination": {
+                            "description": "Destination helper index of a `move`.",
+                            "$ref": "#/$defs/uint"
+                          },
+                          "b_layer": {
+                            "description": "Layer of the second expert of a `swap`.",
+                            "$ref": "#/$defs/uint"
+                          },
+                          "b_expert": {
+                            "description": "Second expert of a `swap`.",
+                            "$ref": "#/$defs/uint"
+                          }
+                        }
+                      },
+                      "minItems": 1,
+                      "maxItems": 1024
+                    }
+                  }
+                },
+                "epoch_cycle_s": {
+                  "description": "Helper 0 runs a no-op placement epoch cycle (close, drain, recommit the same placement, reopen) every this many seconds of burst (RHP11 validation); absent: off.",
+                  "$ref": "#/$defs/positive"
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "mode": {
+                        "const": "forced_churn"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "forced"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "mode": {
+                        "const": "observe"
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ]
+                  },
+                  "then": {
+                    "not": {
+                      "required": [
+                        "forced"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "shape": {
+              "description": "Lab overlay of helper settings, applied after the per-role patches.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [],
+              "properties": {
+                "helper_common": {
+                  "description": "Partial override for every helper.",
+                  "$ref": "#/$defs/helperPatch"
+                },
+                "helpers": {
+                  "description": "Per-role partial overrides.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "role",
+                      "settings"
+                    ],
+                    "properties": {
+                      "role": {
+                        "description": "Role the override applies to.",
+                        "type": "string",
+                        "maxLength": 32,
+                        "pattern": "^helper(?:0|[1-9][0-9]*)$"
+                      },
+                      "settings": {
+                        "description": "Partial helper settings for that role.",
+                        "$ref": "#/$defs/helperPatch"
+                      }
+                    }
+                  },
+                  "minItems": 1,
+                  "maxItems": 4
+                }
+              },
+              "minProperties": 1
+            },
+            "diagnostics": {
+              "description": "Lab diagnostics by concern.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [],
+              "properties": {
+                "gemv": {
+                  "description": "GEMV diagnostics.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [],
+                  "properties": {
+                    "probe_mode": {
+                      "description": "GEMV probe mode (0, 1 or 2).",
+                      "enum": [
+                        0,
+                        1,
+                        2
+                      ]
+                    }
+                  },
+                  "minProperties": 1
+                },
+                "lanes": {
+                  "description": "Lane diagnostics.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [],
+                  "properties": {
+                    "capture_file": {
+                      "description": "Lane capture file; null disables capture.",
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "capture_every": {
+                      "description": "Capture every Nth request.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "capture_max": {
+                      "description": "Most requests captured.",
+                      "$ref": "#/$defs/positive"
+                    },
+                    "trace_level": {
+                      "description": "Lane trace verbosity.",
+                      "$ref": "#/$defs/uint"
+                    },
+                    "test_stop_at": {
+                      "description": "Test hook stop point; null disables it.",
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "minProperties": 1
+                },
+                "kernels": {
+                  "description": "Kernel diagnostics.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [],
+                  "properties": {
+                    "plugin_override": {
+                      "description": "Plugin library to load instead; null keeps the configured one.",
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "poison": {
+                      "description": "Fill pattern for uninitialized outputs.",
+                      "enum": [
+                        "off",
+                        "zero",
+                        "one"
+                      ]
+                    },
+                    "sweep_fast": {
+                      "description": "Shorten kernel sweeps.",
+                      "type": "boolean"
+                    }
+                  },
+                  "minProperties": 1
+                }
+              },
+              "minProperties": 1
+            },
+            "engine": {
+              "description": "Lab-only engine diagnostics (amendment 11): flags the engine takes that are not serving configuration. Forbidden by the `production` profile with the rest of `spec.experiment`.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [],
+              "properties": {
+                "profile_ops": {
+                  "description": "Present means per-op device timing (`--profile-ops`).",
+                  "enum": [
+                    "on"
+                  ]
+                },
+                "debug_selection": {
+                  "description": "Present means the engine prints its selection table (`--debug-selection`).",
+                  "enum": [
+                    "on"
+                  ]
+                },
+                "deterministic": {
+                  "description": "Present pins placement to the plan the loader made (`--deterministic`).",
+                  "enum": [
+                    "on"
+                  ]
+                },
+                "kv_resident": {
+                  "description": "Stream the sparse attention group's KV from host memory, resident tokens (`--kv-resident`).",
+                  "$ref": "#/$defs/positive"
+                },
+                "routing_evidence": {
+                  "description": "Record routing evidence (`RAD_ROUTING_EVIDENCE`, patch rad0010).",
+                  "type": "boolean"
+                },
+                "shadow": {
+                  "description": "Publish owned routes and compare the helper's rows against the engine's (`R3_MOE_WORKER_SHADOW`, diagnostic build, patches rad0002 and rad0004).",
+                  "type": "boolean"
+                },
+                "mask_only": {
+                  "description": "Mask and rescatter owned routes: 1 adds the engine's captured rows, 2 adds the helper's (`R3_MOE_WORKER_MASK_ONLY`, diagnostic build, patches rad0002 and rad0004).",
+                  "enum": [
+                    0,
+                    1,
+                    2
+                  ]
+                }
+              },
+              "minProperties": 1
+            }
+          },
+          "minProperties": 1
+        },
+        "native_config": {
+          "description": "The admitted source YAML, bound to its byte digest and execution root.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "yaml_utf8",
+            "sha256",
+            "resolution_root"
+          ],
+          "properties": {
+            "yaml_utf8": {
+              "description": "Original UTF-8 bytes of the admitted YAML, including comments and line endings. Secret values are excluded.",
+              "type": "string",
+              "minLength": 1
+            },
+            "sha256": {
+              "description": "SHA-256 of exactly the decoded yaml_utf8 bytes.",
+              "$ref": "#/$defs/hex64"
+            },
+            "resolution_root": {
+              "description": "Absolute working directory used by planning, the engine and exact stored replay.",
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "intent": {
+                "properties": {
+                  "service": {
+                    "properties": {
+                      "profile": {
+                        "const": "production"
+                      }
+                    },
+                    "required": [
+                      "profile"
+                    ]
+                  }
+                },
+                "required": [
+                  "service"
+                ]
+              }
+            },
+            "required": [
+              "intent"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "experiment"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "experiment"
+            ]
+          },
+          "then": {
+            "properties": {
+              "intent": {
+                "properties": {
+                  "service": {
+                    "properties": {
+                      "profile": {
+                        "const": "lab"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "provenance": {
+      "description": "Map from a JSON Pointer to the record of where that value (and its descendants) came from; the root \"\" record is required (spec §7).",
+      "type": "object",
+      "required": [
+        ""
+      ],
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/jsonPointer"
+      },
+      "additionalProperties": {
+        "description": "Provenance of the value at the key's JSON Pointer.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "origin",
+          "source",
+          "class",
+          "lifecycle",
+          "confidence",
+          "inputs"
+        ],
+        "properties": {
+          "origin": {
+            "description": "Input layer that set the value.",
+            "enum": [
+              "schema_default",
+              "site",
+              "profile",
+              "cli",
+              "detected",
+              "derived",
+              "calibrated",
+              "experiment"
+            ]
+          },
+          "source": {
+            "description": "Human-readable source: file and key, detector or derivation.",
+            "type": "string",
+            "minLength": 1
+          },
+          "class": {
+            "description": "Kind of value: operator policy, detected fact, derived, tuned (calibrated) or diagnostic.",
+            "enum": [
+              "policy",
+              "fact",
+              "derived",
+              "tuned",
+              "diagnostic"
+            ]
+          },
+          "lifecycle": {
+            "description": "When the value may change: only at start-up, at a step boundary, or live.",
+            "enum": [
+              "startup_only",
+              "step_boundary",
+              "live"
+            ]
+          },
+          "confidence": {
+            "description": "Exact, measured or estimated.",
+            "enum": [
+              "exact",
+              "measured",
+              "estimate"
+            ]
+          },
+          "inputs": {
+            "description": "JSON Pointers of the values this one was derived from.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/jsonPointer"
+            },
+            "minItems": 0
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "uint": {
+      "description": "Unsigned integer within I-JSON's safe range.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "positive": {
+      "description": "Positive integer within I-JSON's safe range.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "hex64": {
+      "description": "64 lowercase hexadecimal digits.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "digest": {
+      "description": "`sha256:` followed by 64 lowercase hexadecimal digits.",
+      "type": "string",
+      "maxLength": 71,
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "bdf": {
+      "description": "PCI address, `dddd:bb:dd.f`, lowercase.",
+      "type": "string",
+      "maxLength": 12,
+      "pattern": "^[0-9a-f]{4}:[0-9a-f]{2}:[0-1][0-9a-f]\\.[0-7]$"
+    },
+    "jsonPointer": {
+      "description": "RFC 6901 JSON Pointer; \"\" is the root.",
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^(|/(?:[^~/]|~[01])*(?:/(?:[^~/]|~[01])*)*)$"
+    },
+    "helperCommon": {
+      "description": "The seven helper concern groups (spec §2.1).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cpu",
+        "runtime",
+        "lanes",
+        "combine",
+        "kernels",
+        "placement"
+      ],
+      "properties": {
+        "cpu": {
+          "description": "CPU paths.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reference",
+            "affinity"
+          ],
+          "properties": {
+            "reference": {
+              "description": "Use the CPU reference path.",
+              "type": "boolean"
+            },
+            "affinity": {
+              "description": "Worker CPU affinity: `auto` or `all`.",
+              "enum": [
+                "auto",
+                "all"
+              ]
+            }
+          }
+        },
+        "runtime": {
+          "description": "Helper runtime behaviour.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "power_save"
+          ],
+          "properties": {
+            "power_save": {
+              "description": "Let the helper idle its GPU between requests.",
+              "type": "boolean",
+              "default": true
+            },
+            "prequeue": {
+              "description": "Native IQ8R prequeue: `auto` uses it where the helper qualifies (a build with the device weight-table ownership patch, IQ8R with no placement policy), `off` never.",
+              "enum": [
+                "auto",
+                "off"
+              ],
+              "default": "auto"
+            }
+          }
+        },
+        "lanes": {
+          "description": "Request lanes.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "small_lanes"
+          ],
+          "properties": {
+            "small_lanes": {
+              "description": "Up to four sorted small-lane row thresholds.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/positive"
+              },
+              "minItems": 0,
+              "maxItems": 4
+            }
+          }
+        },
+        "combine": {
+          "description": "Helper-side combine.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "min_rows",
+            "threads"
+          ],
+          "properties": {
+            "enabled": {
+              "description": "Combine expert outputs on the helper.",
+              "type": "boolean"
+            },
+            "min_rows": {
+              "description": "Fewest rows a combine is used for.",
+              "$ref": "#/$defs/positive"
+            },
+            "threads": {
+              "description": "Combine worker threads.",
+              "$ref": "#/$defs/positive"
+            }
+          }
+        },
+        "kernels": {
+          "description": "Kernel choices.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "native",
+            "fp16",
+            "ahalf",
+            "moe_form",
+            "vecio",
+            "sparse_act"
+          ],
+          "properties": {
+            "native": {
+              "description": "Use native kernels.",
+              "type": "boolean"
+            },
+            "fp16": {
+              "description": "Use fp16 kernels.",
+              "type": "boolean"
+            },
+            "ahalf": {
+              "description": "Use half-precision activations.",
+              "type": "boolean"
+            },
+            "moe_form": {
+              "description": "MoE kernel form (0, 1 or 2).",
+              "enum": [
+                0,
+                1,
+                2
+              ]
+            },
+            "vecio": {
+              "description": "Vectorized I/O.",
+              "type": "boolean"
+            },
+            "sparse_act": {
+              "description": "Sparse activations.",
+              "type": "boolean"
+            }
+          }
+        },
+        "placement": {
+          "description": "Load balancing across helpers.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "balance"
+          ],
+          "properties": {
+            "balance": {
+              "description": "Balance load across helpers by speed.",
+              "type": "boolean"
+            },
+            "balance_speeds_milli": {
+              "description": "Per-helper relative speed in thousandths (1000 = 1.0); one value per helper, only when balance is true.",
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "helperPatch": {
+      "description": "A partial `helperCommon`: each present group is a nonempty partial field map (spec §2.2).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {
+          "description": "CPU paths.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "reference": {
+              "description": "Use the CPU reference path.",
+              "type": "boolean"
+            },
+            "affinity": {
+              "description": "Worker CPU affinity: `auto` or `all`.",
+              "enum": [
+                "auto",
+                "all"
+              ]
+            }
+          },
+          "minProperties": 1
+        },
+        "runtime": {
+          "description": "Helper runtime behaviour.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "power_save": {
+              "description": "Let the helper idle its GPU between requests.",
+              "type": "boolean"
+            },
+            "prequeue": {
+              "description": "Native IQ8R prequeue: `auto` uses it where the helper qualifies (a build with the device weight-table ownership patch, IQ8R with no placement policy), `off` never.",
+              "enum": [
+                "auto",
+                "off"
+              ]
+            }
+          },
+          "minProperties": 1
+        },
+        "lanes": {
+          "description": "Request lanes.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "small_lanes": {
+              "description": "Up to four sorted small-lane row thresholds.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/positive"
+              },
+              "minItems": 0,
+              "maxItems": 4
+            }
+          },
+          "minProperties": 1
+        },
+        "combine": {
+          "description": "Helper-side combine.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "description": "Combine expert outputs on the helper.",
+              "type": "boolean"
+            },
+            "min_rows": {
+              "description": "Fewest rows a combine is used for.",
+              "$ref": "#/$defs/positive"
+            },
+            "threads": {
+              "description": "Combine worker threads.",
+              "$ref": "#/$defs/positive"
+            }
+          },
+          "minProperties": 1
+        },
+        "kernels": {
+          "description": "Kernel choices.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "native": {
+              "description": "Use native kernels.",
+              "type": "boolean"
+            },
+            "fp16": {
+              "description": "Use fp16 kernels.",
+              "type": "boolean"
+            },
+            "ahalf": {
+              "description": "Use half-precision activations.",
+              "type": "boolean"
+            },
+            "moe_form": {
+              "description": "MoE kernel form (0, 1 or 2).",
+              "enum": [
+                0,
+                1,
+                2
+              ]
+            },
+            "vecio": {
+              "description": "Vectorized I/O.",
+              "type": "boolean"
+            },
+            "sparse_act": {
+              "description": "Sparse activations.",
+              "type": "boolean"
+            }
+          },
+          "minProperties": 1
+        },
+        "placement": {
+          "description": "Load balancing across helpers.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "balance": {
+              "description": "Balance load across helpers by speed.",
+              "type": "boolean"
+            },
+            "balance_speeds_milli": {
+              "description": "Per-helper relative speed in thousandths (1000 = 1.0); one value per helper, only when balance is true.",
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "minProperties": 1
+        }
+      },
+      "minProperties": 1
+    },
+    "enginePlan": {
+      "description": "rad0011's measured memory plan, plan_version 1 (spec §5).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_version",
+        "producer",
+        "host",
+        "checkpoints",
+        "kv_one_session",
+        "host_kv_tier",
+        "vram",
+        "host_pool_mib"
+      ],
+      "properties": {
+        "plan_version": {
+          "description": "Plan format; exactly 1.",
+          "const": 1
+        },
+        "producer": {
+          "description": "Plan producer; exactly `radiance --plan-memory (rad0011)`.",
+          "const": "radiance --plan-memory (rad0011)"
+        },
+        "host": {
+          "description": "Pinned host consumers.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "bytes",
+              "residence",
+              "from",
+              "remedy"
+            ],
+            "properties": {
+              "name": {
+                "description": "Consumer name.",
+                "type": "string",
+                "minLength": 1
+              },
+              "bytes": {
+                "description": "Bytes the consumer holds.",
+                "$ref": "#/$defs/uint"
+              },
+              "residence": {
+                "description": "`pinned`, `mlocked` or `pageable`.",
+                "enum": [
+                  "pinned",
+                  "mlocked",
+                  "pageable"
+                ]
+              },
+              "from": {
+                "description": "Where the engine computes it.",
+                "type": "string",
+                "minLength": 1
+              },
+              "remedy": {
+                "description": "What reduces it, or empty.",
+                "type": "string"
+              }
+            }
+          },
+          "minItems": 0
+        },
+        "checkpoints": {
+          "description": "Prefix checkpoint store.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "slot_bytes",
+            "floor_slots",
+            "want_slots",
+            "from"
+          ],
+          "properties": {
+            "slot_bytes": {
+              "description": "Bytes per checkpoint slot.",
+              "$ref": "#/$defs/uint"
+            },
+            "floor_slots": {
+              "description": "Slots the store must have.",
+              "$ref": "#/$defs/uint"
+            },
+            "want_slots": {
+              "description": "Slots the store would use.",
+              "$ref": "#/$defs/uint"
+            },
+            "from": {
+              "description": "Where the engine computes it.",
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "kv_one_session": {
+          "description": "KV of one full-length session.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bytes",
+            "from"
+          ],
+          "properties": {
+            "bytes": {
+              "description": "Bytes.",
+              "$ref": "#/$defs/uint"
+            },
+            "from": {
+              "description": "Where the engine computes it.",
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "host_kv_tier": {
+          "description": "RSC26: what the host KV tier costs and what it must hold, measured whether or not a tier is asked for: one host slot (every rank's part of a prefix-cache entry, replicated groups once), the tokens a slot covers and the tokens the VRAM KV pool holds. bc-serve sizes `memory.host_kv_mib: auto` from these.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "slot_bytes",
+            "block_tokens",
+            "pool_tokens",
+            "from"
+          ],
+          "properties": {
+            "slot_bytes": {
+              "description": "Bytes of one host slot (TierExec::slot_layout); 0 when the prefix cache indexes no paged group.",
+              "$ref": "#/$defs/uint"
+            },
+            "block_tokens": {
+              "description": "Tokens one slot covers (the prefix cache's block size); 0 with slot_bytes.",
+              "$ref": "#/$defs/uint"
+            },
+            "pool_tokens": {
+              "description": "Tokens of context the resolved VRAM KV pool pages, the least over the ranks; 0 when no rank pages a bounded count.",
+              "$ref": "#/$defs/uint"
+            },
+            "from": {
+              "description": "Where the engine computes it.",
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "vram": {
+          "description": "The engine card's VRAM split (vram_budget_resolve).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "claimable",
+            "statics",
+            "elastic",
+            "experts",
+            "kv",
+            "stage",
+            "kv_resolved",
+            "expert_floor",
+            "kv_ceiling",
+            "expert_ceiling",
+            "from",
+            "cards"
+          ],
+          "properties": {
+            "claimable": {
+              "description": "VRAM claimable after fixed costs (live).",
+              "$ref": "#/$defs/uint"
+            },
+            "statics": {
+              "description": "Static weights (stable).",
+              "$ref": "#/$defs/uint"
+            },
+            "elastic": {
+              "description": "Claimable minus statics (live).",
+              "$ref": "#/$defs/uint"
+            },
+            "experts": {
+              "description": "Expert residency (live).",
+              "$ref": "#/$defs/uint"
+            },
+            "kv": {
+              "description": "KV share before MiB rounding (live; never an admission input).",
+              "$ref": "#/$defs/uint"
+            },
+            "stage": {
+              "description": "Prefill staging region (live).",
+              "$ref": "#/$defs/uint"
+            },
+            "kv_resolved": {
+              "description": "Common KV budget after the staging split and MiB rounding (live; spec §5.2).",
+              "$ref": "#/$defs/uint"
+            },
+            "expert_floor": {
+              "description": "Expert residency the host pool cannot hold (stable).",
+              "$ref": "#/$defs/uint"
+            },
+            "kv_ceiling": {
+              "description": "KV for every session at full length (stable).",
+              "$ref": "#/$defs/uint"
+            },
+            "expert_ceiling": {
+              "description": "Every expert resident (stable).",
+              "$ref": "#/$defs/uint"
+            },
+            "from": {
+              "description": "Where the engine computes it.",
+              "type": "string",
+              "minLength": 1
+            },
+            "cards": {
+              "description": "Per-card facts, in rank order.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "capacity",
+                  "free",
+                  "engine_expert_plane",
+                  "expert_unit_max"
+                ],
+                "properties": {
+                  "capacity": {
+                    "description": "Card VRAM (minimum bound).",
+                    "$ref": "#/$defs/uint"
+                  },
+                  "free": {
+                    "description": "Free VRAM at measurement (live).",
+                    "$ref": "#/$defs/uint"
+                  },
+                  "engine_expert_plane": {
+                    "description": "Engine expert plane bytes (stable).",
+                    "$ref": "#/$defs/uint"
+                  },
+                  "expert_unit_max": {
+                    "description": "Largest expert unit (stable).",
+                    "$ref": "#/$defs/uint"
+                  }
+                }
+              },
+              "minItems": 1
+            }
+          }
+        },
+        "host_pool_mib": {
+          "description": "Receipt echo; equals `spec.resources.host.pool_mib`.",
+          "$ref": "#/$defs/uint"
+        }
+      }
+    },
+    "powerProfileName": {
+      "description": "Named power profile, independently selected from serving profile.",
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+    },
+    "powerRole": {
+      "description": "Engine or indexed helper role.",
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^(engine|helper[0-9]+)$"
+    },
+    "powerSettings": {
+      "description": "Resolved power settings; an empty object means no writes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "vddgfx_offset_mv": {
+          "description": "Signed VDDGFX offset in millivolts.",
+          "type": "integer"
+        },
+        "sclk_max_mhz": {
+          "description": "Maximum shader clock in MHz.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "mclk_max_mhz": {
+          "description": "Maximum memory clock in MHz.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "sclk_offset_mhz": {
+          "description": "Signed shader clock offset in MHz.",
+          "type": "integer"
+        },
+        "power_cap_w": {
+          "description": "Board power cap in watts.",
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "powerPatch": {
+      "description": "Nonempty role override of power settings.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "vddgfx_offset_mv": {
+          "description": "Signed VDDGFX offset in millivolts.",
+          "type": "integer"
+        },
+        "sclk_max_mhz": {
+          "description": "Maximum shader clock in MHz.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "mclk_max_mhz": {
+          "description": "Maximum memory clock in MHz.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "sclk_offset_mhz": {
+          "description": "Signed shader clock offset in MHz.",
+          "type": "integer"
+        },
+        "power_cap_w": {
+          "description": "Board power cap in watts.",
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "minProperties": 1
+    }
+  }
+}

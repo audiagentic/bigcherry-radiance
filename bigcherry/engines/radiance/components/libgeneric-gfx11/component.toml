@@ -1,0 +1,20 @@
+# libgeneric-gfx11: upstream's shared kernels (libgeneric) built for gfx1100, the generic fallback behind libr3d-bc.
+schema = 1
+name = "libgeneric-gfx11"
+engine = "radiance"
+targets = ["gfx1100"]
+built-against = "60883f8843138c6ba481adb0039cfbe724a920be"
+outputs = ["kernels/libgeneric_gfx11.so", "kernels/spechub_gfx11.so"]
+
+[build]
+configure = { RADIANCE_SRC = "{engine_source}", R3_TARGETS = "{targets}" }
+
+[coupling]
+upstream-headers = ["rad_abi.h"]
+upstream-files = ["abi/rad_abi.h", "libgeneric/gen_rows.cpp", "abi/rad_spechub.h", "abi/rad_abi_layout.h", "libr4d/r4d_chain.h", "libr4d/r4d_emit.h"]
+upstream-source-globs = ["libgeneric/*", "plugin/spechub/*"]
+patch-provided-files = []
+protocol-flags = []
+owned-flags = []
+runtime-env = []
+abi-version = 52

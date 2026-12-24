@@ -1,0 +1,211 @@
+{
+  "bundle_name": "bigcherryrad-07d8de91407ce39af31d8807bc8d5efc.tar.gz",
+  "bundle_sha256": "43a5acce9fab5bad8051d4f8ea8caca7c294195418b635cadb3fbad31e077166",
+  "commit": "943e77ec8b4f8ecff4470c863d02436d6cc75466",
+  "patches": [
+    {
+      "digest": "d90ed7fcaaff63c7d551c564ac326609b449c1a1e906411ae9426cc78b0b2895",
+      "id": "rad0016_vtp14_rank_code_selection"
+    },
+    {
+      "digest": "7ca8523f7894a73504af4afecca2982246e66dccc1ca2089176016dc8d47b882",
+      "id": "rad0017_vtp14_n3_shared_rendezvous"
+    },
+    {
+      "digest": "a55263caf66d5291f7a2b7d75ac5c5ece24e7e7104fbb3c93e00132e6564b609",
+      "id": "rad0018_vtp14_n2_tp_ownership"
+    },
+    {
+      "digest": "8b89ea3436eb1a4d1802851196adb4442d250bf2155440f84248c6e0becb33c3",
+      "id": "rad0019_vtp14_n2_tp_ownership_fp8"
+    },
+    {
+      "digest": "1769aaad890d56a49c023efcec5dd57d76a2a1e7e2dfb48fd865c9ee797d15b2",
+      "id": "rad0020_vtp14_tp3_pipelined_prefill"
+    },
+    {
+      "digest": "b5eda7b3e352d35315488e47ac0c95afbec6af4ad7c21a032549baa5a349ec49",
+      "id": "rad0021_vtp14_weighted_twoshot_3rank"
+    },
+    {
+      "digest": "37a23ce44e499cdc200c3b0882e46ee60c8ee205c6b7a15d2e97f74d45075b6e",
+      "id": "rad0024_ts3_decode"
+    },
+    {
+      "digest": "af3baa7d5dd2cbec4e2912a934c91da495163e335e0d2f7ba5e4eb52a76e0ea5",
+      "id": "rad0025_multiseq_pipelined_prefill"
+    },
+    {
+      "digest": "40df57e331435245a1c3c44f1c37359211a458809b16e1dfabd78f16dd74b719",
+      "id": "rad0026_mixed_pipelined_prefill"
+    },
+    {
+      "digest": "4994d59391b12f4580ab6f35dc32d140c95c09909fb291ef79a9fcd900c03848",
+      "id": "rad0027_mixed_one_pipelined_prefill"
+    },
+    {
+      "digest": "e5b6c5c5dec6a1fc1d4dc77c3842bb02ef71d4bc4db74f32aaf95c1cbecfe742",
+      "id": "rad0028_rank_consistent_block_drafts"
+    },
+    {
+      "digest": "d74f6bb6210bd62d9b4abd7aaba9097a5f5c1ca81cae52042c33639dc09fd99f",
+      "id": "rad0029_rank_own_split"
+    },
+    {
+      "digest": "18c1afdef7b6156c544d2abe7e5b5745818522d67be87a3957da65060e3a5768",
+      "id": "rad0030_int8_pipelined_prefill"
+    },
+    {
+      "digest": "17d31118796a41edf4baa48706a73a907831be0184f2181a1a6cf64d4a50dab3",
+      "id": "rad0032_ts3_duplex"
+    },
+    {
+      "digest": "36fcc4c52ef146d9d87fedbe859a199e757a641a464129b211d52136c0b38f8b",
+      "id": "rad0033_ts3_once"
+    },
+    {
+      "digest": "28dd93e04c029b4e6ea35e2fb60fe7c395952b4e40b81c4efde934f38c462e42",
+      "id": "rad0036_prefill_governor"
+    },
+    {
+      "digest": "62d389458df6a5661fc0207e2818abf0df84e74926d6e3137cf07d3abd30f708",
+      "id": "rad0048_abi44_kv_contract"
+    },
+    {
+      "digest": "814d3b674fd38774a992e6af5ca819937cc320cfeeb4415479b2fde49e5193e0",
+      "id": "rad0056_b16i8_kv"
+    },
+    {
+      "digest": "07b81afb73e0dd288897de0f86942113ff939c29b57a0403ad6cab5bd46a6fd3",
+      "id": "rad0064_owned_weighted_head"
+    },
+    {
+      "digest": "58422586c56bf7e57d62c58440359a335860805f084d999cbbff2937e2b406db",
+      "id": "rad0070_managed_native_entry"
+    },
+    {
+      "digest": "620020d80cc104ebda3ae909ca1242e1fdce1b0da5b5b10c961cbc467b7b90c1",
+      "id": "rad0002_moe_remote_handoff"
+    },
+    {
+      "digest": "4c8b8b4f995704199916c7f32896d23a36adc455198303ed297af0e1df43c6d6",
+      "id": "rad0011_plan_memory"
+    },
+    {
+      "digest": "34fb1c4ffe60bc04e61d4a79d8046fe32488bee8ced9427e7859a3fe8aa740f4",
+      "id": "rad0073_growth_error_status"
+    },
+    {
+      "digest": "70ea49df52c1c492bc37a606055f9aaa367cd4bb5f4975f7109504697ea39abc",
+      "id": "rad0074_session_beyond_pool"
+    },
+    {
+      "digest": "a9c6b0a8f38dcd35a23daf34c47ba73bcc974debdcae82f24861baa78ebc7618",
+      "id": "rad0076_tier_kernels_per_rank"
+    },
+    {
+      "digest": "de89653370cdca696d40afa66e7341830b6ecdfac615a9f7994515115843af11",
+      "id": "rad0078_sessions_fresh"
+    },
+    {
+      "digest": "8a982d0639966dc1bfac02c24285d0f33e9f4c80218ab4389dab38d0d4f52f28",
+      "id": "rad0079_tier_rebind_lost"
+    },
+    {
+      "digest": "40a821a21e1772f28e1c935b2c2df9f12d94cd9011543cd09515d0efff189788",
+      "id": "rad0080_tier_host_tokens"
+    },
+    {
+      "digest": "99e75ad9f6123afe8eed52e2b6e8d8b70ae1eced626df288c391dcf87bf78b13",
+      "id": "rad0081_tier_verify"
+    },
+    {
+      "digest": "6d74046b73129a3373f40225fbee89a189f4eea1afdd8b32c788b1fd4a00ecd7",
+      "id": "rad0082_kv_cache_method"
+    },
+    {
+      "digest": "1ac5bf9c731936d4783f89e0c1fcb3ede6650d9c3af7e5b5524eba10f9048b33",
+      "id": "rad0083_prefix_early_publish"
+    },
+    {
+      "digest": "6fa4861a8dac6cf23707b4790c17542d42c7b06bd1abfc3e1d7c5a7768cc6c3b",
+      "id": "rad0098_explicit_rank_arch"
+    },
+    {
+      "digest": "65b3664b476eca26293acae4843d8179edae3c24a05eaf48f1e37ec49b7caecf",
+      "id": "rad0101_qwen4_whole_expert_split"
+    },
+    {
+      "digest": "7b8d266d4a7826698d87c9088bebcfeb11bd44c404dea031e6e21b0b1e88bad9",
+      "id": "rad0102_native_device_weight_tables"
+    },
+    {
+      "digest": "6310c27b6dbd6954f07d372c44eee00f8cc9bed13b0f4eac9fdbc7be3508632e",
+      "id": "rad0106_moe_route_observer"
+    },
+    {
+      "digest": "1a9038dbfe1edaeb80bec9e608408702bd78f376be0d325d7f5670e0bcf2c68a",
+      "id": "rad0107_gdn_update_no_spill"
+    },
+    {
+      "digest": "418782298829a3acb6970e906de6bf2a7e53898a781f960a9de242e87813891d",
+      "id": "rad0111_moe_route_report_opt_out"
+    },
+    {
+      "digest": "3502bb089db44b8ddcf5e02e5fe1f76197334a2c20ab46b7392d16e68af4bbf5",
+      "id": "rad0112_int8_kpar_launch"
+    },
+    {
+      "digest": "a0a617290f63ad2a1ca3725b2c5502f2878bf2c399f78fbba2941d353ba654ce",
+      "id": "rad0114_chain_beyond_upstream"
+    },
+    {
+      "digest": "ea03c5e31c2fe7eec774c525dccdda3d71216801873c8c235a57a623b0f495de",
+      "id": "rad0115_moe_down_tiles"
+    },
+    {
+      "digest": "d80c44fbdcbf1fceeac6ea408641db21ecdf625fafc0d02f5957922b479c2276",
+      "id": "rad0116_kpar2_unchained_only"
+    },
+    {
+      "digest": "24fdf604f4424b378e241e5c0bfcecc166067f40c87ebfa1417cad18217738d6",
+      "id": "rad0119_qsa_score_row_libr3d"
+    },
+    {
+      "digest": "1cd82e98e190c1d6ade9126b9df2b7e4b73aecda7a08af116e52bb613dbbe50b",
+      "id": "rad0120_glm03_kvfirst"
+    },
+    {
+      "digest": "5930b266336efe76bfafd1ee5488e9716c068d6dcbd2a3919a4e587973a9682b",
+      "id": "rad0121_glm04_museglimmer_owned"
+    },
+    {
+      "digest": "c8403be2f9b6909926c54278be01ca82fc795976165d7ca84a23cf5b492c9580",
+      "id": "rad0125_nck05_ownership"
+    },
+    {
+      "digest": "fa398e0242279c4c13b45ff52dac141503abb0b9cefa0c22a495ba13cb523995",
+      "id": "rad0126_nck06_nemochonk"
+    },
+    {
+      "digest": "eaa76a178ff747a16f109b36113b9d545788d4452d347c59640f61a3985c631e",
+      "id": "rad0128_glm10_pipelined_prefill"
+    },
+    {
+      "digest": "90d511033fbeb69f480a875294d85686ba98f36ba7c43a81023dd50bec1ca9c4",
+      "id": "rad0130_context_defaults"
+    },
+    {
+      "digest": "87629780fc22a279e0f1073055fee5e1ee3f39fd358eb998f32bb5fdd2793bc1",
+      "id": "rad0132_tier_empty_leader"
+    },
+    {
+      "digest": "3e86a6c8328fedaed8ec958930b57d0b2a27d522da54dc1aae977181ba6dab27",
+      "id": "rad0134_device_band_gate"
+    }
+  ],
+  "release": "bc-radiance-2121.3.0",
+  "source_tree_oid": "fce5e34ba1603b3e8e619151b5b6796266b376d9",
+  "upstream": "v2.12.1",
+  "upstream_commit": "60883f8843138c6ba481adb0039cfbe724a920be"
+}
