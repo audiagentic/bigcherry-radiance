@@ -1,11 +1,11 @@
-# bc-radiance-2.12.1-r6
+# bc-radiance-2.12.1-r7
 
 BigCherry generates this branch from Radiance v2.12.1 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/943e77ec8b4f8ecff4470c863d02436d6cc75466).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/81ff49b2d37d644aff92b3163ffd12c7692b7974).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
-BigCherry modified the upstream files listed below. The patch commits
-describe each change. The bigcherry directory contains additional sources.
+The patch commits describe the changes listed below. The `bigcherry/`
+directory contains additional sources.
 Build with Bash, CMake, Ninja, C++20, Python 3, FFmpeg development libraries
 and the ROCm SDK. From the root of this clone run
 
@@ -19,21 +19,30 @@ Use CMAKE_BUILD_PARALLEL_LEVEL to limit parallel compilation. The optional
 --targets argument sets the upstream GPU targets. Each component builds
 for the devices specified in its own declaration.
 
-[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2121.3.0)
+[What each feature does and how to turn it on](docs/BIGCHERRY_FEATURES.md)
+
+[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2121.4.0)
 
 Supply your own configurations and heat files. The serving integration tests
 use fixtures from the BigCherry checkout. Build here with BUILD_TESTING=OFF.
 
-bigcherryrad-07d8de91407ce39af31d8807bc8d5efc.tar.gz SHA-256: 43a5acce9fab5bad8051d4f8ea8caca7c294195418b635cadb3fbad31e077166
+bigcherryrad-e5e9a27dbce7ff3a11c91aa69d102e5f.tar.gz SHA-256: c64ccc8502ff8bc717c25e99bd711e12adc757a963e403b47a5315a7b4e3dcab
+
+## Licensing
+
+BigCherry's files under `bigcherry/` are licensed under the [Apache License 2.0](../LICENSE).
+
+Third-party code retains the licences listed here.
+
+- [`engines/radiance/components/serving/third_party/LICENSE.tomlplusplus`](engines/radiance/components/serving/third_party/LICENSE.tomlplusplus)
+- [`engines/radiance/components/serving/third_party/nlohmann/LICENSE.MIT`](engines/radiance/components/serving/third_party/nlohmann/LICENSE.MIT)
 
 ## Modified upstream files
 
-- `abi/bc_moe_remote.h`
 - `abi/rad_abi_layout_rows.h`
 - `abi/rad_builder.h`
 - `abi/rad_op_schemas.h`
 - `abi/rad_runtime.h`
-- `arch/common/bc_moe_remote_block.h`
 - `arch/common/rad_arch.h`
 - `arch/common/rad_block_attn_gated_q.h`
 - `arch/common/rad_block_dflash2.h`
@@ -48,13 +57,10 @@ bigcherryrad-07d8de91407ce39af31d8807bc8d5efc.tar.gz SHA-256: 43a5acce9fab5bad80
 - `arch/mistrallarge5/rad_block_ml5_mtp.h`
 - `arch/mistrallarge5/rad_block_sdsa.h`
 - `arch/museglimmer/museglimmer.cpp`
-- `arch/museglimmer/rad_museglimmer_pipeline.h`
 - `arch/qwen35_fp8/qwen35_fp8.cpp`
 - `arch/qwen4exp_fp8/qwen4exp_fp8.cpp`
 - `arch/qwen4exp_fp8/rad_block_mtp_hc.h`
 - `core/CMakeLists.txt`
-- `core/bc_plan_memory.cpp`
-- `core/bc_plan_memory.h`
 - `core/build/rad_build.h`
 - `core/build/rad_builder.cpp`
 - `core/config.cpp`
@@ -72,23 +78,13 @@ bigcherryrad-07d8de91407ce39af31d8807bc8d5efc.tar.gz SHA-256: 43a5acce9fab5bad80
 - `core/mem/kv.cpp`
 - `core/mem/kvtier.cpp`
 - `core/mem/kvtier.h`
-- `core/mem/packed_kv.h`
 - `core/mem/prefix.cpp`
 - `core/mem/prefix.h`
 - `core/mem/vram_budget.cpp`
 - `core/mem/vram_budget.h`
-- `core/place/bc_moe_remote.cpp`
-- `core/place/bc_moe_remote_engine.h`
-- `core/place/bc_moe_remote_place.h`
 - `core/place/planner.cpp`
 - `core/place/planner.h`
 - `core/plugin/bands.cpp`
-- `core/plugin/bc_rank_devices.cpp`
-- `core/plugin/bc_rank_devices.h`
-- `core/plugin/bc_rank_engine.cpp`
-- `core/plugin/bc_rank_engine.h`
-- `core/plugin/bc_shared_slot.cpp`
-- `core/plugin/bc_shared_slot.h`
 - `core/plugin/loader.cpp`
 - `core/plugin/registry.h`
 - `core/plugin/select.cpp`
@@ -117,10 +113,6 @@ bigcherryrad-07d8de91407ce39af31d8807bc8d5efc.tar.gz SHA-256: 43a5acce9fab5bad80
 - `kernelcommon/rad_ar_entry.h`
 - `kernelcommon/rad_gpu_shapes.h`
 - `libgeneric/gen_rows.cpp`
-- `libr4d/bc_ar_share.h`
-- `libr4d/bc_b16_decode_impl.h`
-- `libr4d/bc_b16_prefill_impl.h`
-- `libr4d/bc_kv_rows.h`
 - `libr4d/r4d.h`
 - `libr4d/r4d_ar_entry.hip`
 - `libr4d/r4d_ar_oneshot_2rank_exact.hip`
@@ -131,7 +123,6 @@ bigcherryrad-07d8de91407ce39af31d8807bc8d5efc.tar.gz SHA-256: 43a5acce9fab5bad80
 - `libr4d/r4d_attn_paged_h128_gqa4.hip`
 - `libr4d/r4d_attn_paged_h256_gqa6.hip`
 - `libr4d/r4d_attn_prefill_h256_gqa6.hip`
-- `libr4d/r4d_b16_kv.h`
 - `libr4d/r4d_gdn_recurrent_update_k128_v128_bf16_fp32state.hip`
 - `libr4d/r4d_gemm_i8a8.hip`
 - `libr4d/r4d_model_bf16.hip`
@@ -148,10 +139,6 @@ bigcherryrad-07d8de91407ce39af31d8807bc8d5efc.tar.gz SHA-256: 43a5acce9fab5bad80
 - `tests/abi_layout_test.cpp`
 - `tests/arch_fakes.h`
 - `tests/arch_test.cpp`
-- `tests/bc_b16_kv_runtime_test.cpp`
-- `tests/bc_kv_layout_contract_test.c`
-- `tests/bc_rank_devices_test.cpp`
-- `tests/bc_shared_slot_test.cpp`
 - `tests/build_test.cpp`
 - `tests/config_test.cpp`
 - `tests/front_test.cpp`
@@ -161,3 +148,30 @@ bigcherryrad-07d8de91407ce39af31d8807bc8d5efc.tar.gz SHA-256: 43a5acce9fab5bad80
 - `tests/plugin_test.cpp`
 - `tests/sched_fakes.h`
 - `tests/sched_test.cpp`
+
+## Files added by the patches
+
+- `abi/bc_moe_remote.h`
+- `arch/common/bc_moe_remote_block.h`
+- `arch/museglimmer/rad_museglimmer_pipeline.h`
+- `core/bc_plan_memory.cpp`
+- `core/bc_plan_memory.h`
+- `core/mem/packed_kv.h`
+- `core/place/bc_moe_remote.cpp`
+- `core/place/bc_moe_remote_engine.h`
+- `core/place/bc_moe_remote_place.h`
+- `core/plugin/bc_rank_devices.cpp`
+- `core/plugin/bc_rank_devices.h`
+- `core/plugin/bc_rank_engine.cpp`
+- `core/plugin/bc_rank_engine.h`
+- `core/plugin/bc_shared_slot.cpp`
+- `core/plugin/bc_shared_slot.h`
+- `libr4d/bc_ar_share.h`
+- `libr4d/bc_b16_decode_impl.h`
+- `libr4d/bc_b16_prefill_impl.h`
+- `libr4d/bc_kv_rows.h`
+- `libr4d/r4d_b16_kv.h`
+- `tests/bc_b16_kv_runtime_test.cpp`
+- `tests/bc_kv_layout_contract_test.c`
+- `tests/bc_rank_devices_test.cpp`
+- `tests/bc_shared_slot_test.cpp`

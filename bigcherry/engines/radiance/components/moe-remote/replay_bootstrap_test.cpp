@@ -1,3 +1,4 @@
+#include "mailbox_shape_fixture.h"
 #include "worker_bootstrap.h"
 #include "worker_slot_pool.h"
 #include "worker_generation_tables.h"

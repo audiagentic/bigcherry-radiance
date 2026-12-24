@@ -521,20 +521,33 @@ int main(int argc, char** argv) {
     const auto lanes_served = served_lanes(helper_count, helper_index, engine_ranks, lane_classes.count);
 #if R3MOE_NATIVE_PREQUEUE
     // A claimed Ctx table has no host rebinding: a committed placement epoch retargets each claim (Runner::retarget_bank,
-    // called by the migration participant at the commit, lanes parked and drained). Only an IQ8R or W4NL64 configuration may use
+    // called by the migration participant at the commit, lanes parked and drained). Only an IQ8R, IQR or W4NL64 configuration may use
     // it, with epoch cycling but not yet the placement policy or forced moves (RHP11): runtime/prequeue = auto takes the
     // prequeue where the helper qualifies and the stock path otherwise; off never takes it. Only small lanes are
     // pre-queued, so several helpers and the large-lane combine do not enter into it.
-    if (gpu && (gpu->weight_format() == MOE_FMT_IQ8R || gpu->weight_format() == MOE_FMT_W4NL64) && cfg.prequeue_auto) {
+    const bool prequeue_format = gpu && (gpu->weight_format() == MOE_FMT_IQ8R || gpu->weight_format() == MOE_FMT_IQR ||
+                                         gpu->weight_format() == MOE_FMT_W4NL64);
+    if (gpu && cfg.prequeue_auto && !prequeue_format)
+        std::fprintf(stderr, "r3_moe_worker: native prequeue not used (expert format %u has no prequeue); stock path\n",
+                     uint32_t(gpu->weight_format()));
+    if (gpu && !cfg.prequeue_auto) std::fprintf(stderr, "r3_moe_worker: native prequeue off (runtime/prequeue)\n");
+    if (prequeue_format && cfg.prequeue_auto) {
         const bool qualifies = cfg.power_save && !cfg.policy.enabled && !cfg.force_enabled;
         if (!qualifies) {
             std::fprintf(stderr, "r3_moe_worker: native prequeue not used (needs no placement policy or forced moves, and dedicated small lanes)\n");
-        } else if (!gpu->prepare_prequeue(map, lanes_served)) {
-            std::fprintf(stderr, "r3_moe_worker: native prequeue refused on a qualifying helper\n");
-            raise_fault(h);
-            return 1;
         } else {
-            std::fprintf(stderr, "r3_moe_worker: native prequeue on\n");
+            switch (gpu->prepare_prequeue(map, lanes_served)) {
+            case r3::native_prequeue::Prepared::On:
+                std::fprintf(stderr, "r3_moe_worker: native prequeue on\n");
+                break;
+            case r3::native_prequeue::Prepared::NotUsed:
+                std::fprintf(stderr, "r3_moe_worker: native prequeue not used (the preparation was refused, see above); stock path\n");
+                break;
+            case r3::native_prequeue::Prepared::Fault:
+                std::fprintf(stderr, "r3_moe_worker: native prequeue failed after a weight table claim\n");
+                raise_fault(h);
+                return 1;
+            }
         }
     }
 #endif

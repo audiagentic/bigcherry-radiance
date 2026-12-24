@@ -11,7 +11,6 @@
 
 namespace bc::experts {
 using r3::moe_shm::kMaxLayers;
-using r3::moe_shm::kTopK;
 
 int64_t canonical_expert_bytes(const Container& f, uint32_t l, uint32_t e) {
     int64_t n = 0;
@@ -126,6 +125,10 @@ bool describe_expert(const Container& f, uint32_t l, uint32_t e, MoeExpertDesc* 
 
 /* The shape the container implies (RCS09): layers, routed experts, hidden, expert intermediate width. top_k is the engine's. */
 bool container_shape(const Container& f, MoeShape* s) {
+    if (f.experts && !f.top_k) {
+        std::fprintf(stderr, "bc: routed experts require n_expert_used (experts per token) in the container\n");
+        return false;
+    }
     if (!f.experts || !f.hidden) return false;
     *s = MoeShape{f.layers, f.experts, f.hidden, f.top_k, f.intermediate, 0, 0};
     return true;
@@ -154,7 +157,6 @@ bool backend_accepts(const Container& f, const char* arch, const char* formats, 
     MoeShape shape{};
     r3::moe_backend::Backend backend{};
     if (!container_shape(f, &shape) || !helper_backend(arch, formats, &backend)) return false;
-    if (!shape.top_k) shape.top_k = 1; // legacy metadata without top-k
     const RadEncoding* encoding = nullptr;
     MoeExpertDesc first{};
     for (uint32_t l = 0; l < f.layers; ++l)
@@ -297,104 +299,6 @@ bool select_owned(const Container& f, const OwnerPolicy& policy, const std::stri
                                        return reserved[(size_t)p->layer * f.experts + (uint32_t)p->expert] != 0;
                                    }),
                     order.end());
-    }
-    /* R3_MOE_WORKER_BALANCE (RAD06, needs R3_MOE_WORKER_HEAT and two helpers): the same jointly owned set the
-     * alternation below would pick, split per layer by predicted cost instead. A layer finishes when both helpers
-     * have, so each layer wants max(helper0, helper1) small; alternating down one global ranking balances the number
-     * of experts, not the work. Each helper runs this on its own, so everything here is a deterministic function of the
-     * heat file and the budget (cost ties break on expert id). Cost of an expert, from its share of its layer's routes:
-     *   lam = prefill_tokens * top_k * share      cost = (1 - exp(-lam)) * c0 + c1 * lam + (1 - exp(-lam_d)) * d0
-     * (a fixed weight-tile part when the expert is active plus a part a routed row, and the same for a decode step).
-     * The heat file holds max + 1 - count (so the hottest sort first); the counts are max - value.
-     * R3_MOE_WORKER_BALANCE_SPEED="s0,s1" scales a helper's cost by 1/s (a slower card takes less). */
-    if (policy.balance) {
-        if (helpers != 2 || flat.empty() || budgets[0] != budgets[1]) {
-            std::fprintf(stderr, "r3_moe_worker: R3_MOE_WORKER_BALANCE needs R3_MOE_WORKER_HEAT, two helpers and one budget for both\n");
-            return false;
-        }
-        if (const char* pv = policy.placement.c_str(); pv && *pv && std::strcmp(pv, "roundrobin") != 0) {
-            std::fprintf(stderr,
-                         "r3_moe_worker: R3_MOE_WORKER_BALANCE splits the experts of two equal helpers; it "
-                         "does not combine with R3_MOE_WORKER_PLACEMENT=%s\n",
-                         pv);
-            return false;
-        }
-        struct Pick { uint32_t l, e; int64_t bytes; double cost; };
-        float maxv = 0.0f;
-        for (const RadFileProfile& hp : flat) maxv = std::max(maxv, hp.share);
-        std::vector<double> layer_sum(f.layers, 0.0);
-        for (const RadFileProfile& hp : flat) layer_sum[(uint32_t)hp.layer] += (double)(maxv - hp.share);
-        const double tokens = 2048.0, decode = 11.0, c0 = 15.0, c1 = 0.09, d0 = 20.0;
-        auto cost_of = [&](const RadFileProfile& hp) {
-            const double share = layer_sum[(uint32_t)hp.layer] > 0.0 ? (double)(maxv - hp.share) / layer_sum[(uint32_t)hp.layer] : 0.0;
-            const double lam = tokens * (double)kTopK * share, lam_d = decode * (double)kTopK * share;
-            return (1.0 - std::exp(-lam)) * c0 + c1 * lam + (1.0 - std::exp(-lam_d)) * d0;
-        };
-        if (policy.balance_speeds.size() != 2 || !(policy.balance_speeds[0] > 0.0) ||
-            !(policy.balance_speeds[1] > 0.0)) {
-            std::fprintf(stderr, "r3_moe_worker: R3_MOE_WORKER_BALANCE needs two positive balance speeds\n");
-            return false;
-        }
-        double speed[2] = {policy.balance_speeds[0], policy.balance_speeds[1]};
-        /* The jointly owned set: exactly the alternation's picks (both helpers' budgets filled in turn). */
-        std::vector<Pick> joint;
-        {
-            std::vector<uint8_t> was_seen((size_t)f.layers * f.experts, 0);
-            uint64_t held[2] = {0, 0}, pos = 0;
-            for (const RadFileProfile* p : order) {
-                const uint32_t l = (uint32_t)p->layer, e = (uint32_t)p->expert;
-                uint8_t& w = was_seen[(size_t)l * f.experts + e];
-                if (w) continue;
-                w = 1;
-                const uint32_t who = (uint32_t)(pos++ % 2);
-                const int64_t bytes = laid_out_bytes(f, device_layout, l, e);
-                if (bytes <= 0) {
-                    std::fprintf(stderr, "r3_moe_worker: expert (%u,%u) cannot be sized for the device\n", l, e);
-                    return false;
-                }
-                if ((uint64_t)bytes > budget - held[who]) continue;
-                held[who] += (uint64_t)bytes;
-                joint.push_back(Pick{l, e, bytes, cost_of(*p)});
-            }
-        }
-        /* Per layer, heaviest first onto the less loaded helper; a helper whose budget cannot take the expert passes it on.
-         * The decision is made in layer / cost order, but each helper's list is emitted in the ranking order the
-         * alternation would have used (hottest first): the order is also the order the weights are allocated in. */
-        std::vector<uint32_t> idx(joint.size());
-        for (uint32_t i = 0; i < idx.size(); ++i) idx[i] = i;
-        std::stable_sort(idx.begin(), idx.end(), [&](uint32_t a, uint32_t b) {
-            const Pick& x = joint[a];
-            const Pick& y = joint[b];
-            if (x.l != y.l) return x.l < y.l;
-            if (x.cost != y.cost) return x.cost > y.cost;
-            return x.e < y.e;
-        });
-        std::vector<int8_t> assigned(joint.size(), -1);
-        uint64_t held[2] = {0, 0};
-        double load[2] = {0.0, 0.0};
-        uint32_t cur_layer = 0xffffffffu;
-        for (uint32_t i : idx) {
-            const Pick& pk = joint[i];
-            if (pk.l != cur_layer) { cur_layer = pk.l; load[0] = load[1] = 0.0; }
-            uint32_t who = load[0] + pk.cost / speed[0] <= load[1] + pk.cost / speed[1] ? 0u : 1u;
-            if ((uint64_t)pk.bytes > budget - held[who]) who ^= 1u;
-            if ((uint64_t)pk.bytes > budget - held[who]) continue;
-            held[who] += (uint64_t)pk.bytes;
-            load[who] += pk.cost / speed[who];
-            assigned[i] = (int8_t)who;
-        }
-        for (uint32_t i = 0; i < joint.size(); ++i) {
-            if (assigned[i] != (int8_t)helper) continue;
-            out->expert.emplace_back(joint[i].l, joint[i].e);
-            out->bytes += (uint64_t)joint[i].bytes;
-        }
-        std::fprintf(stderr, "r3_moe_worker: R3_MOE_WORKER_BALANCE: per-layer cost split of %zu jointly owned experts\n",
-                     joint.size());
-        if (out->expert.empty()) {
-            std::fprintf(stderr, "r3_moe_worker: R3_MOE_WORKER_MIB fits no profiled expert\n");
-            return false;
-        }
-        return true;
     }
     /* R3_MOE_WORKER_SHARES="w0,w1,..": the helpers' parts of the ranking (default equal). A slower card takes a smaller part; a part of 0
      * is a helper that owns nothing. Every helper reads the same list and takes the same decision (worker_share.h). */

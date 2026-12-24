@@ -4,6 +4,14 @@
 
 namespace r3::native_prequeue {
 
+/* What a helper's preparation came to (RSC54). Until a lane's claim is taken nothing is owned, so a refused step leaves that
+ * lane on the stock path, which rebinds its weights every step. A claim cannot be given back: a failure after one is a
+ * fault of the helper. */
+enum class Prepared { On, NotUsed, Fault };
+inline Prepared prepared(bool claimed_lane_failed, uint32_t lanes_on) {
+    return claimed_lane_failed ? Prepared::Fault : lanes_on ? Prepared::On : Prepared::NotUsed;
+}
+
 // A table claim is valid only for a stable resident generation. The worker
 // holds the owning Runner and its resident views until the stream has drained.
 class Claim {

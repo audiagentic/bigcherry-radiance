@@ -1,7 +1,7 @@
 #include "worker_slot_pool.h"
 #include "worker_footprint.h"
 #include "worker_generation_tables.h"
-#include "moe_remote_shm.h"
+#include "mailbox_shape_fixture.h"
 #include "experts.h"
 #include "rad_encoding.h"
 #include <cstdint>

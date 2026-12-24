@@ -50,11 +50,10 @@ HelperSettings populated() {
     s.budgets_mib = {1, 2, 3, 4};
     s.shares = {4, 3, 2, 1};
     s.budget_mib = 2;
-    s.balance_speeds = {0.5, 2.25};
     s.small_lanes = {3, 6};
     s.moe_form = 3;
     s.vecio = false; s.sparse_act = false;
-    s.native = false; s.fp16 = false; s.ahalf = false; s.balance = true;
+    s.native = false; s.fp16 = false; s.ahalf = false;
     s.capture = "/c"; s.poison = "one"; s.test_stop_at = "stop";
     s.capture_every = 5; s.capture_max = 6; s.trace = 7; s.moe_probe = 8;
     s.sweep_fast = true;
@@ -82,7 +81,7 @@ void wire_tests() {
     const HelperSettings s = populated();
     // The size is a tripwire: a member added to HelperSettings changes it, and this test then asks for the wire
     // (helper_settings_to_json / helper_settings_from_json) and for populated() above to learn the new member.
-    static_assert(sizeof(HelperSettings) == 1008, "HelperSettings changed: extend the wire and populated()");
+    static_assert(sizeof(HelperSettings) == 984, "HelperSettings changed: extend the wire and populated()");
     const Json j = bc::serving::helper_settings_to_json(s);
     const auto back = bc::serving::helper_settings_from_json(j);
     if (!back) std::cerr << bc::serving::v2::render_human("wire", back.error());
@@ -90,6 +89,11 @@ void wire_tests() {
     assert(bc::serving::helper_settings_to_json(back.value()) == j);   // nothing dropped, nothing invented
     assert(back.value().measuring && back.value().live_calibration && back.value().forced && back.value().live_policy);
 
+    for (const char* key : {"balance", "balance_speeds_milli"}) {
+        Json retired = j;
+        retired[key] = false;
+        expect_refused(retired, ConfigErrorCode::unknown_field, key);
+    }
     Json unknown = j; unknown["surprise"] = 1;
     expect_refused(unknown, ConfigErrorCode::unknown_field, "surprise");
     Json inner = j; inner["handoff"]["extra"] = true;
@@ -153,7 +157,7 @@ int main() {
         assert(h0.plugins == "libr3d-bc.so" && h0.formats == "w4nl64,iq2_xxs" && h0.plugin.empty());
         assert((h0.budgets_mib == std::vector<uint64_t>{22528, 22528, 14336}) && h0.budget_mib == 22528);
         assert((h0.shares == std::vector<uint64_t>{1, 1, 0}));
-        assert(!h0.balance && h0.small_lanes.empty());
+        assert(h0.small_lanes.empty());
         assert(h0.native && h0.fp16 && h0.ahalf && h0.vecio && h0.sparse_act);
         // a production manifest carries no diagnostics: all off
         assert(h0.capture.empty() && h0.poison == "0" && h0.test_stop_at.empty() && h0.trace == 0 && h0.moe_probe == 0);

@@ -15,6 +15,7 @@
 #include "worker_bootstrap_timing.h"
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <deque>
 #include "rad_abi_layout.h"
 #include "native_helper_executor.h"
@@ -43,35 +44,46 @@ public:
 #endif
     }
 #if R3MOE_NATIVE_PREQUEUE
-    bool prepare_prequeue(void *map, const std::vector<bool> &served) {
+    r3::native_prequeue::Prepared prepare_prequeue(void *map, const std::vector<bool> &served) {
+        using r3::native_prequeue::Prepared;
         using namespace r3::moe_shm;
-        const auto no = [](const char *step) {   /* the caller faults the helper: say which check did it */
-            std::fprintf(stderr, "r3_moe_worker: native prequeue: %s\n", step);
-            return false;
-        };
+        const auto say = [](const char *step) { std::fprintf(stderr, "r3_moe_worker: native prequeue: %s\n", step); };
+        /* Before the first claim: nothing is owned, every lane stays on the stock path. */
+        const auto none = [&](const char *step) { say(step); return Prepared::NotUsed; };
         PlacementControl c{};
         if (!placement_snapshot(map, &c) || !r3::worker_tables::valid_generation(c.active_slot) ||
             !c.active_epoch || c.fault_code)
-            return no("placement state");
+            return none("placement state");
         const Expert *inert = prequeue_inert(c.active_slot);
         if (!inert)
-            return no("no live expert");
+            return none("no live expert");
         size_t bytes = 0;
+        uint32_t lanes_on = 0;
         for (uint32_t lane = 0; lane < lane_.size(); ++lane) {
             if (!served[lane] || !lane_is_small(lane, lane_shape_.slots))
                 continue;
             auto &n = native_lanes_[lane];
+            const auto refused = [&](const char *step) {
+                std::fprintf(stderr, "r3_moe_worker: native prequeue not used on lane %u: %s; it takes the stock path\n", lane, step);
+            };
+            const auto failed = [&](const char *step) { say(step); return r3::native_prequeue::prepared(true, lanes_on); };
             auto &w = lane_[lane];
-            if (!n.executor || !w.cap_rows)
-                return no("lane without an executor");
+            if (!n.executor || !w.cap_rows) {
+                refused("lane without an executor");
+                continue;
+            }
             const auto in = n.executor->pair_inputs();
-            if (!in.ids || !in.weights || !in.codes || !in.scales)
-                return no("no pair inputs");
+            if (!in.ids || !in.weights || !in.codes || !in.scales) {
+                refused("no pair inputs");
+                continue;
+            }
             if (n.executor->rebind([&](const rad::WeightInfo &, int, bool down, bool scale) -> void * {
                     const auto &v = down ? inert->dn : inert->gu;
                     return scale ? v.scale : v.code;
-                }) != RAD_OK)
-                return no("binding the inert weights");
+                }) != RAD_OK) {
+                refused("binding the inert weights");
+                continue;
+            }
             const uint32_t rows = w.cap_rows;
             if (!hip_ok(hipMemsetAsync(in.ids, 0xff, rows * shape_.top_k * sizeof(int32_t), w.stream),
                         "warm ids") ||
@@ -82,54 +94,58 @@ public:
                                        w.stream),
                         "warm scales") ||
                 !launch_sort(n, w, in.ids, rows * shape_.top_k) ||
-                n.executor->issue_prepared(rows, 1) != RAD_OK || !sync_lane(lane))
-                return no("warm step");
+                n.executor->issue_prepared(rows, 1) != RAD_OK || !sync_lane(lane)) {
+                refused("warm step");
+                continue;
+            }
             std::vector<rad::Ctx::DeviceWeightTable> tables;
             if (const int claimed = n.executor->claim_device_weight_tables(tables); claimed != RAD_OK) {
                 std::fprintf(stderr, "r3_moe_worker: claiming the weight tables returned %d\n", claimed);
-                return no("weight table claim");
+                refused("weight table claim");
+                continue;
             }
             auto q = std::make_unique<Prequeue>();
             q->bank = c.active_slot;
             q->epoch = c.active_epoch;
             if (!q->claim.arm(q->bank, q->epoch, true, r3::worker_tables::valid_generation(q->bank)))
-                return no("claim arm");
+                return failed("claim arm");
             std::vector<void **> dst;
             std::vector<std::pair<uint32_t, uint32_t>> indices;
             for (const auto &tab : tables)
                 for (int64_t i = 0; i < tab.n; ++i) {
                     uint32_t e = 0, p = 0;
                     if (!n.executor->expert_plane(tab.first + i, e, p))
-                        return no("a table entry that is no expert plane");
+                        return failed("a table entry that is no expert plane");
                     dst.push_back(tab.dst + i);
                     indices.emplace_back(e, p);
                 }
             std::vector<void *> values;
             std::vector<uint8_t> live;
             if (!prequeue_values(q->bank, inert, indices, values, live))
-                return no("source pointers");
+                return failed("source pointers");
             q->indices = indices;
             const auto upload = [](Buffer &b, const auto &v) { return upload_prequeue_buffer(b, v); };
             if (!upload(q->dst, dst) || !upload(q->src, values) || !upload(q->live, live) ||
                 !q->state.ensure(sizeof(uint32_t)))
-                return no("table upload");
+                return failed("table upload");
             q->entries = static_cast<uint32_t>(dst.size());
             // Mapped cancellation word avoids a synchronous device copy while waits are armed.
             if (!hip_ok(hipHostMalloc(reinterpret_cast<void **>(&q->limit), sizeof(uint32_t), hipHostMallocMapped),
                         "native cancel word"))
-                return no("cancel word");
+                return failed("cancel word");
             *q->limit = UINT32_MAX;
             if (!hip_ok(hipHostGetDevicePointer(reinterpret_cast<void **>(&q->dev_limit), q->limit, 0),
                         "map native cancel word"))
-                return no("cancel word mapping");
+                return failed("cancel word mapping");
             bytes += q->dst.bytes + q->src.bytes + q->live.bytes + q->state.bytes;
             n.prequeue = std::move(q);
+            ++lanes_on;
             std::fprintf(stderr, "r3_moe_worker: native prequeue lane %u rows %u entries %u epoch %llu\n", lane,
                          rows, n.prequeue->entries, (unsigned long long)c.active_epoch);
         }
         std::fprintf(stderr, "r3_moe_worker: native prequeue static tables %zu device bytes (experimental)\n",
                      bytes);
-        return bytes != 0 || no("no small lane served");
+        return r3::native_prequeue::prepared(false, lanes_on);
     }
     /* A live view of the generation, whose weights stand in for every unrouted expert (an inert pointer is never read). */
     const Expert *prequeue_inert(uint32_t bank) const {
@@ -406,6 +422,8 @@ public:
     }
 
     bool open() {
+        MoeShape cs{};
+        if (!bc::experts::container_shape(model_, &cs)) return false;
         const auto& conf = r3_serving::settings();
         // Former R3_MOE_WORKER_POISON: only experiment.helper.poison in the manifest.
         poison_ = conf.poison == "zero" ? 2u : conf.poison == "0" ? 0u : 1u;
@@ -421,8 +439,8 @@ public:
         native_views_.resize(tables_.size());
         initial_locals_.assign(size_t(model_.layers)*experts(),-1);
         fixed_locals_.assign(size_t(model_.layers)*experts(),-1);
-        /* hidden width and expert count are the container's; row capacity, top-k and group are the protocol's until negotiated */
-        return set_shape(r3::moe_shm::LayoutShape{model_.hidden, model_.top_k ? model_.top_k : r3::moe_shm::kTopK, model_.experts, r3::moe_shm::kMaxRows,
+        /* hidden width and expert count are the container's; row capacity and group are the protocol's until negotiated */
+        return set_shape(r3::moe_shm::LayoutShape{model_.hidden, cs.top_k, model_.experts, r3::moe_shm::kMaxRows,
                                                   r3::moe_shm::kActGroup, model_.intermediate});
     }
 
@@ -1077,6 +1095,17 @@ private:
                 return RAD_OK;
             });
         for (const auto& error : n.executor->errors()) std::fprintf(stderr, "r3_moe_worker: native declare: %s\n", error.c_str());
+        if (rc == RAD_OK && weight_format_ == MOE_FMT_W4NL64) {
+            for (const auto& op : n.executor->program().ops) {
+                if (op.op != "silu_mul") continue;
+                static std::once_flag warned;
+                std::call_once(warned, [] {
+                    std::fprintf(stderr, "r3_moe_worker: W4 lane uses separate silu_mul and quantization. "
+                                         "Load a provider for gated_had_quant_fp8 to fuse them.\n");
+                });
+                break;
+            }
+        }
 #if R3MOE_NATIVE_PREQUEUE
         n.executor->sort_launcher = [stream = w.stream](const int32_t* ids, const r3::NativeHelperExecutor::SortOutputs& out, uint32_t slots) {
             hipLaunchKernelGGL(native_sort_kernel, dim3(1), dim3(256), 0, stream, ids, out.sorted, out.offsets, out.counts, slots, out.experts);
@@ -1279,8 +1308,6 @@ private:
     uint32_t dn_code_dtype_ = 0, dn_scale_dtype_ = 0;
     const RadKernelInfo* moe_ = nullptr;
     const RadKernelInfo* had_quant_ = nullptr;
-    const RadKernelInfo* gated_quant_ = nullptr;
-    const RadKernelInfo* gated_had_ = nullptr;   // the rotated form, so the lane kernel knows which it replaces
     uint32_t weight_format_ = MOE_FMT_W4NL64;
     const char* dtype_ = kDtype;
     std::vector<Expert> experts_;
@@ -1375,14 +1402,11 @@ private:
         return row->info;
     }
 
-    /* The four rows a W4 helper launches, chosen at the shapes it serves: row capacity at the protocol's bound, the
-     * container's widths. The grouped GEMM must resolve to one row for the gate/up and the down shapes. */
+    /* Bootstrap the common weight layout and the comparison quantizer. The
+     * native lane declares its own gated operation at each execution band. */
     bool select_w4_rows() {
         const uint32_t rows = r3::moe_shm::kMaxRows;
-        const uint32_t routes = rows * shape_.top_k;
         const std::vector<RadParam> aq = { pi("M", rows), pi("n", shape_.hidden), pi("group", kGroup), ps("dtype", "bf16") };
-        const std::vector<RadParam> gated = { pi("M", routes), pi("n", mid_w()), pi("group", kGroup),
-                                              ps("dtype", "bf16"), ps("act", "silu") };
         const RadKernelInfo* gu = select_row("moe_gemm_q", gemm_params(rows, 2 * mid_w(), shape_.hidden, 2, "token"));
         const RadKernelInfo* dn = select_row("moe_gemm_q", gemm_params(rows, shape_.hidden, mid_w(), 1, "sorted"));
         if (gu != dn) {
@@ -1391,9 +1415,7 @@ private:
         }
         moe_ = gu;
         had_quant_ = select_row("had_quant_act_fp8", aq);
-        gated_quant_ = select_row("gated_had_quant_fp8", gated);
-        gated_had_ = gated_quant_;
-        if (!moe_ || !moe_->layout || !moe_->relayout || !had_quant_ || !gated_quant_) {
+        if (!moe_ || !moe_->layout || !moe_->relayout || !had_quant_) {
             std::fprintf(stderr, "r3_moe_worker: the kernel library lacks required MoE/quant rows\n");
             return false;
         }

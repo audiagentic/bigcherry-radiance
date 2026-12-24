@@ -49,6 +49,18 @@ int main(int argc, char** argv) {
     bc::experts::Container f;
     assert(f.open(model.c_str()) && f.layers == 4 && f.experts == 16 && f.hidden == 128 && f.intermediate == 128);
     assert(bc::experts::laid_out_bytes(f, true, 0, 0) == 25344);
+    {
+        const auto missing = root / "missing-top-k.rad", stated = root / "stated-top-k.rad";
+        bc::test::write_rad(missing, 4, 16, 128, 128, {}, 0, 0, false, {}, 0);
+        bc::test::write_rad(stated, 4, 16, 128, 128, {}, 4, 0, false, {}, 3);
+        bc::experts::Container bad, good;
+        MoeShape shape{};
+        assert(bad.open(missing.c_str()) && bad.experts == 16 && !bad.top_k);
+        assert(!bc::experts::container_shape(bad, &shape));
+        assert(!bc::experts::backend_accepts(bad, "gfx1100", "w4nl64", false, nullptr));
+        assert(good.open(stated.c_str()) && good.text_layers == 4);
+        assert(bc::experts::container_shape(good, &shape) && shape.top_k == 3);
+    }
     {   /* draft layers past n_layers: held when stored like the trunk's experts, the engine's otherwise */
         const auto like = root / "draft-like.rad", other = root / "draft-other.rad";
         bc::test::write_rad(like, 5, 16, 128, 128, {}, 4);
@@ -67,7 +79,7 @@ int main(int argc, char** argv) {
         assert(d.weight.format == MOE_FMT_MXFP4_UP && d.gu_rows == 256 && d.gu_cols == 128);
         assert(bc::experts::laid_out_bytes(mx, true, 0, 0) == 2 * 128 * 256 * 17 / 32);
         assert(!bc::experts::backend_accepts(mx, "gfx1030", "w4nl64", false, nullptr));
-        assert(bc::experts::backend_accepts(mx, "gfx1030", "mxfp4_up", false, nullptr));
+        assert(bc::experts::backend_accepts(mx, "gfx1100", "mxfp4_up", false, nullptr));
         auto* scale = const_cast<RadFilePlane*>(mx.plane(mx.weight(0, 0, 1), 1));
         --scale->bytes;
         assert(!bc::experts::describe_expert(mx, 0, 0, &d));
@@ -167,7 +179,6 @@ int main(int argc, char** argv) {
         p.placement = "tail";
         p.formats = formats;
         p.shares = "1,1,1";
-        p.balance_speeds = {1.0, 1.0};
         return p;
     };
     const std::vector<bc::experts::OwnerPolicy> pols = {policy("w4nl64,iq2_xxs"), policy("w4nl64,iq2_xxs"),
@@ -312,20 +323,12 @@ int main(int argc, char** argv) {
         for (const golden::Case& c : golden::cases()) {
             bc::experts::OwnerPolicy p;
             p.formats = "w4nl64";
-            p.balance_speeds = {1.0, 1.0};
             for (const auto& [k, v] : c.env) {
                 const std::string key = k;
                 if (key == "HEAT") { p.heat = v == "@heat" ? heat_path.string() : v; p.heat_form = "hot-first"; }
                 else if (key == "PLACEMENT") p.placement = v;
                 else if (key == "FORMATS") p.formats = v;
                 else if (key == "SHARES") p.shares = v;
-                else if (key == "BALANCE") p.balance = !v.empty() && v != "0";
-                else if (key == "BALANCE_SPEED") {
-                    double speed_a = 0.0, speed_b = 0.0;
-                    if (std::sscanf(v.c_str(), "%lf,%lf", &speed_a, &speed_b) == 2 && speed_a > 0.0 &&
-                        speed_b > 0.0)
-                        p.balance_speeds = {speed_a, speed_b};
-                }
             }
             std::vector<uint64_t> budgets;
             for (uint64_t n : c.budget_experts) budgets.push_back(n * golden::kExpertBytes);
@@ -352,23 +355,12 @@ int main(int argc, char** argv) {
     {
         bc::experts::Owned own;
         const uint64_t two[2] = {20 * e, 20 * e};
-        bc::experts::OwnerPolicy bal = policy("w4nl64");
-        bal.placement = "roundrobin";
-        bal.balance = true;
-        // balance mode does not read the shares, as on main: not-all-zero shares are not required there
-        bal.shares = "0,0";
-        assert(bc::experts::select_owned(f, bal, "gfx1100", true, {}, two, 0, 2, &own) && !own.expert.empty());
-        // without balance the same shares are refused
-        bc::experts::OwnerPolicy plain = bal;
-        plain.balance = false;
+        bc::experts::OwnerPolicy plain = policy("w4nl64");
+        plain.placement = "roundrobin";
+        plain.shares = "0,0";
         assert(!bc::experts::select_owned(f, plain, "gfx1100", true, {}, two, 0, 2, &own));
         plain.shares = "4294967296,1";
         assert(!bc::experts::select_owned(f, plain, "gfx1100", true, {}, two, 0, 2, &own));
-        // balance with no or one speed is refused
-        bal.balance_speeds.clear();
-        assert(!bc::experts::select_owned(f, bal, "gfx1100", true, {}, two, 0, 2, &own));
-        bal.balance_speeds = {1.0};
-        assert(!bc::experts::select_owned(f, bal, "gfx1100", true, {}, two, 0, 2, &own));
         // error order: no budget, then backend, then the layout check, then the shares
         bool layout_called = false;
         const auto layout = [&] { layout_called = true; return false; };

@@ -33,8 +33,6 @@ struct LaneShape {
     uint32_t slots;   /* validated total helper/rank slots in this segment */
 };
 
-constexpr int64_t kExpertWidth = 640;
-constexpr int64_t kGateUpWidth = 2 * kExpertWidth;
 constexpr int64_t kGroup = 128;
 constexpr const char* kDtype = "w4nl64a8h";
 

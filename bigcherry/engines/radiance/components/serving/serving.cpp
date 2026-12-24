@@ -200,7 +200,7 @@ const std::vector<Field>& schema_fields() {
             "startup-only", 1, UINT32_MAX, {}, true);
         add("engine.rope_scaling", "string", "none",
             "launcher ROPE=none; model trained context", "policy",
-            "startup-only", 0, 0, {"none", "yarn:4"});
+            "startup-only", 0, 0, {"none", "yarn:2", "yarn:4"});
         add("engine.prefix_resume", "string", "nearest",
             "launcher PREFIX_RESUME=nearest", "policy", "startup-only", 0, 0,
             {"nearest", "exact"});
@@ -1223,10 +1223,10 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
         MoeShape cs{};
         if (!container.open(model.c_str()) || !bc::experts::container_shape(container, &cs))
             throw std::runtime_error("memory.helper_budgets_mib: cannot read the model container " + model +
-                                     " to derive the helpers' expert budgets");
+                                     " to derive the helpers' expert budgets (routed models require n_expert_used)");
         namespace fp = r3::worker_footprint;
         const fp::Shape shape{container.layers, cs.experts, cs.hidden, cs.intermediate,
-                              cs.top_k ? cs.top_k : r3::moe_shm::kTopK, r3::moe_shm::kActGroup};
+                              cs.top_k, r3::moe_shm::kActGroup};
         uint64_t largest = 0;
         for (uint32_t l = 0; l < container.layers; ++l)
             for (uint32_t e = 0; e < container.experts; ++e)

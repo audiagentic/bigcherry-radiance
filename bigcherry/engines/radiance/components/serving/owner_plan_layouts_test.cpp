@@ -61,13 +61,14 @@ int main() {
     check(!layouts.empty(), "the release ships layouts");
 
     const fs::path heat = host / "writer.hot-first";
-    {   // 4 layers x 16 experts of the fixture model, 128 histogram columns as the fixture heat file has
-        std::vector<uint32_t> counts(128 * 16, 0);
+    // 128 histogram columns as the fixture heat file has, by the layout's own fixture experts
+    const auto write_heat = [&](uint32_t experts) {
+        std::vector<uint32_t> counts(128 * experts, 0);
         for (uint32_t l = 0; l < 4; ++l)
-            for (uint32_t e = 0; e < 16; ++e) counts[l * 16 + e] = (e * 7 + l * 3) % 16 + 1;
+            for (uint32_t e = 0; e < experts; ++e) counts[l * experts + e] = (e * 7 + l * 3) % 16 + 1;
         std::ofstream(heat, std::ios::binary)
             .write(reinterpret_cast<const char*>(counts.data()), static_cast<std::streamsize>(counts.size() * sizeof counts[0]));
-    }
+    };
     size_t compared = 0, refused = 0, helpers_seen = 0;
     // A layout that states an explicit whole-expert split names its model's expert count (the counts sum to it): the fixture model of that layout has
     // as many routed experts as the split's sum, so the same split is validated and planned as shipped, with no count typed here.
@@ -89,7 +90,9 @@ int main() {
         return uint32_t{16};   // the fixture model's own count
     };
     for (const std::string& layout : layouts) {
-        bc::test::write_rad(host / "model.rad", 4, fixture_experts(layout), 128, 128, {});
+        const uint32_t experts = fixture_experts(layout);
+        bc::test::write_rad(host / "model.rad", 4, experts, 128, 128, {});
+        write_heat(experts);
         check(sv::fixture::has_preset(layout), layout + ": a generated preset exists for every shipped YAML");
         const auto resolve_with = [&](bool helpers_outside_session) {
             sv::Options options;

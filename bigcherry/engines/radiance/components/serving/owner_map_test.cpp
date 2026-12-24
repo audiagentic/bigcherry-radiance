@@ -97,7 +97,6 @@ int main(int, char**) {
         p.placement = "tail";
         p.formats = formats;
         p.shares = "1,1,0";
-        p.balance_speeds = {1.0, 1.0};
         return p;
     };
     const std::vector<bc::experts::OwnerPolicy> hand = {policy("w4nl64,iq2_xxs"), policy("w4nl64,iq2_xxs"), policy("w4nl64")};
@@ -130,7 +129,7 @@ int main(int, char**) {
     assert(implied.size() == 3);
     for (size_t i = 0; i < 3; ++i)
         assert(implied[i].heat == hand[i].heat && implied[i].placement == hand[i].placement && implied[i].formats == hand[i].formats &&
-               implied[i].shares == hand[i].shares && implied[i].balance == hand[i].balance);
+               implied[i].shares == hand[i].shares);
     assert(bc::serving::helper_archs(good) == archs && bc::serving::helper_budgets(good) == budgets);
 
     // Independent worker selector agrees exactly with the decoded manifest's
@@ -261,25 +260,6 @@ int main(int, char**) {
         m.spec.processes.helpers[0].tier = v2::HelperTier::kTail;
         m.spec.processes.helpers[2].tier = v2::HelperTier::kHead;
         assert(refused_code(m, v2::ConfigErrorCode::ownership_mismatch, "spec.processes.helpers[0].tier"));
-        m = good;   // balance with three helpers (via the experiment shape) is not a selector policy
-        m.spec.experiment = v2::Experiment{};
-        m.spec.experiment->shape = v2::ExperimentShape{};
-        m.spec.experiment->shape->helper_common = v2::HelperPatch{};
-        m.spec.experiment->shape->helper_common->placement = v2::HelperPlacementPatch{true, std::vector<int64_t>{1000, 1000, 1000}};
-        assert(refused_code(m, v2::ConfigErrorCode::invalid_value, "spec.processes.helpers[0] (effective) placement.balance"));
-        m = good;   // a helper's own settings turn balance on for it alone: inconsistent helpers are a configuration error
-        m.spec.processes.helpers[1].settings = v2::HelperPatch{};
-        m.spec.processes.helpers[1].settings->placement = v2::HelperPlacementPatch{true, std::vector<int64_t>{1000, 1000, 1000}};
-        assert(refused_code(m, v2::ConfigErrorCode::invalid_value, "spec.processes.helpers[1] (effective) placement.balance"));
-        m = good;   // speeds with balance off, and balance on with the wrong number or a non-positive speed
-        m.spec.processes.helper_common->placement.balance_speeds_milli = std::vector<int64_t>{1000, 1000, 1000};
-        assert(refused_code(m, v2::ConfigErrorCode::invalid_value, "spec.processes.helpers[0] (effective) placement.balance_speeds_milli"));
-        m = good;
-        m.spec.processes.helper_common->placement.balance = true;
-        m.spec.processes.helper_common->placement.balance_speeds_milli = std::vector<int64_t>{1000, 1000};
-        assert(refused_code(m, v2::ConfigErrorCode::invalid_value, "spec.processes.helpers[0] (effective) placement.balance_speeds_milli"));
-        m.spec.processes.helper_common->placement.balance_speeds_milli = std::vector<int64_t>{1000, 0, 1000};
-        assert(refused_code(m, v2::ConfigErrorCode::invalid_value, "spec.processes.helpers[0] (effective) placement.balance_speeds_milli"));
         m = good;   // two helpers on one GPU, and a helper on the engine's GPU
         m.spec.processes.helpers[1].gpu = m.spec.processes.helpers[0].gpu;
         assert(refused_code(m, v2::ConfigErrorCode::duplicate_field, "spec.processes.helpers[1].gpu"));
@@ -297,52 +277,6 @@ int main(int, char**) {
         m.spec.processes.helpers.resize(1);
         m.spec.plan.owner_map.helpers.resize(1);
         assert(refused_code(m, v2::ConfigErrorCode::invalid_value, "spec.handoff.placement.strategy"));
-    }
-    // Two-helper balance with non-default speeds, set through the experiment shape: the manifest's implied policy carries
-    // them, and a map planned for them verifies.
-    {
-        Json jb = j;
-        jb["spec"]["handoff"]["placement"]["strategy"] = "roundrobin";
-        Json two = Json::array({jb["spec"]["processes"]["helpers"][0], jb["spec"]["processes"]["helpers"][1]});
-        two[0]["share"] = 1;
-        two[1]["share"] = 1;
-        jb["spec"]["processes"]["helpers"] = two;
-        const v2::Manifest base2 = decode_json(jb);   // owner map is wrong for two helpers: only the policies are used below
-        v2::Manifest m = base2;
-        m.spec.experiment = v2::Experiment{};
-        m.spec.experiment->shape = v2::ExperimentShape{};
-        m.spec.experiment->shape->helper_common = v2::HelperPatch{};
-        m.spec.experiment->shape->helper_common->placement = v2::HelperPlacementPatch{true, std::vector<int64_t>{2000, 1000}};
-        const auto pol = bc::serving::owner_policies(m);
-        assert(pol.size() == 2 && pol[0].balance && pol[1].balance && pol[0].balance_speeds == std::vector<double>({2.0, 1.0}));
-        bc::experts::OwnerPolicy hb;
-        hb.heat = heat.string();
-        hb.heat_form = "hot-first";
-        hb.placement = "roundrobin";
-        hb.formats = "w4nl64,iq2_xxs";
-        hb.shares = "1,1";
-        hb.balance = true;
-        hb.balance_speeds = {2.0, 1.0};
-        const std::vector<bc::experts::OwnerPolicy> hand2 = {hb, hb};
-        bc::experts::OwnerMap bal;
-        const std::vector<uint64_t> eq = {16 * 25344ull * 2, 16 * 25344ull * 2};   // MiB-aligned below
-        std::vector<uint64_t> budgets2 = {20ull << 20, 20ull << 20};
-        assert(bc::experts::plan_owners(model, hand2, {"gfx1100", "gfx1100"}, budgets2, &bal, &why));
-        assert(!bal.helpers[0].expert.empty() && !bal.helpers[1].expert.empty());
-        (void)eq;
-        // the manifest records that map (the digests are the reader's to check); the verifier accepts it, and not the same map for speeds 1:1
-        m.spec.processes.helpers[0].vram_budget_mib = m.spec.processes.helpers[1].vram_budget_mib = 20;
-        m.spec.plan.owner_map.helpers.clear();
-        for (const bc::experts::Owned& o : bal.helpers) {
-            v2::OwnedSet set{};
-            set.count = static_cast<int64_t>(o.expert.size());
-            set.bytes = static_cast<int64_t>(o.bytes);
-            for (auto [l, e] : o.expert) set.experts.push_back({static_cast<int64_t>(l), static_cast<int64_t>(e)});
-            m.spec.plan.owner_map.helpers.push_back(std::move(set));
-        }
-        assert(!bc::serving::verify_owner_map(m, model));
-        m.spec.experiment->shape->helper_common->placement->balance_speeds_milli = std::vector<int64_t>{1000, 1000};
-        assert(refused_at(m, model, "spec.plan.owner_map.helpers["));   // other speeds split the experts differently
     }
     std::printf("ok\n");
     return 0;

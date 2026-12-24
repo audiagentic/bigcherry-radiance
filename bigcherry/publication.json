@@ -1,10 +1,10 @@
 {
-  "bundle_name": "bigcherryrad-07d8de91407ce39af31d8807bc8d5efc.tar.gz",
-  "bundle_sha256": "43a5acce9fab5bad8051d4f8ea8caca7c294195418b635cadb3fbad31e077166",
-  "commit": "943e77ec8b4f8ecff4470c863d02436d6cc75466",
+  "bundle_name": "bigcherryrad-e5e9a27dbce7ff3a11c91aa69d102e5f.tar.gz",
+  "bundle_sha256": "c64ccc8502ff8bc717c25e99bd711e12adc757a963e403b47a5315a7b4e3dcab",
+  "commit": "81ff49b2d37d644aff92b3163ffd12c7692b7974",
   "patches": [
     {
-      "digest": "d90ed7fcaaff63c7d551c564ac326609b449c1a1e906411ae9426cc78b0b2895",
+      "digest": "3c7622a92d5dbc1dc0baf45a119ecb7d8fdcb0bbf2c703953cf95c802648d996",
       "id": "rad0016_vtp14_rank_code_selection"
     },
     {
@@ -136,7 +136,7 @@
       "id": "rad0101_qwen4_whole_expert_split"
     },
     {
-      "digest": "7b8d266d4a7826698d87c9088bebcfeb11bd44c404dea031e6e21b0b1e88bad9",
+      "digest": "03aa50a5d32032fb2f33753e7109e7b2964593b0a31d88d993602231c2af8ab7",
       "id": "rad0102_native_device_weight_tables"
     },
     {
@@ -204,8 +204,8 @@
       "id": "rad0134_device_band_gate"
     }
   ],
-  "release": "bc-radiance-2121.3.0",
-  "source_tree_oid": "fce5e34ba1603b3e8e619151b5b6796266b376d9",
+  "release": "bc-radiance-2121.4.0",
+  "source_tree_oid": "2c208235bbb1f62783e83b7b80e3a2d3017a2892",
   "upstream": "v2.12.1",
   "upstream_commit": "60883f8843138c6ba481adb0039cfbe724a920be"
 }

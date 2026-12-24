@@ -2732,8 +2732,7 @@
         "runtime",
         "lanes",
         "combine",
-        "kernels",
-        "placement"
+        "kernels"
       ],
       "properties": {
         "cpu": {
@@ -2866,28 +2865,6 @@
               "type": "boolean"
             }
           }
-        },
-        "placement": {
-          "description": "Load balancing across helpers.",
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "balance"
-          ],
-          "properties": {
-            "balance": {
-              "description": "Balance load across helpers by speed.",
-              "type": "boolean"
-            },
-            "balance_speeds_milli": {
-              "description": "Per-helper relative speed in thousandths (1000 = 1.0); one value per helper, only when balance is true.",
-              "type": "array",
-              "items": {
-                "type": "integer",
-                "minimum": 1
-              }
-            }
-          }
         }
       }
     },
@@ -3003,26 +2980,6 @@
             "sparse_act": {
               "description": "Sparse activations.",
               "type": "boolean"
-            }
-          },
-          "minProperties": 1
-        },
-        "placement": {
-          "description": "Load balancing across helpers.",
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "balance": {
-              "description": "Balance load across helpers by speed.",
-              "type": "boolean"
-            },
-            "balance_speeds_milli": {
-              "description": "Per-helper relative speed in thousandths (1000 = 1.0); one value per helper, only when balance is true.",
-              "type": "array",
-              "items": {
-                "type": "integer",
-                "minimum": 1
-              }
             }
           },
           "minProperties": 1

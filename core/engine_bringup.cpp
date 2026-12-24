@@ -4366,8 +4366,8 @@ const Program& Engine::program() const { return ranks_[0]->program; }
 /* ================================================================== dump */
 /* --debug-graph (spec §16); see Engine::dump in engine.h. */
 int Engine::dump() {
-    Program& p = ranks_[0]->program;
-    fputs(dump_graph_str(p, nullptr).c_str(), stdout);
+    /* BC_VTP14_N1_DUMP_RANKS: --debug-graph lists every rank; upstream prints rank 0 only. */
+    for (auto& r : ranks_) fputs(dump_graph_str(r->program, nullptr).c_str(), stdout);
     if (cfg_.debug_selection) fputs(reg_->selection_table().c_str(), stdout);
     /* The exit code reports device holes by declare()'s rule (Program::device_holes). */
     for (auto& r : ranks_)

@@ -27,7 +27,7 @@ inline std::vector<RadFileProfile> embedded_profile(uint32_t layers, uint32_t ex
 inline void write_rad(const std::filesystem::path& path, uint32_t layers, uint32_t experts, uint32_t hidden,
                       uint32_t intermediate, const std::vector<RadFileProfile>& profile,
                       uint32_t text_layers = 0, uint32_t draft_intermediate = 0, bool mx_up = false,
-                      const std::set<std::pair<uint32_t, uint32_t>>& absent = {}) {
+                      const std::set<std::pair<uint32_t, uint32_t>>& absent = {}, uint32_t top_k = 1) {
     /* text_layers: written as the n_layers metadata; later layers are draft layers, `draft_intermediate` wide
      * (0: like the trunk). */
     RadEncoding enc;
@@ -46,10 +46,10 @@ inline void write_rad(const std::filesystem::path& path, uint32_t layers, uint32
     const uint64_t dir_off = header, plane_off = dir_off + n_entries * sizeof(RadFileEntry);
     const uint64_t enc_off = plane_off + n_entries * enc.n_planes * sizeof(RadFilePlane);
     const uint64_t prof_off = enc_off + sizeof(RadEncoding);
-    const char key[] = "n_layers";
+    const char key[] = "weight\0n_layers\0n_expert_used";
     const uint64_t str_off = prof_off + profile.size() * sizeof(RadFileProfile);
-    const uint64_t meta_off = str_off + 16;
-    uint64_t data = (meta_off + sizeof(RadFileKV) + RAD_ALIGN_UNIT - 1) / RAD_ALIGN_UNIT * RAD_ALIGN_UNIT;
+    const uint64_t meta_off = str_off + 32;
+    uint64_t data = (meta_off + 2 * sizeof(RadFileKV) + RAD_ALIGN_UNIT - 1) / RAD_ALIGN_UNIT * RAD_ALIGN_UNIT;
     const uint64_t data_off = data;
     for (uint32_t l = 0; l < layers; ++l)
         for (uint32_t e = 0; e < experts; ++e)
@@ -105,14 +105,19 @@ inline void write_rad(const std::filesystem::path& path, uint32_t layers, uint32
     put(plane_off, planes.data(), planes.size() * sizeof(RadFilePlane));
     put(enc_off, &enc, sizeof enc);
     if (!profile.empty()) put(prof_off, profile.data(), profile.size() * sizeof(RadFileProfile));
-    if (text_layers) {
-        RadFileKV kv{};
-        kv.type = RAD_P_INT;
-        kv.v.i = text_layers;
+    if (text_layers || top_k) {
+        RadFileKV kv[2]{};
+        auto add = [&](uint64_t offset, uint32_t value) {
+            auto& entry = kv[h.meta_count++];
+            entry.key = offset;
+            entry.type = RAD_P_INT;
+            entry.v.i = value;
+        };
+        if (text_layers) add(sizeof("weight"), text_layers);
+        if (top_k) add(sizeof("weight\0n_layers"), top_k);
         h.str_off = str_off;
         h.str_bytes = sizeof key;
         h.meta_off = meta_off;
-        h.meta_count = 1;
         put(str_off, key, sizeof key);
         put(meta_off, &kv, sizeof kv);
         put(0, &h, sizeof h);

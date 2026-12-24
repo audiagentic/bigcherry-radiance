@@ -1,4 +1,4 @@
-#include "moe_remote_shm.h"
+#include "mailbox_shape_fixture.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>

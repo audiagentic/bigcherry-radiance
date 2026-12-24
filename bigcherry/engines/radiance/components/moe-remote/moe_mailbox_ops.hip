@@ -1141,7 +1141,7 @@ int publish_launch(const RadArgs* a, RadStream stream) {
         (long long)((q - qb) / row_bytes) + rows > a->t[5].shape[0])
         return reject("the staged rows are not inside the full activation buffer at a whole-row offset");
 
-    /* kHidden is a multiple of 16, so the 16-byte copies cover every row exactly. */
+    /* The hidden width is a multiple of 16, so the 16-byte copies cover every row exactly. */
     const uint32_t blocks16 = ((uint32_t)rows * (uint32_t)hidden / 16u + 255u) / 256u;
     /* R3_MOE_WORKER_FUSESTAGE (default on): a step of at most 16 rows is staged by the publish kernel itself. */
     const bool fuse_stage = rows <= 16 && d->fuse_stage != 0;

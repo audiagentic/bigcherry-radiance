@@ -669,7 +669,7 @@ void test_native_installed_start_gate() {
     // package intentionally has no named configs, so resolution refuses
     // with a named-config error after the installed-prefix gate.
     const int valid = run_cli(serve,
-                              {"serve", "qwen27b-tp3-q8", "--run-dir", run.string(), "--site",
+                              {"serve", "qwen27b-tp3-long-q8", "--run-dir", run.string(), "--site",
                                (d.path / "missing-site.toml").string()},
                               log);
     check(valid != 0 && read_file(log).find("release refusal") == std::string::npos &&
@@ -681,7 +681,7 @@ void test_native_installed_start_gate() {
     for (const std::vector<std::string> bypass :
          {std::vector<std::string>{"--engine-binary", "/bin/true"},
           std::vector<std::string>{"--set", "engine.radiance_home=\"/tmp/not-the-install\""}}) {
-        std::vector<std::string> args = {"serve", "qwen27b-tp3-q8", "--run-dir", run.string()};
+        std::vector<std::string> args = {"serve", "qwen27b-tp3-long-q8", "--run-dir", run.string()};
         args.insert(args.end(), bypass.begin(), bypass.end());
         const int rc = run_cli(serve, args, log);
         check(rc != 0 && read_file(log).find("installed release refusal") != std::string::npos,
@@ -693,7 +693,7 @@ void test_native_installed_start_gate() {
     const std::string original_install_receipt = read_file(installed / "install.json");
     fs::remove(installed / "install.json");
     for (const auto& mode : {"serve", "start"}) {
-        const int rc = run_cli(serve, {mode, "qwen27b-tp3-q8", "--run-dir", run.string()}, log);
+        const int rc = run_cli(serve, {mode, "qwen27b-tp3-long-q8", "--run-dir", run.string()}, log);
         check(rc != 0 && read_file(log).find("installed release refusal") != std::string::npos,
               std::string(mode) + " did not refuse the missing receipt: " + read_file(log));
     }
@@ -703,12 +703,12 @@ void test_native_installed_start_gate() {
     check(bc::release::verify(a.root, a.sdk)["current"] == a.tag, "restored fixture is not verified");
     const auto b = f.make("bc-radiance-1170.71.0", Fault::none, true);
     bc::release::install(b);
-    const int retired = run_cli(serve, {"start", "qwen27b-tp3-q8", "--run-dir", run.string()}, log);
+    const int retired = run_cli(serve, {"start", "qwen27b-tp3-long-q8", "--run-dir", run.string()}, log);
     check(retired != 0 && read_file(log).find("not the verified current tag") != std::string::npos,
           "retained old prefix started despite current tag change: " + read_file(log));
     const auto current_serve = b.root / "releases" / b.tag / "radiance_home/bin/bc-serve";
     write_file(b.root / "releases" / b.tag / "configs/qwen27b-tp3-long-q8.yaml", "cards: [9]\n");
-    const int tampered = run_cli(current_serve, {"serve", "qwen27b-tp3-q8", "--run-dir", run.string()}, log);
+    const int tampered = run_cli(current_serve, {"serve", "qwen27b-tp3-long-q8", "--run-dir", run.string()}, log);
     check(tampered != 0 && read_file(log).find("BC_RELEASE_3") != std::string::npos,
           "tampered current release reached serving: " + read_file(log));
 }

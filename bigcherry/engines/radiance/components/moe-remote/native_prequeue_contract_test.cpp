@@ -6,6 +6,11 @@
 int main() {
     auto check = [](bool ok) { if (!ok) std::abort(); };
     using r3::native_prequeue::Claim;
+    using r3::native_prequeue::Prepared;
+    using r3::native_prequeue::prepared;
+    check(prepared(false, 0) == Prepared::NotUsed);   // every claim refused: the stock path, no fault
+    check(prepared(false, 1) == Prepared::On);        // some lane claimed: the refused lanes stay stock
+    check(prepared(true, 0) == Prepared::Fault && prepared(true, 2) == Prepared::Fault);
     Claim off;
     check(!off.armed());
     check(!off.enqueue(1));

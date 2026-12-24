@@ -8,6 +8,7 @@
 #include "v2/engine_admission.h"
 #include "power_transaction.h"
 #include "session.h"
+#include "effective.h"
 #include "recorder_capture.h"
 #include "serving_codec.h"
 #include "test_native_session_fixture.h"
@@ -250,6 +251,37 @@ void feature_state_start_status_and_warning() {
     assert(host_start.at("facts").at("cards").is_object());
     const auto reply = ss::control(c.run, "status", 2s);
     assert(reply && reply->at("state") == "running");
+    const auto& active = reply->at("effective");
+    assert(Json::parse(text(c.run / "effective.v1.json")) == active);
+    assert(active.at("engine_version") == "fixture");
+    assert(active.dump().find("sensitive") == std::string::npos);
+    assert(active.dump().find("unknown-source") != std::string::npos);
+    assert(active.dump().find("training") != std::string::npos);
+    assert(bc::serving::effective::summary(active).find("max-num-seqs") != std::string::npos);
+    namespace eff = bc::serving::effective;
+    assert(eff::summary(active).find("1991792 tokens") != std::string::npos);
+    assert(eff::summary(active).find("135 bytes") != std::string::npos);
+    for (const std::string src : {"schema_default", "profile", "cli", "calibrated", "detected", "derived"}) {
+        Json fixture;
+        fixture["spec"]["intent"]["service"]["max_sessions"] = 8;
+        fixture["spec"]["resources"]["host"] = {{"pool_mib", 18336}, {"kv_mib", 100}};
+        fixture["provenance"]["/spec/intent/service/max_sessions"] =
+            {{"origin", src}, {"source", "sealed Radiance YAML (matched native parser)"}};
+        fixture["provenance"]["/spec/resources/host/pool_mib"] = {{"origin", "cli"}};
+        Json selection = {{"requested_memory", {{"host-pool-mib", 8192}}}};
+        auto doc = eff::launcher(fixture, selection, "");
+        auto& rows = doc.at("rows");
+        assert(eff::find(rows, "max-num-seqs")->at("source") ==
+               (src == "schema_default" ? "default" : src == "derived" || src == "calibrated" ? "derived" : "config"));
+        assert(eff::find(rows, "host-pool-per-rank-mib")->at("source") == "derived");
+        assert(eff::find(rows, "prefix-cache-mib")->at("source") == "derived");
+        auto admitted = eff::collect(doc, Json::parse(R"({"configuration":[
+            {"option":"--host-pool-mib","value":"55008","source":"engine admission"}],"derived":[]})"));
+        assert(eff::find(admitted.at("rows"), "host-pool-mib")->at("source") == "derived");
+        selection["requested_memory"]["host-pool-mib"] = 18336;
+        doc = eff::launcher(fixture, selection, "");
+        assert(eff::find(doc.at("rows"), "host-pool-per-rank-mib")->at("source") == "config");
+    }
     const Json features = reply->at("feature_states");
     assert(features.is_array() && features.size() == 7);
     assert(Json::parse(text(c.run / "feature-states.v1.json")) == features);
@@ -264,6 +296,27 @@ void feature_state_start_status_and_warning() {
     assert(stopped && stopped->value("ok", false));
     assert(exit_code(owner) == 0);
     assert(c.record().at("feature_states") == features);
+
+    for (const std::string mode : {"missing", "broken", "timeout"}) {
+        Case f("diagnostics-" + mode);
+        f.session.publish_feature_states = true;
+        f.behaviour["diagnostics"] = mode;
+        std::ofstream(f.run / "effective.v1.json") << "previous";
+        if (mode == "broken") {
+            f.prepare();
+            f.prepared.summary = nullptr;
+        }
+        const auto pid = f.owner();
+        f.wait_state({"running"}, 15s);
+        assert(text(f.run / "effective.previous.json") == "previous");
+        const auto doc = Json::parse(text(f.run / "effective.v1.json"));
+        assert(doc.contains("unavailable"));
+        if (mode == "broken") assert(doc.contains("launcher_unavailable"));
+        else assert(!doc.at("rows").empty());
+        assert(doc.dump().find("sensitive") == std::string::npos);
+        assert(ss::control(f.run, "stop", 10s));
+        assert(exit_code(pid) == 0);
+    }
 
     // A helper-backed manifest whose live policy is inactive: the owner warns in its log, reports the calibration
     // reason, and strict production admission refuses before any child (the plan's manifest is replaced by a
@@ -2049,7 +2102,7 @@ void native_only_planning_refusals() {
         native.inputs.options.configs = {fs::path(BC_CONFIGS_DIR)};
         const std::string why = plan_refusal(native, scratch / "no-yaml-run");
         assert(why.find("native config YAML") != std::string::npos);
-        native.inputs.named_config = "qwen27b-tp3-q8";
+        native.inputs.named_config = "qwen27b-tp3-long-q8";
         assert(plan_refusal(native, scratch / "named-no-yaml-run").find("native config YAML") != std::string::npos);
     }
     {

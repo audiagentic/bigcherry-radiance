@@ -5,9 +5,10 @@ The prequeue compiles into the helper whenever the core carries the managed devi
 compiles it out and retains the original non-prequeued native helper path. There is no build option. Whether a helper
 uses it is the manifest field `spec.processes.helper_common.runtime.prequeue` (`auto` or `off`), set with
 `x-bigcherry.handoff.prequeue` (default `auto`): `auto` takes the prequeue where the helper qualifies (below) and the
-original path otherwise, and logs which; `off` never takes it.
+original path otherwise, and logs which; `off` never takes it. A weight-table claim that is refused is not a
+fault: the lane takes the original path. Only a failure after a claim faults the helper.
 
-The prequeue takes IQ8R and W4NL64 helpers with power save enabled (W4NL64 has not run on a card), without forced
+The prequeue takes IQ8R, IQR and W4NL64 helpers with power save enabled (W4NL64 has not run on a card), without forced
 moves or a placement policy. Only small lanes are pre-queued: the
 large-lane combine is not part of it. The native MoeQ program still chooses
 existing registered device rows. Only the mailbox front/finish and

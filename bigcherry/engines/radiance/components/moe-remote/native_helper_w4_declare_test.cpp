@@ -4,6 +4,7 @@
 //   usage: native_helper_w4_declare_test <radiance_home/kernels directory> [--installed]
 #include "native_helper_executor.h"
 #include "moe_row_params.h"
+#include "mailbox_shape_fixture.h"
 #include "rad_encoding.h"
 
 #include <cstdio>
@@ -60,9 +61,10 @@ void declare_lane(rad::Registry& registry, const char* arch, Lane lane, const st
     check(rc == RAD_OK, std::string(arch) + ": the engine block declares W4NL64 experts (rc " + std::to_string(rc) + errors + ")");
     if (rc != RAD_OK) return;
     std::printf("%s experts=%d top_k=%d capacity=%d\n", arch, lane.experts, lane.top_k, lane.rows);
-    std::set<std::string> rows;
+    std::set<std::string> rows, operations;
     for (size_t op = 1; op < executor.program().ops.size(); ++op) {
         const auto& info = executor.program().ops[op];
+        operations.insert(info.op);
         check(!info.bands.empty(), info.op + ": no declared bands");
         for (const auto& band : info.bands) {
             const auto& row = band.dom[RAD_DOMAIN_DEVICE];
@@ -72,6 +74,8 @@ void declare_lane(rad::Registry& registry, const char* arch, Lane lane, const st
             if (info.op == "moe_gemm_q") rows.insert(name);
         }
     }
+    check(operations.contains("gated_had_quant_fp8"), std::string(arch) + ": W4 lane fuses the gate and quantization");
+    check(!operations.contains("silu_mul"), std::string(arch) + ": no separate SiLU pass");
     check(rows == std::set<std::string>{want_row}, std::string(arch) + ": every moe_gemm_q band selects " + want_row);
 }
 
@@ -99,8 +103,6 @@ void bootstrap(rad::Registry& registry, const char* arch) {
     auto dn = select("moe_gemm_q", gemm_row_params(shape, kMaxRows, kHidden, kMid, 1, "sorted", -1, -1));
     check(gu && gu == dn && gu->layout && gu->relayout, std::string(arch) + ": common W4 layout provider");
     select("had_quant_act_fp8", {pi("M", kMaxRows), pi("n", kHidden), pi("group", kActGroup), ps("dtype", "bf16")});
-    select("gated_had_quant_fp8", {pi("M", kMaxRows * kTopK), pi("n", kMid), pi("group", kActGroup),
-                                  ps("dtype", "bf16"), ps("act", "silu")});
 }
 
 void run(const std::string& dir, const char* arch, const std::vector<std::string>& libraries, const std::string& want_row) {

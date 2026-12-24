@@ -1,4 +1,0 @@
-LIBR3D_EXP_1 {
-    global: rad_plugin_*; rad_kernel_*;
-    local: *;
-};

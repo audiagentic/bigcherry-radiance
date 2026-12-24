@@ -68,11 +68,6 @@ v2::Result<HelperSettings> helper_settings(const v2::Manifest& m, std::string_vi
         s.budgets_mib.push_back(static_cast<uint64_t>(other.vram_budget_mib));
         s.shares.push_back(static_cast<uint64_t>(other.share));
     }
-    s.balance = c.placement.balance;
-    if (c.placement.balance_speeds_milli)
-        for (int64_t milli : *c.placement.balance_speeds_milli) s.balance_speeds.push_back(static_cast<double>(milli) / 1000.0);
-    else
-        s.balance_speeds = {1.0, 1.0};
     for (int64_t lane : c.lanes.small_lanes) s.small_lanes.push_back(u32(lane));
     s.vecio = c.kernels.vecio;
     s.sparse_act = c.kernels.sparse_act;
@@ -155,10 +150,6 @@ Json helper_settings_to_json(const HelperSettings& s) {
     o["formats"] = s.formats;
     o["budgets_mib"] = s.budgets_mib;
     o["shares"] = s.shares;
-    // The wire is integer-only like every v2 document: speeds travel in thousandths, as the manifest holds them.
-    Json speeds = Json::array();
-    for (double v : s.balance_speeds) speeds.push_back(static_cast<uint64_t>(std::llround(v * 1000.0)));
-    o["balance_speeds_milli"] = speeds;
     o["small_lanes"] = s.small_lanes;
     o["budget_mib"] = s.budget_mib;
     o["moe_form"] = s.moe_form;
@@ -167,7 +158,6 @@ Json helper_settings_to_json(const HelperSettings& s) {
     o["native"] = s.native;
     o["fp16"] = s.fp16;
     o["ahalf"] = s.ahalf;
-    o["balance"] = s.balance;
     o["capture"] = s.capture;
     o["poison"] = s.poison;
     o["test_stop_at"] = s.test_stop_at;
@@ -229,7 +219,6 @@ v2::Result<HelperSettings> helper_settings_from_json(const Json& j) {
         s.formats = w.text("formats");
         s.budgets_mib = w.list<uint64_t>("budgets_mib");
         s.shares = w.list<uint64_t>("shares");
-        for (uint64_t milli : w.list<uint64_t>("balance_speeds_milli")) s.balance_speeds.push_back(static_cast<double>(milli) / 1000.0);
         s.small_lanes = w.list<uint32_t>("small_lanes");
         s.budget_mib = w.u64("budget_mib");
         s.moe_form = w.u32("moe_form");
@@ -238,7 +227,6 @@ v2::Result<HelperSettings> helper_settings_from_json(const Json& j) {
         s.native = w.boolean("native");
         s.fp16 = w.boolean("fp16");
         s.ahalf = w.boolean("ahalf");
-        s.balance = w.boolean("balance");
         s.capture = w.text("capture");
         s.poison = w.text("poison");
         s.test_stop_at = w.text("test_stop_at");

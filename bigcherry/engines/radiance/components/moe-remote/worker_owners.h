@@ -1,6 +1,6 @@
 #pragma once
 
-// Owned-expert selection (heat, budget, balance) and publication. Included only by r3_moe_worker.cpp, at the position the code had in the single file (RCS03, pure move).
+// Owned-expert selection (heat, budget) and publication. Included only by r3_moe_worker.cpp, at the position the code had in the single file (RCS03, pure move).
 
 #include "worker_bootstrap.h"
 
@@ -38,8 +38,6 @@ bool select_owned(const Container& f, r3_moe_gpu::Runner* gpu, const uint64_t* b
     policy.formats = s.formats;
     for (size_t i = 0; i < s.shares.size(); ++i) policy.shares += (i ? "," : "") + std::to_string(s.shares[i]);
     policy.engine_units = s.handoff.engine_units;
-    policy.balance = s.balance;
-    policy.balance_speeds = s.balance_speeds;
     return bc::experts::select_owned(f, policy, gpu ? gpu->arch() : std::string("host"), gpu != nullptr,
                                      layout_check, budgets, helper, helpers, out);
 }

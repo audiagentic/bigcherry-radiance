@@ -95,8 +95,3 @@ row:
     setting: "R3_MOE_WORKER_SPARSE_ACT"
     value: true
     basis: "component_default"
-
-  - leaf: "placement/balance"
-    setting: "R3_MOE_WORKER_BALANCE"
-    value: false
-    basis: "unset_means"

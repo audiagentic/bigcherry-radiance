@@ -3,7 +3,7 @@
 // down shapes; the card's own library's row, uploaded from its own layout hooks, runs the same inputs beside it. The
 // reference takes the codes' values from libquant's decoder of the container (host C++, no kernel code) and the two scale
 // planes as stored, and forms every output element in double.
-//   usage: native_iqr_worker_test RADIANCE_HOME PLUGIN[,PLUGIN...] MODEL.rad [--layer L] [--expert E] [--host]
+//   usage: native_iqr_worker_test RADIANCE_HOME PLUGIN[,PLUGIN...] MODEL.rad [--layer L] [--expert E] [--host] [--like LIB.so] [--time] [--dump FILE]
 // PLUGINs are the card type's archs.yaml list (the last one is the card's own library). --host stops before the first
 // device call: the decode is checked against the container's stored trellis table and against the codes' own
 // definition, on any machine.
@@ -231,6 +231,11 @@ struct Shapes {
     }
 };
 
+/* --dump FILE: the helper row's outputs, every case in order, to compare one card's bytes with another's.
+ * --time: the helper row's kernel time, with a buffer larger than any card's cache written before each launch. */
+FILE* g_dump = nullptr;
+bool g_time = false;
+
 /* One case: `tokens` routed rows, all to `expert`, launched as the helper launches the gate/up ("token" order) or the down
  * ("sorted" order) GEMM. Returns whether every element is inside its bound. */
 bool run_case(const Column& column, const Shapes& shape, const Matrix& m, int down, uint32_t expert, uint32_t tokens,
@@ -284,8 +289,26 @@ bool run_case(const Column& column, const Shapes& shape, const Matrix& m, int do
         a.scratch = dev.alloc(size_t(need));
         a.scratch_bytes = need;
     }
+    hipEvent_t begin{}, end{};
+    const bool timed = g_time && column.name == "helper";
+    if (timed) {
+        constexpr size_t kEvict = 256u << 20;
+        void* cold = dev.alloc(kEvict);
+        hipok(hipEventCreate(&begin));
+        hipok(hipEventCreate(&end));
+        hipok(hipMemsetAsync(cold, 1, kEvict, stream));
+        hipok(hipEventRecord(begin, stream));
+    }
     require(column.row->launch(&a, reinterpret_cast<RadStream>(stream)) == RAD_OK, column.name + ": launch refused");
+    if (timed) hipok(hipEventRecord(end, stream));
     hipok(hipStreamSynchronize(stream));
+    if (timed) {
+        float ms = 0;
+        hipok(hipEventElapsedTime(&ms, begin, end));
+        std::printf("time    %-7s M=%-3u %.1f us\n", down ? "down" : "gate/up", tokens, 1000.0 * ms);
+        hipok(hipEventDestroy(begin));
+        hipok(hipEventDestroy(end));
+    }
     hipok(hipMemcpy(out.data(), ts.back().data, out.size() * sizeof(uint16_t), hipMemcpyDeviceToHost));
 
     const Reference ref = reference(m, tokens, act, scale);
@@ -324,6 +347,72 @@ double relative_difference(const std::vector<uint16_t>& a, const std::vector<uin
     return base > 0 ? std::sqrt(diff / base) : 0;
 }
 
+/* No card: the stored form each row asks for, built from one real expert's planes by its own layout hooks. `mine` is the
+ * row `plugins` select, `like` the row of another library (KSR12: RDNA2 against RDNA3); they must be byte-equal, and the
+ * int8-pair row, if the list has one, must not take these planes. */
+void check_same_layout(const std::string& home, const std::string& plugins, const std::string& like, const Shapes& shape,
+                       Matrix& gu, Matrix& dn) {
+    rad::Registry registry;
+    registry.set_code_device(-1);
+    std::vector<std::string> names;
+    for (size_t at = 0; at <= plugins.size();) {
+        const size_t comma = std::min(plugins.find(',', at), plugins.size());
+        names.push_back(plugins.substr(at, comma - at));
+        at = comma + 1;
+    }
+    names.push_back(like);
+    require(registry.load_dirs({home + "/kernels"}, names) == RAD_OK, "the kernel libraries load");
+    auto built = [&](const RadKernelInfo* row, Matrix& m, int down, int operand) {
+        const auto params = r3_moe_gpu::layout_row_params(shape.row(), m.rows, m.cols, down == 0);
+        const bool codes = operand == 2;
+        const int ix[3] = {m.find(codes ? "codes" : "scale"), m.find(codes ? "trellis" : "scale.col"), codes ? m.find("trellis.mad") : -1};
+        std::vector<RadTensor> planes = {m.tensor_of(codes ? "codes" : "scale"), m.tensor_of(codes ? "trellis" : "scale.col")};
+        if (codes) planes.push_back(m.tensor_of("trellis.mad"));
+        const int count = int(planes.size());
+        RadLayout layout{};
+        std::vector<uint8_t> bytes;
+        if (row->layout(params.data(), int(params.size()), operand, &m.enc, ix, planes.data(), count, &layout) != RAD_OK) return bytes;
+        bytes.resize(size_t(layout.bytes));
+        if (row->relayout(params.data(), int(params.size()), operand, &m.enc, ix, planes.data(), count, bytes.data(), layout.bytes) != RAD_OK)
+            bytes.clear();
+        return bytes;
+    };
+    for (int down = 0; down < 2; ++down) {
+        Matrix& m = down ? dn : gu;
+        rad::Geometry geometry;
+        for (const auto& p : r3_moe_gpu::gemm_row_params(shape.row(), r3::moe_shm::kMaxRows, m.rows, m.cols, down ? 1 : 2,
+                                                         down ? "sorted" : "token", -1, -1)) {
+            if (p.kind == RAD_P_INT) geometry.set_i(p.key, p.ival);
+            else geometry.set_s(p.key, p.sval);
+        }
+        auto first = [&](const std::vector<std::string>& libraries) -> const rad::KernelRow* {
+            for (std::string library : libraries) {
+                if (library.size() > 3 && library.compare(library.size() - 3, 3, ".so") == 0) library.resize(library.size() - 3);
+                const rad::Registry::RowFilter reads = [&](const rad::KernelRow& row, const rad::Geometry&) {
+                    return row.info->layout && row.info->relayout && !built(row.info, m, down, 2).empty() ? std::string()
+                                                                                                        : std::string("refuses the planes");
+                };
+                rad::SelectionTrace why;
+                const rad::KernelRow* row = registry.select_in(library, "moe_gemm_q", geometry, RAD_DOMAIN_DEVICE, &reads, &why);
+                if (row && row->info) return row;
+            }
+            return nullptr;
+        };
+        std::vector<std::string> own_list(names.begin(), names.end() - 1);
+        const rad::KernelRow* mine = first(own_list);
+        const rad::KernelRow* other = first({like});
+        const char* shape_name = down ? "down" : "gate/up";
+        require(mine && other, std::string(shape_name) + ": a row takes the planes in both lists");
+        require(std::string(mine->info->name) != "moe_gemm_i8a8_bc", std::string(shape_name) + ": the int8-pair row took trellis planes");
+        for (int operand : {2, 3}) {
+            const auto a = built(mine->info, m, down, operand), b = built(other->info, m, down, operand);
+            require(!a.empty() && a == b, std::string(shape_name) + ": operand " + std::to_string(operand) + " of " + mine->info->name +
+                                              " differs from " + other->info->name);
+            std::printf("layout  %-7s operand %d: %s == %s, %zu bytes\n", shape_name, operand, mine->info->name, other->info->name, a.size());
+        }
+    }
+}
+
 /* The card's own library's row for the stored form, uploaded from the container's planes through that row's hooks. */
 Stored upload_from_hooks(const RadKernelInfo* row, const Shapes& shape, Matrix& m, int down, Device& dev) {
     const auto params = r3_moe_gpu::layout_row_params(shape.row(), m.rows, m.cols, down == 0);
@@ -348,13 +437,17 @@ Stored upload_from_hooks(const RadKernelInfo* row, const Shapes& shape, Matrix& 
 }
 
 int run(int argc, char** argv) {
-    require(argc >= 4, "usage: native_iqr_worker_test RADIANCE_HOME PLUGIN[,PLUGIN...] MODEL.rad [--layer L] [--expert E] [--host]");
+    require(argc >= 4, "usage: native_iqr_worker_test RADIANCE_HOME PLUGIN[,PLUGIN...] MODEL.rad [--layer L] [--expert E] [--host [--like LIB.so]] [--time] [--dump FILE]");
     const std::string home = argv[1], plugins = argv[2], path = argv[3];
     uint32_t layer = 0, expert = 0;
     bool host_only = false;
+    std::string like;
     for (int i = 4; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--host") host_only = true;
+        else if (a == "--like" && i + 1 < argc) like = argv[++i];
+        else if (a == "--time") g_time = true;
+        else if (a == "--dump" && i + 1 < argc) require((g_dump = std::fopen(argv[++i], "wb")) != nullptr, "cannot write the dump");
         else if (a == "--layer" && i + 1 < argc) layer = uint32_t(std::stoul(argv[++i]));
         else if (a == "--expert" && i + 1 < argc) expert = uint32_t(std::stoul(argv[++i]));
         else require(false, "unknown argument " + a);
@@ -369,6 +462,7 @@ int run(int argc, char** argv) {
     const Shapes shape{model.hidden, uint32_t(dn.cols), model.experts, model.top_k};
     std::printf("layer %u expert %u: gate/up %lldx%lld, down %lldx%lld, decode agrees with the stored table and the codes\n",
                 layer, expert, (long long)gu.rows, (long long)gu.cols, (long long)dn.rows, (long long)dn.cols);
+    if (!like.empty()) check_same_layout(home, plugins, like, shape, gu, dn);
     if (host_only) return 0;
 
     bc::serving::HelperSettings settings;
@@ -433,14 +527,16 @@ int run(int argc, char** argv) {
     hipok(hipStreamCreateWithFlags(&stream, hipStreamNonBlocking));
     bool ok = true;
     for (int down = 0; down < 2; ++down)
-        for (uint32_t tokens : {1u, 2u, 3u, 17u, 64u, 300u}) {
+        for (uint32_t tokens : {1u, 2u, 3u, 8u, 17u, 64u, 300u, 512u}) {
             std::vector<uint16_t> mine, theirs;
             const Matrix& m = down ? dn : gu;
             ok = run_case(helper, shape, m, down, expert, tokens, stream, &mine) && ok;
+            if (g_dump) require(std::fwrite(mine.data(), sizeof(uint16_t), mine.size(), g_dump) == mine.size(), "the dump is short");
             ok = run_case(other, shape, m, down, expert, tokens, stream, &theirs) && ok;
             std::printf("        helper vs %s: rel_l2=%.3e\n", own.c_str(), relative_difference(mine, theirs));
         }
     hipok(hipStreamDestroy(stream));
+    if (g_dump) require(std::fclose(g_dump) == 0, "the dump did not close");
     std::printf("native_iqr_worker_test: %s\n", ok ? "ok" : "FAIL");
     return ok ? 0 : 1;
 }

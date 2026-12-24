@@ -36,15 +36,9 @@ constexpr uint32_t kParkDraining = 1u;
 constexpr uint32_t kCombineChunkRows = 256;
 constexpr uint32_t kMaxTopK = 16;
 constexpr uint32_t kMaxHeatLdsBytes = 64u * 1024u;
-// Existing model fixture dimensions, not topology capacity.
-constexpr uint32_t kHidden = 2560, kTopK = 10, kExperts = 512;
 constexpr uint32_t kMaxRows = 4096;
 constexpr uint32_t kMaxLayers = 128;
-constexpr uint32_t kMaxRoutes = kMaxRows * kTopK;
 constexpr uint32_t kActGroup = 128;
-constexpr uint32_t kActivationBf16Bytes = kMaxRows * kHidden * sizeof(uint16_t);
-constexpr uint32_t kActivationQBytes = kMaxRows * kHidden;
-constexpr uint32_t kActivationScaleBytes = kMaxRows * (kHidden / kActGroup) * sizeof(float);
 
 constexpr uint32_t slots_for(uint32_t helpers, uint32_t world) { return helpers * world; }
 constexpr uint32_t slot_of(uint32_t helper, uint32_t consumer, uint32_t world) {
@@ -1037,19 +1031,11 @@ inline bool combine_quiesced(const CombineSignal& c) {
                         __atomic_load_n(&c.result_consumed_generation, __ATOMIC_ACQUIRE) == request);
 }
 
-/* The activation slot's sub-regions and the route cap from the segment's own shape (Header::max_rows/hidden/top_k), the same sums
- * layout_for() uses: BF16 reference rows, then the exact E4M3 q rows, then the F32 group scales. They replace the Flash-Next constants
- * kActivationBf16Bytes/kActivationQBytes/kMaxRoutes wherever a segment is already open, so a model with another hidden width or top-k
- * addresses its own slot rather than the 2560/10 one. */
 constexpr uint64_t seg_activation_q_off(const Header* h) { return uint64_t(h->max_rows) * h->hidden * sizeof(uint16_t); }
 constexpr uint64_t seg_activation_scale_off(const Header* h) { return seg_activation_q_off(h) + uint64_t(h->max_rows) * h->hidden; }
 constexpr uint32_t seg_max_routes(const Header* h) { return h->max_rows * h->top_k; }
 
 constexpr uint64_t align_page(uint64_t n) { return (n + kPage - 1) & ~(uint64_t(kPage) - 1); }
-constexpr uint32_t route_slot_bytes() { return kMaxRoutes * sizeof(Route); }
-constexpr uint32_t activation_slot_bytes() { return kActivationBf16Bytes + kActivationQBytes + kActivationScaleBytes; }
-constexpr uint32_t result_slot_bytes() { return kMaxRows * kHidden * sizeof(uint16_t); }
-
 
 
 template <class T> inline T* ptr(void* base, uint64_t off) {

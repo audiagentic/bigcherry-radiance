@@ -21,6 +21,7 @@
 #include "runtime_guards.h"
 #include "sdk_check.h"
 #include "session.h"
+#include "effective.h"
 #include "yaml_reader.h"
 #include "v2/manifest.h"
 #include "v2/p1_producer.h"
@@ -400,7 +401,7 @@ int session_command(const std::string& cmd, int argc, char** argv) {
         std::cout << "state    " << reply->value("state", std::string()) << '\n'
                   << "owner    pid " << reply->value("owner_pid", 0) << ", since "
                   << reply->value("started_at", std::string()) << '\n';
-        if (reply->contains("selection")) {
+        if (reply->contains("selection") && reply->at("selection").is_object()) {
             const Json& s = reply->at("selection");
             std::cout << "config   " << s.value("config", std::string()) << " ("
                       << s.value("source", std::string()) << ")\n"
@@ -411,6 +412,8 @@ int session_command(const std::string& cmd, int argc, char** argv) {
             std::cout << "port     " << reply->at("port") << '\n';
         if (reply->contains("manifest"))
             std::cout << "manifest " << reply->at("manifest").get<std::string>() << '\n';
+        if (reply->contains("effective"))
+            std::cout << bc::serving::effective::summary(reply->at("effective"));
         if (reply->contains("calibration_record")) {
             const auto& selected = reply->at("calibration_record");
             std::cout << "calibration " << selected.at("status").get<std::string>();

@@ -42,13 +42,11 @@ struct HelperSettings {
     bool lab_profile = false;
     std::string plugin, plugins, formats;   // plugins: the kernel libraries in selection order, comma-separated
     std::vector<uint64_t> budgets_mib, shares;
-    std::vector<double> balance_speeds;
     std::vector<uint32_t> small_lanes;
     uint64_t budget_mib = 0;
     uint32_t moe_form = 0;
     bool vecio = true, sparse_act = true;
     bool native = true, fp16 = true, ahalf = true;
-    bool balance = false;
     std::string capture, poison = "0", test_stop_at;
     uint32_t capture_every = 37, capture_max = 16, trace = 0;
     uint32_t moe_probe = 0;

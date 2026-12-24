@@ -52,6 +52,13 @@ entry:
     seeded: "2026-11-02"
     evidence: "reproduces today's launch (no regression): with the 9 GiB host pool and the 12 GiB host KV tier the engine auto-sized 43 snapshots of 112.48 MiB (4.72 GiB) of a want of 72 (9 a sequence for 8 x 262144 at a 4096 interval), the tier having been placed first (run rsc03-plan step 2, 2026-11-02); with the tier off it sized all 72 (7.91 GiB, run host-pool); planning the want first would itself change today's behaviour"
 
+  # NemoChonk's linear state makes a return warm only where its snapshot survives: the store is sized with the cache.
+  - key: "calibration.checkpoint_share"
+    match: {layout: "nemochonk-tp3-xtx"}
+    value: "resumable"
+    seeded: "2026-12-24"
+    evidence: "RSC44 step 2 card run (#3625), host KV tier on: 478 snapshot slots (14.09 GiB pinned) against 48 (1.42 GiB). Returns after 3, 9, 19, 29 and 39 other requests all warm (48 slots: warm after 3 and 9 only, 13.5 s cold from 19); 12 conversations returning after 30 unrelated 12 of 12 warm, 98.7 % cached, against 0 of 12; cold 32K prefill level; decode medians 2-4 % lower at 1 client, inside the spread of the repeats"
+
   # The host KV tier's target under checkpoint_share = tier_first: finished sessions' KV kept in pinned host memory.
   - key: "calibration.host_kv_tier.target_mib"
     match: {layout: "flashnext-4gpu"}

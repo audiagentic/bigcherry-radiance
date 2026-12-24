@@ -23,25 +23,6 @@ heat-tail-3-shares-211 2 ok 228672 2:1 3:12 1:13 2:8 3:3 0:9 1:4 2:15 3:10
 heat-tail-1 0 refused 0
 heat-bogus-placement 0 refused 0
 heat-bogus-placement 1 refused 0
-heat-balance-2 0 ok 381120 0:0 1:11 2:6 3:1 0:5 1:0 2:11 3:6 0:12 1:7 2:2 3:13 3:11 0:1 1:12
-heat-balance-2 1 ok 381120 0:7 1:2 2:13 3:8 0:14 1:9 2:4 3:15 0:3 1:14 2:9 3:4 0:10 1:5 2:0
-heat-balance-2-speed-21 0 ok 381120 0:0 1:11 2:6 0:14 1:9 2:4 0:5 1:0 2:11 0:3 1:14 2:9 0:10 1:5 2:0
-heat-balance-2-speed-21 1 ok 381120 3:1 0:7 1:2 2:13 3:8 3:15 3:6 0:12 1:7 2:2 3:13 3:4 3:11 0:1 1:12
-heat-balance-2-speed-bad 0 ok 381120 0:0 1:11 2:6 3:1 0:5 1:0 2:11 3:6 0:12 1:7 2:2 3:13 3:11 0:1 1:12
-heat-balance-2-speed-bad 1 ok 381120 0:7 1:2 2:13 3:8 0:14 1:9 2:4 3:15 0:3 1:14 2:9 3:4 0:10 1:5 2:0
-heat-balance-2-shares-allzero 0 ok 381120 0:0 1:11 2:6 3:1 0:5 1:0 2:11 3:6 0:12 1:7 2:2 3:13 3:11 0:1 1:12
-heat-balance-2-shares-allzero 1 ok 381120 0:7 1:2 2:13 3:8 0:14 1:9 2:4 3:15 0:3 1:14 2:9 3:4 0:10 1:5 2:0
-heat-balance-2-shares-bad 0 ok 381120 0:0 1:11 2:6 3:1 0:5 1:0 2:11 3:6 0:12 1:7 2:2 3:13 3:11 0:1 1:12
-heat-balance-2-shares-bad 1 ok 381120 0:7 1:2 2:13 3:8 0:14 1:9 2:4 3:15 0:3 1:14 2:9 3:4 0:10 1:5 2:0
-heat-balance-tail 0 refused 0
-heat-balance-tail 1 refused 0
-heat-balance-unequal 0 refused 0
-heat-balance-unequal 1 refused 0
-heat-balance-3 0 refused 0
-heat-balance-3 1 refused 0
-heat-balance-3 2 refused 0
-noheat-balance 0 ok 381120 0:15 0:14 1:14 0:13 1:13 0:12 1:12 0:11 1:11 0:10 1:10 0:9 1:9 0:8 1:8
-noheat-balance 1 ok 381120 1:15 2:15 3:15 2:14 3:14 2:13 3:13 2:12 3:12 2:11 3:11 2:10 3:10 2:9 3:9
 heat-missing-file 0 refused 0
 heat-missing-file 1 refused 0
 heat-iq8r-only-formats 0 refused 0

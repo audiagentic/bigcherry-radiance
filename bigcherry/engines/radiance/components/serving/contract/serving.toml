@@ -400,25 +400,6 @@ path = "$defs/helperCommon/kernels/sparse_act"
 kind = "boolean"
 doc = "Sparse activations."
 
-[[field]]
-path = "$defs/helperCommon/placement"
-kind = "object"
-cpp = "HelperPlacement"
-doc = "Load balancing across helpers."
-
-[[field]]
-path = "$defs/helperCommon/placement/balance"
-kind = "boolean"
-doc = "Balance load across helpers by speed."
-
-[[field]]
-path = "$defs/helperCommon/placement/balance_speeds_milli"
-optional = true
-kind = "array"
-item_kind = "integer"
-item_minimum = 1
-doc = "Per-helper relative speed in thousandths (1000 = 1.0); one value per helper, only when balance is true."
-
 [[def]]
 name = "helperPatch"
 kind = "patch"

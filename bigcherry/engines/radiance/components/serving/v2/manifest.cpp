@@ -576,18 +576,10 @@ Status validate_semantics(const Manifest& m) {
     std::vector<HelperCommon> eff;
     for (size_t i = 0; i < helpers.size(); ++i) eff.push_back(effective(m, i));
     for (size_t i = 0; i < eff.size(); ++i) {
-        const HelperPlacement& p = eff[i].placement;
         if (auto e = sorted_lanes(eff[i].lanes.small_lanes, helper_at(i) + " (effective) lanes.small_lanes")) return e;
-        if (!p.balance && p.balance_speeds_milli)
-            return err(C::invalid_value, helper_at(i) + " (effective) placement.balance_speeds_milli",
-                       "balance_speeds_milli must be absent when balance is false");
-        if (p.balance && (!p.balance_speeds_milli || p.balance_speeds_milli->size() != helpers.size()))
-            return err(C::invalid_value, helper_at(i) + " (effective) placement.balance_speeds_milli",
-                       "balance needs one speed per helper (" + std::to_string(helpers.size()) + ")");
-        if (p.balance != eff[0].placement.balance || p.balance_speeds_milli != eff[0].placement.balance_speeds_milli ||
-            eff[i].combine.enabled != eff[0].combine.enabled)
+        if (eff[i].combine.enabled != eff[0].combine.enabled)
             return err(C::invalid_value, helper_at(i) + " (effective)",
-                       "placement.balance, balance_speeds_milli and combine.enabled must be the same for every helper");
+                       "combine.enabled must be the same for every helper");
     }
     // §4: the initial owner map, aligned with the helpers, digests verified
     const OwnerMap& om = s.plan.owner_map;

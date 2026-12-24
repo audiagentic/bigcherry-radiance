@@ -84,6 +84,9 @@ json produce_p1(const bc::serving::ManifestInputs& manifest_inputs, const json& 
   const bool engine_only = selected.helper_cards.empty();
   bc::experts::Container model;
   const bool routed = model.open(model_path.c_str()) && model.layers && model.experts;
+  MoeShape cs{};
+  if (routed && !bc::experts::container_shape(model, &cs))
+    refuse("model", "routed model requires a valid shape including n_expert_used");
   if (!routed && !engine_only)
     refuse("model", "model container must be readable and have routed layers");
   if (!fs::is_regular_file(model_path)) refuse("model", "model container must be readable");
@@ -171,7 +174,7 @@ json produce_p1(const bc::serving::ManifestInputs& manifest_inputs, const json& 
       integral(request.at("kv_backing_floor_ppm"), "kv_backing_floor_ppm"));
   namespace fp = r3::worker_footprint;
   const fp::Shape shape{model.layers, model.experts, model.hidden, model.intermediate,
-                        (model.top_k ? model.top_k : r3::moe_shm::kTopK), r3::moe_shm::kActGroup};
+                        cs.top_k, r3::moe_shm::kActGroup};
   const uint32_t rows = resolved.typed.handoff.max_rows;
   const uint32_t small = resolved.typed.handoff.small_rows;
   for (size_t i = 0; i < native.owner_map.helpers.size(); ++i) {

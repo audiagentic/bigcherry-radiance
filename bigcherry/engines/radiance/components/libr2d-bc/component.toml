@@ -11,9 +11,9 @@ outputs = ["kernels/libr2d-bc.so"]
 configure = { RADIANCE_SRC = "{engine_source}" }
 
 [coupling]
-upstream-headers = ["rad_abi_layout.h", "rad_op_schemas.h", "r4d_chain.h", "r4d_emit.h", "r4d_quant_args.h", "rad_abi.h", "rad_plugin.h", "r4d_plugin.h", "rad_row_macros.h"]
-upstream-files = ["abi/rad_abi_layout.h", "abi/rad_op_schemas.h", "abi/rad_abi.h", "abi/rad_plugin.h", "kernelcommon/rad_row_macros.h", "libr4d/r4d_chain.h", "libr4d/r4d_emit.h", "libr4d/r4d_quant_args.h", "libr4d/r4d_moe.hip", "libr4d/r4d_moe_mxfp4.hip", "libr4d/r4d_nemochonk_elem_bf16.hip", "libr4d/r4d_rows.cpp", "arch/mistrallarge5/rad_block_latent_moe.h", "libr4d/r4d_layout.cpp", "libr4d/r4d_fp8_layout.cpp", "libr4d/r4d_iqr_layout.cpp", "libr4d/r4d_hsimd.cpp", "libr4d/r4d_hsimd_kernels.cpp", "libr4d/r4d_shapes.cpp", "libr4d/r4d_plugin.h", "libr4d/CMakeLists.txt", "cmake/RadSimdLevels.cmake"]
-upstream-source-globs = ["libr4d/r4d_moe.hip", "libr4d/r4d_moe_mxfp4.hip", "libr4d/r4d_nemochonk_elem_bf16.hip", "libr4d/r4d_rows.cpp", "arch/mistrallarge5/rad_block_latent_moe.h", "libr4d/r4d_layout.cpp", "libr4d/r4d_fp8_layout.cpp", "libr4d/r4d_iqr_layout.cpp", "libr4d/r4d_hsimd.cpp", "libr4d/r4d_hsimd_kernels.cpp", "libr4d/r4d_shapes.cpp"]
+upstream-headers = ["rad_abi_layout.h", "rad_op_schemas.h", "rad_abi.h", "rad_plugin.h", "r4d_plugin.h", "rad_row_macros.h"]
+upstream-files = ["abi/rad_abi_layout.h", "abi/rad_op_schemas.h", "abi/rad_abi.h", "abi/rad_plugin.h", "kernelcommon/rad_row_macros.h", "libr4d/r4d_chain.h", "libr4d/r4d_emit.h", "libr4d/r4d_quant_args.h", "libr4d/r4d_moe.hip", "libr4d/r4d_rows.cpp", "libr4d/r4d_layout.cpp", "libr4d/r4d_fp8_layout.cpp", "libr4d/r4d_iqr_layout.cpp", "libr4d/r4d_hsimd.cpp", "libr4d/r4d_hsimd_kernels.cpp", "libr4d/r4d_shapes.cpp", "libr4d/r4d_plugin.h", "libr4d/CMakeLists.txt", "cmake/RadSimdLevels.cmake"]
+upstream-source-globs = ["libr4d/r4d_moe.hip", "libr4d/r4d_rows.cpp", "libr4d/r4d_layout.cpp", "libr4d/r4d_fp8_layout.cpp", "libr4d/r4d_iqr_layout.cpp", "libr4d/r4d_hsimd.cpp", "libr4d/r4d_hsimd_kernels.cpp", "libr4d/r4d_shapes.cpp"]
 patch-provided-files = []
 protocol-flags = []
 owned-flags = []
