@@ -1,0 +1,46 @@
+# The upstream functions this component's code replaces, or that the kv-cache patches edit because they change the cache
+# index (RUM74). `bigcherry pin-triage` reads this file (the engine compiles this directory itself, through
+# build.repo-paths) and judges each unit on the text of its `functions` alone: `candidate` when upstream changed one
+# between last-integrated and the target, `blocked` when one is gone or not found as many times as before.
+#
+# A candidate is settled as for the owned kernels: read upstream's change, take it into our code (or record here why
+# not), then move last-integrated to the target.
+
+[[unit]]
+# The policies the cache method decides. rad0082 replaces their bodies.
+name = "prefix_policies"
+upstream-path = "core/mem/prefix.cpp"
+functions = ["PrefixCache::evict_lru", "PrefixCache::trim_sparing", "PrefixCache::drop_clean",
+             "PrefixCache::drop_stragglers", "PrefixCache::clear", "PrefixCache::drop_offdevice"]
+owned-source = "engine/prefix_bc.cpp"
+strategy = "replaced-function"
+base-commit = "fdf733d9307ee462d1ac270973b7b7c18fde8609"
+last-integrated = "fdf733d9307ee462d1ac270973b7b7c18fde8609"
+
+[[unit]]
+# The host tier's copy plan and room plan, which the cache method decides. rad0082 replaces their bodies.
+name = "tier_plan"
+upstream-path = "core/mem/kvtier.cpp"
+functions = ["IdleTiers::plan_writeback", "IdleTiers::plan"]
+owned-source = "engine/tier_bc.cpp"
+strategy = "replaced-function"
+base-commit = "fdf733d9307ee462d1ac270973b7b7c18fde8609"
+last-integrated = "fdf733d9307ee462d1ac270973b7b7c18fde8609"
+
+[[unit]]
+# Every upstream function that changes the eviction list or the index (`lru_.`, `map_.emplace`, `map_.erase`).
+# Each one must keep the clean front and prefix closure through our helpers (lru_push, lru_remove, bc_new_entry,
+# remove_subtree). `pattern` makes a new such function, or one that starts writing there, a candidate too: that is
+# what rad0082 once missed in import_entries.
+name = "prefix_index_writers"
+upstream-path = "core/mem/prefix.cpp"
+functions = ["PrefixCache::configure", "PrefixCache::touch", "PrefixCache::insert", "PrefixCache::import_entries",
+             "PrefixCache::sweep_root", "PrefixCache::rebind", "PrefixCache::drop_vram", "PrefixCache::lru_order",
+             "PrefixCache::expire", "PrefixCache::release_session", "PrefixCache::evict_lru",
+             "PrefixCache::trim_sparing", "PrefixCache::drop_clean", "PrefixCache::drop_stragglers",
+             "PrefixCache::clear", "PrefixCache::drop_offdevice"]
+pattern = '\blru_\.|\bmap_\.(emplace|erase)\b'
+owned-source = "engine/prefix_bc.cpp"
+strategy = "edited-function"
+base-commit = "fdf733d9307ee462d1ac270973b7b7c18fde8609"
+last-integrated = "fdf733d9307ee462d1ac270973b7b7c18fde8609"

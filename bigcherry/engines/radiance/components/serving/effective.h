@@ -64,6 +64,51 @@ inline Json* find(Json& rows, const std::string& key) {
 }
 
 // Project individual fields. Never copy the environment, raw reply or parse exception.
+inline void collect_ranks(Json& doc, const Json& run) {
+    for (auto key : {"max_model_len", "kv_cache_tokens", "host_kv_mib", "checkpoint_slots"})
+        if (run.contains(key) && run.at(key).is_number_integer() && run.at(key) >= 0)
+            doc[key] = run.at(key);
+    if (!run.contains("ranks") || !run.at("ranks").is_array() || run.at("ranks").empty()) return;
+    auto ranks = Json::array();
+    for (const auto& source : run.at("ranks")) {
+        if (!source.contains("card") || !source.at("card").is_string()) return;
+        const auto card = source.at("card").get<std::string>();
+        if (card.empty() || card.size() > 16 || card.find_first_not_of("0123456789abcdefABCDEF:.") != card.npos) return;
+        Json rank = {{"card", card}};
+        for (auto key : {"experts_owned", "experts_resident", "host_weight_bytes", "spill_bytes", "host_pool_bytes", "kv_bytes"}) {
+            if (!source.contains(key) || !source.at(key).is_number_integer() || source.at(key) < 0) return;
+            rank[key] = source.at(key);
+        }
+        if (rank.at("experts_resident") > rank.at("experts_owned")) return;
+        for (auto key : {"claimable_bytes", "all_weights_bytes", "session_kv_bytes", "requested_kv_bytes"})
+            if (source.contains(key) && source.at(key).is_number_integer() && source.at(key) >= 0)
+                rank[key] = source.at(key);
+        if (source.contains("spills") && source.at("spills").is_boolean()) rank["spills"] = source.at("spills");
+        ranks.push_back(std::move(rank));
+    }
+    doc["ranks"] = std::move(ranks);
+    if (run.contains("avoidable_spill") && run.at("avoidable_spill") == true) {
+        const bool stated = run.contains("stated_tokens") && run.at("stated_tokens") == true;
+        const auto& cards = doc.at("ranks");
+        const auto owners = std::count_if(cards.begin(), cards.end(), [](const Json& r) {
+            return r.at("experts_owned") > 0;
+        });
+        for (const auto& rank : cards) {
+            if (!rank.value("spills", true)) continue;
+            if (rank.at("spill_bytes") == 0 || rank.at("experts_resident") == rank.at("experts_owned")) continue;
+            std::string message = "experts-from-host: card " + rank.at("card").get<std::string>() +
+                " keeps " + rank.at("experts_resident").dump() + " of " + rank.at("experts_owned").dump() +
+                " experts resident. ";
+            if (!stated && doc.contains("max_model_len") && doc.at("max_model_len") > 0)
+                message += "Set kv-cache-tokens: " + doc.at("max_model_len").dump() + " for one session.";
+            else
+                message += owners > 1 ? "Check the split between cards." : "Check the VRAM available for experts.";
+            doc["warnings"].push_back(message);
+        }
+    } else if (run.contains("stated_cache_spill") && run.at("stated_cache_spill") == true)
+        doc["stated_cache_spill"] = true;
+}
+
 inline Json collect(Json doc, const Json& engine) {
     auto& rows = doc.at("rows");
     for (const auto& group : {"configuration", "derived"}) {
@@ -97,6 +142,7 @@ inline Json collect(Json doc, const Json& engine) {
     }
     if (engine.contains("hardware") && engine.at("hardware").contains("run")) {
         const auto& run = engine.at("hardware").at("run");
+        collect_ranks(doc, run);
         doc["engine_version"] = run.value("version", "");
         if (run.contains("host_weight_bytes") && run.at("host_weight_bytes").is_number_integer())
             doc["host_weight_bytes"] = run.at("host_weight_bytes");
@@ -136,6 +182,23 @@ inline std::string summary(const Json& doc) {
     }
     if (doc.contains("host_weight_bytes"))
         out << "  experts in RAM, fullest card  " << doc.at("host_weight_bytes") << " bytes  engine\n";
+    if (doc.contains("ranks")) {
+        for (const auto& rank : doc.at("ranks")) {
+            out << "  " << rank.at("card").get<std::string>();
+            if (rank.contains("experts_owned") && rank.contains("experts_resident")) {
+                out << "  experts ";
+                if (rank.at("experts_owned") == 0) out << "none";
+                else if (rank.at("experts_resident") == rank.at("experts_owned")) out << "all";
+                else out << rank.at("experts_resident") << " of " << rank.at("experts_owned");
+            }
+            if (rank.contains("host_weight_bytes")) out << "  weights in RAM " << rank.at("host_weight_bytes") << " bytes";
+            if (rank.contains("host_pool_bytes")) out << "  host pool " << rank.at("host_pool_bytes") << " bytes";
+            if (rank.contains("kv_bytes")) out << "  KV " << rank.at("kv_bytes") << " bytes";
+            out << '\n';
+        }
+        if (doc.value("stated_cache_spill", false))
+            out << "  experts in RAM because of kv-cache-tokens\n";
+    }
     if (doc.contains("launcher_unavailable")) out << "launcher settings not available\n";
     if (doc.contains("features")) {
         for (const auto& [name, row] : doc.at("features").items())

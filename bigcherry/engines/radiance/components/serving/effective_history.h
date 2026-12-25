@@ -47,7 +47,7 @@ inline Json snapshot(const Json& doc) {
     }
     if (doc.contains("features")) {
         const auto& features = doc.at("features");
-        for (auto name : {"expert_workers", "helper_prequeue", "speculation", "kv_host_tier"}) {
+        for (auto name : {"expert_workers", "helper_prequeue", "speculation", "kv_host_tier", "pipelined_prefill"}) {
             if (!features.contains(name) || !features.at(name).contains("state")) continue;
             const auto& state = features.at(name).at("state");
             if (state == "on" || state == "off" || state == "does not apply" || state == "not acting")

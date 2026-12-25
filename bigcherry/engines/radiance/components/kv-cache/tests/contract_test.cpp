@@ -43,6 +43,7 @@ const char* g_case = "";
 namespace kvc = bc::kv_cache;
 
 namespace rad {
+extern thread_local uint64_t bc_descendant_visits;
 /* Slot ownership and one job per record (invariants.h), as test checks. */
 void owners_of(const IdleTiers& t, const std::vector<TierJob>& out) {
     InvariantReport r;
@@ -399,9 +400,9 @@ struct Cache {
     IdleTiers tiers;
     uint64_t next_id = 1;
 
-    explicit Cache(bool tiered, int slots = 64, const std::vector<KVGroupInfo>& kv_groups = groups()) {
+    explicit Cache(bool tiered, int slots = 64, const std::vector<KVGroupInfo>& kv_groups = groups(), int mib = 1) {
         cfg.vram_weights_mib = 1;
-        cfg.vram_kv_mib = 1;
+        cfg.vram_kv_mib = mib;
         cfg.gpu_headroom_mib = 1;
         cfg.host_pool_mib = 0;
         cfg.max_seqs = 16;
@@ -2023,7 +2024,42 @@ void early_publish() {
     }
 }
 
+// A missing last checkpoint makes the whole row unreachable. A single held
+// entry must keep exactly its path to the root, even on a sibling branch.
+static void sweep_long_tail() {
+    using Access = CacheMethodTestAccess;
+    for (int held : {0, 20000, 40000, -1}) {
+        g_case = "sweep a long tail with no checkpoint";
+        Cache x(true, 64, groups(), 128);
+        const auto keys = Cache::keys(0, 40000);
+        x.publish(0, 40000);
+        x.tiers.note_session(1, keys, 40000 * kBlock, rad_mono_ns());
+        BlockHash pin;
+        if (held < 0) {
+            auto branch = Cache::prompt(0, 4);
+            branch.back()++;
+            x.publish_tokens(branch);
+            pin = Cache::chain(branch).back();
+        } else if (held) pin = keys[held - 1];
+        if (held) Access::pin(x.pc, pin);
+        bc_descendant_visits = 0;
+        const int keep = held < 0 ? 3 : held;
+        CHECK(Access::sweep(x.pc, keys.front()) == 40000 - keep);
+        CHECK(bc_descendant_visits <= 4 * keys.size());
+        if (!held) CHECK(bc_descendant_visits >= keys.size() - 1);
+        CHECK(x.pc.size() == keep + (held < 0));
+        for (int i = 0; i < 40000; ++i) CHECK(x.pc.indexed(keys[i]) == (i < keep));
+        if (held) {
+            CHECK(x.pc.indexed(pin));
+            Access::unpin(x.pc, pin);
+            Access::sweep(x.pc, keys.front());
+            CHECK(x.pc.size() == 0);
+        }
+    }
+}
+
 int main() {
+    sweep_long_tail();
     writeback_decisions();
     victims();
     reclaim_decisions();

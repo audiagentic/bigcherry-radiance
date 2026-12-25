@@ -119,10 +119,6 @@ public:
     void close();
     bool host_on() const { return cfg_.host_cap_bytes > 0 && arena_.enabled(); }
     std::string report() const;
-    /* Never null: a tier that is off, or not yet configured, has the default method. */
-    bc::kv_cache::CacheMethod& method() const { return *method_; }
-    /* The contract test puts a scripted method in (components/kv-cache/tests). */
-    friend struct CacheMethodTestAccess;
 
     /* PrefixCache published this entry with these blocks. A record without a host copy is queued
      * for one: once published, the request has stopped writing it. `depth` is the entry's block
@@ -165,41 +161,6 @@ public:
     void take_clean(std::vector<BlockHash>* out);
     /* Host copy landed and no job out: the blocks can leave VRAM at no cost. */
     bool droppable(const BlockHash& key) const;
-    /* ---------------- an exclusive method (CacheMethod::exclusive) ----------------
-     *
-     * The host holds an entry once, apart from surplus. Copies are planned by the cache from the front of its eviction
-     * list (PrefixCache::plan_writeback) rather than from a publication queue, and the host list runs in the order
-     * entries left VRAM. A resident entry used again, or restored, keeps its copy as surplus, which the cache gives
-     * back first when a copy finds no free slot (PrefixCache::surplus_). */
-    bool exclusive() const { return method_->exclusive(); }
-    /* In VRAM with no host copy and no job out. */
-    bool front_waiting(const BlockHash& key, bc::kv_cache::EntryValue* value) const;
-    /* A write-back job and its host slot for each key in order, as many as there are slots for (slot runs, so each run
-     * crosses the link as one copy). Every key is one front_waiting() accepted. */
-    void start_copies(const std::vector<BlockHash>& keys, std::vector<TierJob>* out);
-    /* A resident entry's landed copy goes back to the arena; none while a copy is out. */
-    bool release_replica(const BlockHash& key);
-    /* A resident entry with a landed host copy or one on its way. */
-    bool has_copy(const BlockHash& key) const;
-    int64_t free_slots() const;
-    int64_t host_capacity() const;
-    int64_t host_only_entries() const;
-    /* Held only by the host, with no job out. */
-    bool host_only(const BlockHash& key) const;
-    /* A host-only entry the cache is about to remove to keep the host's permanent part in its size. */
-    void note_host_drop() { std::lock_guard lk(mu_); ++stats_.host_drops; }
-    /* A reclaim found the entry next to leave VRAM with its copy landed, or not. */
-    void note_front(bool clean) { std::lock_guard lk(mu_); ++(clean ? stats_.front_clean : stats_.front_unclean); }
-    /* A copy batch landed on every rank `ns` after it was issued. */
-    void note_copy(int64_t ns, int64_t entries) {
-        std::lock_guard lk(mu_);
-        ++stats_.copy_batches;
-        stats_.copy_ns += ns;
-        if (ns > stats_.copy_ns_max) stats_.copy_ns_max = ns;
-        stats_.copy_bytes += entries * cfg_.entry_bytes;
-    }
-    /* A write-back is out for the key: it reads the entry's VRAM blocks until it reports. */
-    bool copy_out(const BlockHash& key) const;
     /* In VRAM only with no host copy coming: none made or on its way, and either none asked for
      * (a full arena refused it, Stats::held_back) or the queue it waits in has stopped because
      * the arena is full of entries worth more. */
@@ -238,10 +199,6 @@ public:
      * and the stale block ids would be served as a hit. The cache drops the entry without
      * releasing blocks. */
     void set_drop_sink(std::function<void(const BlockHash&)> f) { on_drop_ = std::move(f); }
-    /* Called when the write-back of a record forgotten while it was out reports, on every rank: the GPU blocks the
-     * copy read from may be reused from then on (PrefixCache keeps them until this). Set by PrefixCache::set_tiers;
-     * like the drop sink it runs under this object's lock and must not call back into it. */
-    void set_source_sink(std::function<void(const BlockHash&)> f) { on_source_ = std::move(f); }
 
     /* ---------------- the linear half of an idle session ----------------
      *
@@ -372,9 +329,6 @@ public:
         stats_.verify_failed += failed;
     }
     void note_flush(int64_t ns)   { std::lock_guard lk(mu_); ++stats_.flushes;  stats_.flush_ns += ns; }
-    void note_paced()             { std::lock_guard lk(mu_); ++stats_.paced; }
-    static constexpr int kIssuedFlush = 4;
-    void note_issued(int by, int64_t entries) { std::lock_guard lk(mu_); stats_.issued[(size_t)by] += entries; }
     /* A copy taken under the lock; HTTP threads read it while the engine moves records. */
     Stats        stats() const;
     HostArena&   arena() { return arena_; }
@@ -425,8 +379,6 @@ private:
         HostLru::iterator it;
     };
 
-    /* Slots for write-back jobs built from their records; the first `return value` of them are out. */
-    size_t place_copies(std::vector<TierJob>& jobs, std::vector<TierJob>* out);
     /* Blocks in VRAM with no host copy yet. */
     bool wants_copy(const Rec& r) const;
     void queue_copy(const BlockHash& key, Rec& r);
@@ -493,18 +445,13 @@ private:
      * arrival order: a record arrives when its VRAM copy goes, which says nothing about its last
      * use. */
     HostLru host_lru_;
-    uint64_t left_seq_ = 0;
     /* Work queues in arrival order. Each key appears at most once (the Rec's flag says so); a
      * key whose record changed is skipped when reached rather than searched for. */
     std::deque<BlockHash> wb_q_;       /* records wanting a host copy */
     std::vector<BlockHash> clean_q_;   /* records whose VRAM copy may now go */
-    /* The values of the copies retried for room since the last plan(), in the method's order. */
-    std::vector<bc::kv_cache::EntryValue> room_;
-    std::unique_ptr<bc::kv_cache::CacheMethod> method_ = bc::kv_cache::make_cache_method({});
-    /* The method's two cursors (kvtier.cpp) and the answer, reused from plan to plan. */
-    struct WaitingWalk;
-    struct HostWalk;
-    bc::kv_cache::WritebackPlan plan_;
+    /* For each copy the arena refused since the last plan() that a host-only entry is worth less
+     * than, its own value, most valuable first; plan() drops one entry worth less for each. */
+    std::vector<LruKey> room_;
     uint64_t held_back_warned_ns_ = 0;
     /* A write-back found the arena full with nothing to drop; no copy is planned until a slot is
      * freed, so ticks do not spin on the queue. */
@@ -519,9 +466,9 @@ private:
     std::unordered_map<BlockHash, std::vector<uint64_t>, BlockHashHash> roots_;
     std::string model_;
     std::function<void(const BlockHash&)> on_drop_;
-    std::function<void(const BlockHash&)> on_source_;
     Stats    stats_;
     std::string report_;
+#include "engine/tier_members.inc"     // BigCherry: the kv-cache component's members
 };
 
 }  /* namespace rad */

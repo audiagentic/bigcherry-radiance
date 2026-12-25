@@ -1,7 +1,7 @@
-# bc-radiance-2.13.0-r0
+# bc-radiance-2.13.0-r1
 
 BigCherry generates this branch from Radiance v2.13.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/feb83da1f1314fd363b65b51158683b10939fab3).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/ea3cd3000648b0688cca511183ca2da44c6ec2af).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -21,12 +21,12 @@ for the devices specified in its own declaration.
 
 [What each feature does and how to turn it on](docs/BIGCHERRY_FEATURES.md)
 
-[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2130.0.0)
+[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2130.1.0)
 
 Supply your own configurations and heat files. The serving integration tests
 use fixtures from the BigCherry checkout. Build here with BUILD_TESTING=OFF.
 
-Bundle not yet attached.
+bigcherryrad-d401103f88333cd9fca0d1c3479f31c3.tar.gz SHA-256: adf0d0e1fe2bb0ff4adb57b03b40cd7cf1b8cf072772cc65c1f48f64a44eb97f
 
 ## Licensing
 
@@ -65,9 +65,13 @@ Third-party code retains the licences listed here.
 - `core/build/rad_builder.cpp`
 - `core/config.cpp`
 - `core/device/aql.cpp`
+- `core/diag/checks.cpp`
+- `core/diag/diag.h`
+- `core/diag/report.cpp`
 - `core/engine.cpp`
 - `core/engine.h`
 - `core/engine_bringup.cpp`
+- `core/engine_diag.cpp`
 - `core/engine_kv.cpp`
 - `core/engine_load.cpp`
 - `core/engine_priv.h`
@@ -82,6 +86,8 @@ Third-party code retains the licences listed here.
 - `core/mem/prefix.h`
 - `core/mem/vram_budget.cpp`
 - `core/mem/vram_budget.h`
+- `core/place/mover.cpp`
+- `core/place/mover.h`
 - `core/place/planner.cpp`
 - `core/place/planner.h`
 - `core/plugin/bands.cpp`

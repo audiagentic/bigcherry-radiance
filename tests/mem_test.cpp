@@ -9913,6 +9913,34 @@ TEST(a_dropped_host_entry_serves_nothing_past_it_and_settle_frees_its_subtree) {
     CHECK_EQ(x.f.pc.lookup(a, {}).n_attn_tokens, 7 * 16);
 }
 
+/* An import (entries from another server) is prefix-closed: taken parents first whatever order they come in, none
+ * without its parent, and removing the first takes the chain. */
+TEST(an_imported_chain_is_linked_and_goes_with_its_first_entry) {
+    TierFixture x;
+    CHECK_OK(x.build());
+    const auto a = tok_run(38800, 336);
+    const std::vector<BlockHash> hs = chain_of(a);
+    const std::vector<int64_t> at{ 3, 1, 0, 2, 5 };   /* out of order, and 5 has no parent */
+    std::vector<std::vector<int32_t>> blocks;
+    for (size_t i = 0; i < at.size(); ++i) {
+        std::vector<int32_t> ids;
+        for (const int32_t g : x.f.pc.entry_groups()) {
+            int32_t id = -1;
+            CHECK_OK(x.f.kv.reserve_block(g, &id));
+            ids.push_back(id);
+        }
+        blocks.push_back(ids);
+    }
+    CHECK_EQ(x.f.pc.import_entries(a, {}, at, blocks), 4ll);
+    CHECK_EQ(x.f.pc.size(), 4ll);
+    CHECK_EQ(x.f.pc.lookup(a, {}).n_attn_tokens, 4 * 16);
+    CHECK(!x.f.pc.indexed(hs[5]));
+
+    x.f.pc.drop_offdevice(hs[0]);
+    CHECK_EQ(x.f.pc.settle(), 4);
+    CHECK_EQ(x.f.pc.size(), 0ll);
+}
+
 /* Intact tail reclamation respects shared prefixes (owners > 1), live sequences, held waiting
  * requests, and in-flight host-to-device promotions. */
 TEST(sweep_dead_intact_tail_respects_shared_live_held_and_promoting_blocks) {

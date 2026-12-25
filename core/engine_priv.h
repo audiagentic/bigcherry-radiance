@@ -40,6 +40,7 @@ struct Engine::Rank {
     std::map<rad_weight, std::vector<uint16_t>> lora_base_weights;
     std::vector<lora::Site> lora_sites;
     Plan      plan;
+    diag::RunFacts::RankMemory bc_memory;
     Pools     pools;
     Mover     mover;
     uint64_t  xp_pool_epoch = 0;

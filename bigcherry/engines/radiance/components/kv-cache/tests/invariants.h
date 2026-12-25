@@ -50,6 +50,11 @@ struct InvariantReport {
 using ParentOf = std::function<bool(const BlockHash& key, BlockHash* parent)>;
 
 struct CacheMethodTestAccess {
+    static int64_t sweep(PrefixCache& c, const BlockHash& root) {
+        return c.sweep_root(root, nullptr, nullptr);
+    }
+    static void pin(PrefixCache& c, const BlockHash& key) { ++c.held_[key]; }
+    static void unpin(PrefixCache& c, const BlockHash& key) { c.held_.erase(key); }
     static void set(IdleTiers& t, std::unique_ptr<bc::kv_cache::CacheMethod> m) { t.method_ = std::move(m); }
     static void set(PrefixCache& c, std::unique_ptr<bc::kv_cache::CacheMethod> m) { c.own_method_ = std::move(m); }
 

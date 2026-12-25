@@ -3,8 +3,13 @@
 # and its tests build the same files.
 target_sources(rad_core PRIVATE "${CMAKE_CURRENT_LIST_DIR}/copy_all.cpp" "${CMAKE_CURRENT_LIST_DIR}/overlap.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/registry.cpp")
+# engine/: the members the patches add to upstream's PrefixCache and IdleTiers (RUM74), defined here and declared in
+# the .inc files that core/mem/prefix.h and core/mem/kvtier.h include as their classes' last lines.
+target_sources(rad_core PRIVATE "${CMAKE_CURRENT_LIST_DIR}/engine/prefix_bc.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/engine/tier_bc.cpp")
 target_include_directories(rad_core PUBLIC "${CMAKE_CURRENT_LIST_DIR}")
 if(RAD_BUILD_TESTS)
+  target_compile_definitions(rad_core PRIVATE BC_KV_COUNT_VISITS)
   # The engine enables testing at the root after adding core. Register this directory too.
   enable_testing()
   add_executable(bc_kv_conversation_order_test "${CMAKE_CURRENT_LIST_DIR}/tests/conversation_order_test.cpp")

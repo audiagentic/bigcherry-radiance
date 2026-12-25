@@ -1,7 +1,7 @@
 {
-  "bundle_name": null,
-  "bundle_sha256": null,
-  "commit": "feb83da1f1314fd363b65b51158683b10939fab3",
+  "bundle_name": "bigcherryrad-d401103f88333cd9fca0d1c3479f31c3.tar.gz",
+  "bundle_sha256": "adf0d0e1fe2bb0ff4adb57b03b40cd7cf1b8cf072772cc65c1f48f64a44eb97f",
+  "commit": "ea3cd3000648b0688cca511183ca2da44c6ec2af",
   "patches": [
     {
       "digest": "3c7622a92d5dbc1dc0baf45a119ecb7d8fdcb0bbf2c703953cf95c802648d996",
@@ -96,7 +96,7 @@
       "id": "rad0073_growth_error_status"
     },
     {
-      "digest": "70ea49df52c1c492bc37a606055f9aaa367cd4bb5f4975f7109504697ea39abc",
+      "digest": "fb3fd56d14be907ceb8b6b2671d1070807282f21004344bdba52100feb839bcf",
       "id": "rad0074_session_beyond_pool"
     },
     {
@@ -120,11 +120,11 @@
       "id": "rad0081_tier_verify"
     },
     {
-      "digest": "2599e0093448fff4b80466e5484193b9dc5b222b34378b5d2a34394b49424702",
+      "digest": "67fcaefaff18c9bf1d57faa71d80a8aa8e7e93f628d5f84bbc911116182f2fa1",
       "id": "rad0082_kv_cache_method"
     },
     {
-      "digest": "1ac5bf9c731936d4783f89e0c1fcb3ede6650d9c3af7e5b5524eba10f9048b33",
+      "digest": "27a060e6a5c00e702ee1ab6f2432faefd5ffc9fe60269041639bbfa3a947d613",
       "id": "rad0083_prefix_early_publish"
     },
     {
@@ -192,7 +192,7 @@
       "id": "rad0128_glm10_pipelined_prefill"
     },
     {
-      "digest": "90d511033fbeb69f480a875294d85686ba98f36ba7c43a81023dd50bec1ca9c4",
+      "digest": "ff5d8e6037d1db2ff6d1fd710973ee88c34371b4f5715ef21d90af2e76763f01",
       "id": "rad0130_context_defaults"
     },
     {
@@ -202,10 +202,14 @@
     {
       "digest": "3e86a6c8328fedaed8ec958930b57d0b2a27d522da54dc1aae977181ba6dab27",
       "id": "rad0134_device_band_gate"
+    },
+    {
+      "digest": "9e74a9b73c374bcb5962f19c48e9f9043eb9d13a62d59f5a084656b4d21f2116",
+      "id": "rad0136_prefill_loan_return"
     }
   ],
-  "release": "bc-radiance-2130.0.0",
-  "source_tree_oid": "f745ead96894291c0d6623cf62fa896860f1e1c5",
+  "release": "bc-radiance-2130.1.0",
+  "source_tree_oid": "8a07523dc4e87dd6710a775f0fd67aa6624ddd24",
   "upstream": "v2.13.0",
   "upstream_commit": "fdf733d9307ee462d1ac270973b7b7c18fde8609"
 }

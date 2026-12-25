@@ -3333,6 +3333,34 @@ int Engine::plan() {
             } else if (cfg_.given.count("--max-model-len")) {
                 RAD_INFO("context limit: %lld tokens (explicit)", (long long)cfg_.max_ctx);
             }
+            // RSC55. Use each rank's paged planner, including fixed groups and mover spares.
+            for (size_t i = 0; i < facts.size(); ++i) {
+                auto& m = ranks_[i]->bc_memory;
+                const auto& f = facts[i];
+                int64_t available = per_card ? vb.per_card[i].claimable : vb.claimable;
+                if (!per_card && !broker_ && cfg_.vram_claim <= 0) {
+                    // The common budget combines the worst terms across ranks. Price this
+                    // rank alone with the same charges as vram_budget_resolve's per_card.
+                    const int64_t head = std::max(vram_budget_headroom_mib(cfg_, i) * kMiB, f.host_reserve);
+                    const int64_t held = std::max<int64_t>(f.capacity - f.free - f.held_out, 0);
+                    const int64_t queues = (int64_t)f.n_queues * f.queue_bytes + f.queue_scratch;
+                    available = f.capacity - held - vb.drift - head - f.arena - f.staging -
+                                queues - f.prefetch - f.host_pinned;
+                }
+                // All resident means no off-card experts and therefore no prefill staging ring.
+                m.claimable = available;
+                m.stated = cfg_.kv_cache_tokens > 0;
+                const int64_t weights = f.statics + (cfg_.draft_expert_placement == "host"
+                    ? expert_vram_floor_draft_hosted(wfs[i], 0) : expert_vram_floor(wfs[i], 0));
+                m.all_weights = ((weights + kMiB - 1) / kMiB) * kMiB;
+                const auto price = [&](int64_t tokens) -> int64_t {
+                    if (tokens <= 0) return -1;
+                    const auto mib = bc_kv_probes[i]->pool_mib_for_tokens(tokens, f.capacity / kMiB);
+                    return mib < 0 ? -1 : mib * kMiB;
+                };
+                m.session_kv = price(cfg_.max_ctx);
+                m.requested_kv = cfg_.kv_cache_tokens > 0 ? price(cfg_.kv_cache_tokens) : m.session_kv;
+            }
         }
         /* Each rank's own ring, above every planned buffer, as the common one is placed above. */
         for (size_t i = 0; i < ranks_.size(); ++i) {
@@ -4144,6 +4172,24 @@ int Engine::start() {
         /* BC_RSC17_KV_CAPACITY: the most the cache can really hold, per rank, in tokens: what the
          * ranks carved, with lent blocks. The pool is shared by all sequences, so one sequence
          * alone can reach it. */
+        for (const auto& rank : ranks_) {
+            auto& m = rank->bc_memory;
+            m.experts_owned = m.experts_resident = m.host_weight_bytes = m.spill_bytes = 0;
+            m.shadow_slots = rank->mover.bc_shadow_slots();
+            m.host_experts = 0;
+            for (const auto& u : rank->plan.units) {
+                if (u.expert < 0 || u.bytes <= 0 || u.tier == Tier::Mapped) continue;
+                ++m.experts_owned;
+                if (u.tier == Tier::VRAM) ++m.experts_resident;
+                if (u.tier == Tier::HostPinned || u.tier == Tier::HostPageable) {
+                    m.host_weight_bytes += u.bytes;
+                    if (!u.host_forced) {
+                        ++m.host_experts;
+                        m.spill_bytes += u.bytes;
+                    }
+                }
+            }
+        }
         if (bytes > 0 && tokens > 0) {
             for (size_t i = 0; i < ranks_.size(); ++i) {
                 const KVManager& rk = ranks_[i]->kv;
