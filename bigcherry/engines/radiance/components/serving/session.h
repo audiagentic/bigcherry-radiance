@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -43,6 +44,8 @@
 namespace bc::serving::power {
 class SessionPower;
 }
+
+namespace bc::serving { struct NativeWriterRequest; }   // manifest_writer.h
 
 namespace bc::serving::session {
 
@@ -217,6 +220,8 @@ struct Hooks {
     // A phase with `helpers` helpers begins (a measuring pass, or the serving start): the owner publishes how long the
     // clients are to wait, and refuses a stated total below what the phases allow.
     Callback<void(bool measuring, std::size_t helpers)> phase;
+    // Tests only (RSC51): sees each draft and measured writer request before the call.
+    Callback<void(NativeWriterRequest&)> writer_request;
 };
 
 /* The plan step refused or could not make the manifest (the session ends with exit 97, nothing started for

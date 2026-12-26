@@ -318,6 +318,58 @@ std::filesystem::path named_store_index(const std::filesystem::path& work_root, 
     return work_root / "cache" / "named-configs" / (sha256_hex(key) + ".json");
 }
 
+std::filesystem::path pool_terms_path(const std::filesystem::path& work_root, const std::string& config) {
+    if (config.empty())
+        throw std::runtime_error("a config name is required for its host pool terms");
+    if (work_root.empty() || !work_root.is_absolute())
+        throw std::runtime_error("the named-config store needs the absolute work root");
+    return work_root / "cache" / "named-configs" / "pool-terms" / (sha256_hex(config) + ".json");
+}
+
+void write_pool_terms(const std::filesystem::path& path, const PoolTerms& terms) {
+    check_digest(terms.model_digest, "pool terms model artifact");
+    if (terms.embedding_bytes < 0 || terms.staging_bytes < 0)
+        throw std::runtime_error("negative host pool terms");
+    std::filesystem::create_directories(path.parent_path());
+    const auto fresh = path.string() + "." + std::to_string(::getpid());
+    {
+        std::ofstream out(fresh, std::ios::binary | std::ios::trunc);
+        out << Json{{"version", 1}, {"model_digest", terms.model_digest},
+                    {"host_embedding_bytes", terms.embedding_bytes}, {"staging_bytes", terms.staging_bytes}}
+                   .dump() << '\n';
+        out.close();
+        if (!out)
+            throw std::runtime_error("cannot write host pool terms");
+    }
+    std::filesystem::rename(fresh, path);
+}
+
+std::optional<PoolTerms> read_pool_terms(const std::filesystem::path& path, const std::string& model_digest) {
+    try {
+        std::error_code ignored;
+        if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, ignored)) ||
+            std::filesystem::file_size(path) > kMaxIndexBytes)
+            return std::nullopt;
+        std::ifstream in(path, std::ios::binary);
+        const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        const auto parsed = v2::parse_strict_json(bytes, path.string());
+        if (!parsed)
+            return std::nullopt;
+        const auto& j = parsed.value();
+        const auto term = [&](const char* name) {
+            const auto& value = j.at(name);
+            if (!value.is_number_unsigned() || value.get<uint64_t>() > uint64_t(std::numeric_limits<int64_t>::max()))
+                throw std::runtime_error("not a byte count");
+            return value.get<int64_t>();
+        };
+        if (j.value("version", 0) != 1 || j.at("model_digest") != model_digest)
+            return std::nullopt;
+        return PoolTerms{model_digest, term("host_embedding_bytes"), term("staging_bytes")};
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
 StoredManifestIndex read_stored_index(const std::filesystem::path& index) {
     std::ifstream in(index, std::ios::binary);
     if (!in)

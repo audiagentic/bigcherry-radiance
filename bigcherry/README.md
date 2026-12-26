@@ -1,7 +1,7 @@
-# bc-radiance-2.13.0-r1
+# bc-radiance-2.13.0-r2
 
 BigCherry generates this branch from Radiance v2.13.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/ea3cd3000648b0688cca511183ca2da44c6ec2af).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/2d468d3eed69996c6053b9b7af02722782bb70d3).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -21,12 +21,12 @@ for the devices specified in its own declaration.
 
 [What each feature does and how to turn it on](docs/BIGCHERRY_FEATURES.md)
 
-[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2130.1.0)
+[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2130.2.0)
 
 Supply your own configurations and heat files. The serving integration tests
 use fixtures from the BigCherry checkout. Build here with BUILD_TESTING=OFF.
 
-bigcherryrad-d401103f88333cd9fca0d1c3479f31c3.tar.gz SHA-256: adf0d0e1fe2bb0ff4adb57b03b40cd7cf1b8cf072772cc65c1f48f64a44eb97f
+Bundle not yet attached.
 
 ## Licensing
 
@@ -103,6 +103,9 @@ Third-party code retains the licences listed here.
 - `core/runtime/kvbind.cpp`
 - `core/runtime/tierexec.cpp`
 - `core/runtime/tierexec.h`
+- `core/runtime/xp_state.h`
+- `core/runtime/xprefetch.cpp`
+- `core/runtime/xprefetch.h`
 - `core/sched/batch.cpp`
 - `core/sched/mem_iface.h`
 - `core/sched/metrics_common.h`

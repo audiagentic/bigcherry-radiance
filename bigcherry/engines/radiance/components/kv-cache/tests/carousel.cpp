@@ -553,7 +553,7 @@ void compare(int gpu, int host, int convs, int each, int cycles, int* bad, const
         measure(method, schedule, gpu, host, lens, 2048, kMaxCopy, 1, 1, false, bad);
 }
 
-/* Production geometry, engines/radiance/configs/qwen27b-tp3-long-q8.yaml: about 942K tokens of KV (58,880 entries; the
+/* Production geometry, layouts/radiance/production/qwen27b-tp3-long-q8.yaml: about 942K tokens of KV (58,880 entries; the
  * scheduler keeps a quarter free), max-model-len 262,144, 8 sequences, a 2,048-token step, 256 copies a tick; a host
  * tier of 131,072 entries (auto: every session at full context, ~98 GiB) or a smaller 65,536 / 32,768. Conversations
  * of 2k / 4k / 8k / 16k entries (32K-262K tokens), growing by a 1K-token turn a visit; competitors of 1K-16K tokens;

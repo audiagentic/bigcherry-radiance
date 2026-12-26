@@ -16,7 +16,10 @@ It also builds the owned IQR GEMM rows (`bc_gemm_iqr_nt_m64`, `bc_gemm_iqr_tiled
 `n % 128 == 0`) is libr4d's entry from `r4d_quant_act_fp8.hip`, as in libr3: its scales leave the sqrt(128) of the unnormalised transform to the
 stored weight scale. An earlier own launcher over libr3d's kernel divided it out a second time (docs/evidence/2026-12-08-rcs29-had-quant-fp8-scale).
 
-Also registered (RCS29): `hc_read_e4m3_bc` and
+`hc_read_e4m3_bc` and `hc_write_read_e4m3_bc` are upstream libr3d's rows, unit and hooks, registered here so that they are reached ahead of
+`libgeneric_gfx11` (GLM11 C1).
+
+Also registered (RCS29):
 `gemm_i8a8_*_bc` / `gemm_iq8r_*_bc` rows over libr4d's `r4d_gemm_i8a8` unit with libr4d's own layout hooks
 (`i8a8_rows.cpp`, `i8a8.hip` generated in the build). That unit is built from a copy of libr4d made by
 `engines/radiance/rewrite/r3_rewrite.py` with the block rules in `native/` (12 statement-level blocks in the unit, 2 in the
@@ -59,8 +62,6 @@ the engine reference across representative N/K, split_n and TP ranks;
 then validate cold/warm latency, throughput and mixed decode/prefill.
 Until then this row must not be reported as engine-qualified.
 
-The three `attn_*_h256_gqa8_bs4_i8_bc` rows (`attn_gqa8_bs4_rows.cpp`) retain int8 prefill, decode and gated Hadamard decode. They compile libr4d’s unchanged gqa-8 unit through the shim; chain 2 applies only to plain decode.
-
 The seven rows of `attn_decode_rows.cpp` retain gqa-6 page-16 prefill/decode, gqa-6 and gqa-4 E4M3 decode, gqa-6 and gqa-4 bf16 decode and windowed gqa-8 int8 decode. The shared scratch dispatcher still references all four geometry units, so their wrappers remain linked.
 
 RUM32 D3-2b retires the rows no shipped graph or helper reaches; see `docs/design/radiance-libr3-row-disposition.md` for the exact list and restore point.
@@ -73,3 +74,14 @@ beat the stock row, which is 3.7-6.5x slower at M <= 24) it runs the streaming G
 `moe_gemm_w4a8_bc`. The launch is shared with libr2d-bc and libr4d-bc (`libr2d-bc/r2_w4_gemv_launch.h`).
 The row declares no ceiling on M, on purpose: the remote-MoE helper selects its `moe_gemm_q` row once, at its row capacity, and launches it at
 every row count, so the band is chosen inside `launch` (the same in libr4d-bc).
+
+## Packed 16/8 cache at head 256, page 4 (RSC46)
+
+Five rows read and write a `bf16_i8` cache (BF16 keys, INT8 values): two KV stores, and prefill, decode and rotated
+gated decode at GQA8 (Qwen4), built from upstream's XTX attention templates by `kernel-shared/packed`. They take only
+`bf16_i8`, so a layout with another cache format never reaches them. No production layout uses `bf16_i8` at head 256, page 4
+(the 27B and Glimmer use it at other shapes). Served on Qwen4 and Flash-Next at these shapes it is slower than `i8` at
+its own settings, because an entry takes 46 % more memory and leaves less room for experts. On Qwen4 it is closer to a
+BF16 cache than `i8`, by a twentieth of the arithmetic noise (RSC46). Set
+`kv-cache-dtype: bf16_i8` to use it.
+

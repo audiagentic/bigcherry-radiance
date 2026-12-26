@@ -10,6 +10,8 @@
 #include "session.h"
 #include "effective.h"
 #include "effective_history.h"
+#include "sha256.h"
+#include "manifest_writer.h"
 #include "stored_manifest_cache.h"
 #include "recorder_capture.h"
 #include "serving_codec.h"
@@ -19,7 +21,9 @@
 #include <rad_abi.h>
 
 #include <array>
+#include <algorithm>
 #include <cassert>
+#include <iterator>
 #ifdef NDEBUG
 #error "assert-based test built with NDEBUG: its assertions would not run"
 #endif
@@ -2371,6 +2375,51 @@ void host_kv_auto_sizes_the_admitted_tier() {
     }
 }
 
+// RSC59: a tier that nothing states is the larger of 12288 MiB and auto, and comes out as if that one had been stated.
+void unstated_host_kv_takes_the_larger_of_the_default_and_auto() {
+    for (const char* pool_tokens : {static_cast<const char*>(nullptr), "1000000000"}) {
+        std::map<std::string, uint64_t> mib;
+        std::map<std::string, bool> asked_auto;   // the start note names the request that sized the tier
+        for (const std::string stated : {"", "12288", "auto"}) {
+            const std::string name = "unstated-" + stated + (pool_tokens ? "-large" : "-small");
+            auto native = bc::test::native_session_inputs(g_host, g_root / name, bc::test::free_port());
+            auto& env = native.inputs.native_admission->runtime_overrides;
+            // The fixture states 0, in its --set and in its config; this test starts from neither.
+            auto& sets = native.inputs.options.sets;
+            sets.erase(std::remove(sets.begin(), sets.end(), "memory.host_kv_mib=0"), sets.end());
+            Json described = Json::parse(env.at("TEST_NATIVE_INSPECT_XBIGCHERRY"));
+            described["memory"].erase("host-kv-mib");
+            env["TEST_NATIVE_INSPECT_XBIGCHERRY"] = described.dump();
+            if (!stated.empty()) sets.push_back("memory.host_kv_mib=" + stated);
+            if (pool_tokens) env["TEST_FAKE_TIER_POOL_TOKENS"] = pool_tokens;
+            const fs::path plan_dir = g_root / (name + "-plan");
+            fs::create_directories(plan_dir);
+            // The start notes go to stderr: that line names the request the tier was sized from.
+            const fs::path log = g_root / (name + ".stderr");
+            std::cerr.flush();
+            const int saved = ::dup(2), file = ::open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+            assert(saved >= 0 && file >= 0 && ::dup2(file, 2) == 2);
+            const auto start = ss::plan_engine_only(native.inputs, plan_dir, bc::test::standalone_plan_hooks());
+            std::cerr.flush();
+            assert(::dup2(saved, 2) == 2);
+            ::close(saved);
+            ::close(file);
+            mib[stated] = start.admitted->spec.resources.host.kv_mib;
+            std::stringstream notes;
+            notes << std::ifstream(log).rdbuf();
+            assert(notes.str().find("host KV tier (") != std::string::npos);
+            asked_auto[stated] = notes.str().find("host KV tier (\"auto\")") != std::string::npos;
+            assert((notes.str().find("host KV tier not stated") != std::string::npos) == stated.empty());
+            std::cerr << name << ": kv_mib " << mib[stated] << (asked_auto[stated] ? " auto" : " fixed") << std::endl;
+        }
+        const std::string twin = pool_tokens ? "auto" : "12288";
+        assert(!asked_auto["12288"] && asked_auto["auto"]);
+        assert(mib[""] == mib[twin] && asked_auto[""] == asked_auto[twin]);
+        // With the small pool the two requests differ in size; with the large one both are capped by the fake host.
+        assert(pool_tokens || mib["12288"] != mib["auto"]);
+    }
+}
+
 // RSC44: checkpoint_share = resumable through the writer: the sealed manifest, the start check that admitted it and the
 // engine's admission document carry one slot count, above the plan's want; prefix-cache-save is refused with it.
 void resumable_checkpoint_store_reaches_the_engine() {
@@ -2414,7 +2463,8 @@ void engine_first_remeasure_is_derived_and_falls_back() {
     };
     int single_pass_measures = 0;   // the no-facts arm: the fixture's host pool change makes this more than one
     std::map<std::string, std::string> single_pass_plan;   // the sealed engine plan of each arm
-    for (const char* name : {"no-facts", "no-room", "derived", "remeasure-fails", "room-shrinks", "room-shrinks-again", "holds-all", "pool-moves"}) {
+    std::map<std::string, size_t> plan_files;   // what each arm's run folder holds
+    for (const char* name : {"no-facts", "no-room", "big-card", "helper-empty", "tail-empty", "derived", "remeasure-fails", "room-shrinks", "room-shrinks-again", "holds-all", "pool-moves"}) {
         const std::string n = name;
         const std::string after = std::to_string(single_pass_measures + 1);   // the first measure after the derivation
         // The ranks could hold far more than the model routes: the helpers keep their first-measure count and the engine
@@ -2429,6 +2479,11 @@ void engine_first_remeasure_is_derived_and_falls_back() {
                                             4, 1}
                 : n == "holds-all"  ? Arm{name, {{"TEST_FAKE_EXPERT_UNIT", "1"}, {"TEST_FAKE_EXPERT_ROOM", "500"},
                                                   {"TEST_FAKE_CARD_BYTES", "1000"}}, 0, 0}
+                // 63 of the model's 64 routed experts reserved: one of the two helpers would have none (RSC51)
+                : n == "helper-empty" || n == "tail-empty" ? Arm{name, {{"TEST_FAKE_EXPERT_UNIT", "1"}, {"TEST_FAKE_EXPERT_ROOM", "63"},
+                                                    {"TEST_FAKE_CARD_BYTES", "1000"}}, 0, 0}
+                // the single pass on the same fake card as helper-empty: the fake plan states the card's size
+                : n == "big-card"   ? Arm{name, {{"TEST_FAKE_CARD_BYTES", "1000"}}, 0, 0}
                 : n == "no-facts"   ? Arm{name, {}, 0, 0}
                 : n == "no-room"    ? Arm{name, {{"TEST_FAKE_EXPERT_UNIT", "2"}, {"TEST_FAKE_EXPERT_ROOM", "1"}}, 0, 0}
                 : n == "derived"    ? Arm{name, {{"TEST_FAKE_EXPERT_UNIT", "2"}, {"TEST_FAKE_EXPERT_ROOM", "9"}}, 2, 4}
@@ -2445,13 +2500,51 @@ void engine_first_remeasure_is_derived_and_falls_back() {
         auto native = bc::test::native_session_inputs(g_host, g_root / (std::string("engine-first-") + arm.name),
                                                       bc::test::free_port(), Json::object(),
                                                       bc::test::SessionLayout::helpers);
+        // The same reservation under a tail placement: the planner accepts the helper it leaves empty, so only the probe's
+        // reading of the owner map stops the second measure (production's three-helper case).
+        if (n == "tail-empty")
+            native.inputs.native_admission->runtime_overrides["TEST_NATIVE_INSPECT_XBIGCHERRY"] =
+                Json{{"schema", 1}, {"description", "flashnext-2xtx fixture, one head and one tail helper"},
+                     {"ranks", Json::array({{{"arch", "gfx1201"}, {"count", 1}}})},
+                     {"helpers", Json::array({{{"arch", "gfx1100"}, {"count", 1}, {"placement", "head"}},
+                                              {{"arch", "gfx1100"}, {"count", 1}, {"placement", "tail"}}})}}
+                    .dump();
         const fs::path log = g_root / (std::string("engine-first-") + arm.name + ".measures");
         auto& env = native.inputs.native_admission->runtime_overrides;
         env["TEST_FAKE_MEASURE_LOG"] = log.string();
         for (const auto& [key, value] : arm.env) env[key] = value;
         const fs::path plan_dir = g_root / (std::string("engine-first-plan-") + arm.name);
         fs::create_directories(plan_dir);
-        const auto start = ss::plan_engine_only(native.inputs, plan_dir, bc::test::standalone_plan_hooks());
+        std::ostringstream said;
+        auto* const console = std::cerr.rdbuf(said.rdbuf());
+        const auto start = [&] {
+            try {
+                return ss::plan_engine_only(native.inputs, plan_dir, bc::test::standalone_plan_hooks());
+            } catch (...) {   // what was said is the only account of why the plan was not made
+                std::cerr.rdbuf(console);
+                std::cerr << said.str();
+                throw;
+            }
+        }();
+        std::cerr.rdbuf(console);
+        std::cerr << said.str();
+        // A measuring helper's log is named by the second it starts in, so two measures leave one file or two.
+        for (const auto& item : fs::recursive_directory_iterator(plan_dir))
+            plan_files[n] += item.is_regular_file() &&
+                item.path().filename().string().find("-measuring-") == std::string::npos;
+        if (n == "helper-empty" || n == "tail-empty") {
+            std::ifstream counted(log);
+            std::cerr << "test: " << n << " measures="
+                      << std::count(std::istreambuf_iterator<char>(counted), std::istreambuf_iterator<char>(), '\n')
+                      << " no-facts measures=" << single_pass_measures << std::endl;
+            std::cerr << "test: " << n << " unplannable=" << start.summary.value("engine_first_unplannable", "") << std::endl;
+            assert(start.summary.value("engine_first_unplannable", "")
+                       .find(n == "tail-empty" ? "would own no experts" : "owned-expert selection refused") != std::string::npos);
+            assert(said.str().find("engine-first helper_would_be_empty: reserving 63 experts") != std::string::npos);
+            assert(said.str().find("engine_first_fallback") == std::string::npos);
+            assert(said.str().find("could not be planned") == std::string::npos);
+            assert(plan_files.at(n) == plan_files.at("big-card"));   // the probe leaves nothing behind
+        }
         int measures = 0;
         {
             std::ifstream seen(log);
@@ -2469,8 +2562,106 @@ void engine_first_remeasure_is_derived_and_falls_back() {
     // N = 0 and every fallback seal what a single pass seals: the first measure's plan, byte for byte (the fake plan does not
     // depend on the reservation), so a start never regresses against today.
     assert(single_pass_plan.at("no-room") == single_pass_plan.at("no-facts"));
+    assert(single_pass_plan.at("helper-empty") == single_pass_plan.at("big-card"));
+    assert(single_pass_plan.at("tail-empty") == single_pass_plan.at("big-card"));
     assert(single_pass_plan.at("remeasure-fails") == single_pass_plan.at("no-facts"));
     assert(single_pass_plan.at("room-shrinks-again") == single_pass_plan.at("no-facts"));
+}
+
+// RSC51: a start whose configuration was measured before begins with the host pool that measurement needed. The first
+// pool is all the record decides: every arm seals the same pool and plan, and only the number of measuring starts differs.
+void predicted_host_pool_saves_a_round() {
+    int base_measures = 0;
+    int64_t sealed_pool = 0;
+    std::string sealed_plan;
+    ss::PoolTerms measured;
+    for (const std::string arm : {"no-record", "key-changed", "unwritable", "right-terms", "other-model", "wrong-terms", "above-total", "preflight-refused", "engine-refused", "writer-refused", "draft-inputs-changed", "measured-inputs-changed"}) {
+        // "key-changed" starts in the first arm's work root with another configured pool: the key moves, so the stored plan
+        // is not found; the record, which is by the config's name, is.
+        const bool again = arm == "key-changed";
+        auto native = bc::test::native_session_inputs(g_host, g_root / ("pool-terms-" + (again ? std::string("no-record") : arm)),
+                                                      bc::test::free_port(), Json::object(), bc::test::SessionLayout::helpers);
+        if (again) {
+            bool changed = false;
+            for (std::string& set : native.inputs.options.sets)
+                if (set.rfind("memory.host_pool_mib=", 0) == 0) set = "memory.host_pool_mib=1536", changed = true;
+            assert(changed);
+        }
+        const fs::path log = g_root / ("pool-terms-" + arm + ".measures");
+        auto& env = native.inputs.native_admission->runtime_overrides;
+        env["TEST_FAKE_MEASURE_LOG"] = log.string();
+        const fs::path record = ss::pool_terms_path(native.inputs.work_root, native.inputs.named_config);
+        if (arm == "unwritable") fs::create_directories(record);   // a folder where the record would be renamed to
+        else if (arm != "no-record" && !again) {
+            ss::PoolTerms terms = measured;
+            if (arm == "other-model") terms.model_digest = bc::serving::sha256_hex("another model");
+            if (arm == "wrong-terms" || arm == "engine-refused" || arm == "writer-refused" || arm == "draft-inputs-changed" ||
+                arm == "measured-inputs-changed") terms.embedding_bytes += int64_t(256) << 20;
+            if (arm == "above-total") terms.embedding_bytes = int64_t(1) << 40;          // no resolver takes it
+            if (arm == "preflight-refused") terms.embedding_bytes = int64_t(100) << 30;  // within MemTotal, above MemAvailable
+            ss::write_pool_terms(record, terms);
+        }
+        if (arm == "engine-refused") env["TEST_FAKE_ROOM_REFUSE_NTH_MEASURE"] = "1";
+        if (arm == "writer-refused") env["TEST_FAKE_NO_ROOM_NTH_MEASURE"] = "1";
+        const fs::path run = g_root / ("pool-terms-run-" + arm);
+        fs::create_directories(run);
+        auto hooks = bc::test::standalone_plan_hooks();
+        // Changed inputs on the predicted round: the second draft, or the first measured write, is that round's.
+        int drafts = 0, finals = 0;
+        const bool draft_changed = arm == "draft-inputs-changed", measured_changed = arm == "measured-inputs-changed";
+        if (draft_changed || measured_changed)
+            hooks.writer_request = [&](bc::serving::NativeWriterRequest& request) {
+                if (request.unmeasured ? (++drafts == 2 && draft_changed) : (++finals == 1 && measured_changed))
+                    request.expected_plan_key = "changed";
+            };
+        const auto count_measures = [&] {
+            int n = 0;
+            std::ifstream seen(log);
+            for (std::string line; std::getline(seen, line);) ++n;
+            return n;
+        };
+        if (draft_changed || measured_changed) {
+            std::string why;
+            try {
+                (void)ss::plan_engine_only(native.inputs, run, hooks);
+            } catch (const ss::PlanFailed& failed) {
+                why = failed.what();
+            }
+            std::cerr << "pool-terms " << arm << ": measures " << count_measures() << " " << why << std::endl;
+            assert(why.find("differ from the session's frozen plan key") != std::string::npos);
+            assert(drafts == 2 && finals == (measured_changed ? 1 : 0));   // no retry with the configured pool
+            assert(count_measures() == (measured_changed ? 1 : 0));
+            continue;
+        }
+        const auto start = ss::plan_engine_only(native.inputs, run, hooks);
+        const int measures = count_measures();
+        const auto& spec = start.admitted->spec;
+        std::cerr << "pool-terms " << arm << ": measures " << measures << " pool " << spec.resources.host.pool_mib << std::endl;
+        const std::string plan = bc::serving::v2::encode(spec.plan.engine_memory->expected).dump();
+        if (arm == "unwritable") {   // one log line, and the start is as without a record
+            assert(measures == base_measures && plan == sealed_plan);
+            continue;
+        }
+        const auto written = ss::read_pool_terms(record, [&] {
+            const auto text = Json::parse(std::ifstream(record));
+            return text.at("model_digest").get<std::string>();
+        }());
+        assert(written && spec.plan.resource_inputs &&
+               written->embedding_bytes == spec.plan.resource_inputs->host_embedding_bytes &&
+               written->staging_bytes == spec.plan.resource_inputs->staging_bytes);
+        if (arm == "no-record") {
+            base_measures = measures;
+            sealed_pool = spec.resources.host.pool_mib;
+            sealed_plan = plan;
+            measured = *written;
+            assert(base_measures >= 2);   // the fixture's configured pool is not the measured one
+            continue;
+        }
+        assert(spec.resources.host.pool_mib == sealed_pool && plan == sealed_plan);
+        if (arm == "right-terms" || again) assert(measures == base_measures - 1);
+        else if (arm == "engine-refused" || arm == "writer-refused") assert(measures == base_measures + 1);   // the refused one, then as without a record
+        else assert(measures == base_measures);   // ignored, one wrong round in place of another, or refused before starting
+    }
 }
 
 void premeasurement_manifest_hook_integration() {
@@ -2944,7 +3135,7 @@ int test_main(int argc, char** argv) {
     // all. Every test is in exactly one group.
     static const std::vector<std::vector<void (*)()>> groups = {
         {real_session_power_returned_errors, manifest_writer_before_durable_admission, native_config_inspector_before_admission, callback_exception_matrix, power_hook_returned_status_errors, stop_while_waiting_for_health, stop_during_plan, unwritable_record_still_stops},
-        {typed_diagnostics_reach_the_engine_at_exec, native_only_planning_refusals, stored_plan_follows_the_stated_options, limited_pool_is_fixed_across_measurements, automatic_host_kv_never_causes_a_second_measurement, an_omitted_context_length_is_measured_once_and_sealed, stop_waits_for_the_engines_cards, stop_waits_for_a_failed_measuring_engines_cards, power_apply_reaches_the_admitted_plan, native_profile_ops_reaches_the_start, host_kv_auto_sizes_the_admitted_tier, resumable_checkpoint_store_reaches_the_engine, engine_first_remeasure_is_derived_and_falls_back, premeasurement_manifest_hook_integration, serve_status_stop, helpers_order_and_killed, calibration_ingest_never_fails_serving, helper_power_hook_boundary, canary_fails, engine_ignores_sigint, unknown_command_and_no_owner, no_record_no_session},
+        {typed_diagnostics_reach_the_engine_at_exec, native_only_planning_refusals, stored_plan_follows_the_stated_options, limited_pool_is_fixed_across_measurements, automatic_host_kv_never_causes_a_second_measurement, an_omitted_context_length_is_measured_once_and_sealed, stop_waits_for_the_engines_cards, stop_waits_for_a_failed_measuring_engines_cards, power_apply_reaches_the_admitted_plan, native_profile_ops_reaches_the_start, host_kv_auto_sizes_the_admitted_tier, unstated_host_kv_takes_the_larger_of_the_default_and_auto, resumable_checkpoint_store_reaches_the_engine, engine_first_remeasure_is_derived_and_falls_back, predicted_host_pool_saves_a_round, premeasurement_manifest_hook_integration, serve_status_stop, helpers_order_and_killed, calibration_ingest_never_fails_serving, helper_power_hook_boundary, canary_fails, engine_ignores_sigint, unknown_command_and_no_owner, no_record_no_session},
         {injected_owner_plan_exception, feature_state_start_status_and_warning, feature_state_invalid_manifest_prevents_child, helper_failure_unwinds, helper_shared_segment_gate, long_run_dir, shared_run_dir_and_stale_socket, engine_refuses_the_stored_plan, a_refused_stored_measurement_is_measured_in_the_same_start, a_stop_between_the_two_attempts_prevents_the_second, engine_never_healthy, plan_refused},
         {recorder_parallel_endpoint_pulls_then_final_owner_snapshot,
          recorder_capture_contract_rejects_ambiguous_json, recorder_sigint_timeout_keeps_end_capture,

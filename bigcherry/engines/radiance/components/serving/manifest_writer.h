@@ -6,6 +6,7 @@
  * The result is accepted only when the document reads back through the shared strict reader (v2::read_manifest: strict
  * JSON, identity, JCS digest, structure, provenance pointers and coverage, semantics) and its owner map equals the
  * planner's (verify_owner_map). A document that does not is an error carrying the reader's own message, never a file. */
+#include "ledger.h"
 #include "plan_cache.h"
 #include "serving.h"
 #include "v2/native_config_snapshot.h"
@@ -13,11 +14,26 @@
 
 #include <filesystem>
 #include <optional>
+#include <set>
+#include <stdexcept>
 #include <string>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
+namespace bc::experts { struct Container; }
+
 namespace bc::serving {
+
+/* RSC51: the canonical bytes of the model's routed experts that are not in `held` (what the host pool keeps of them).
+ * Throws std::runtime_error for an expert with a missing weight slot or plane size, and on overflow. */
+int64_t expert_bytes_outside(const bc::experts::Container& model, const std::set<std::pair<uint32_t, uint32_t>>& held);
+
+/* The host pool could not be granted. A type of its own so that a predicted pool can be given up (RSC51). */
+struct HostPoolShortage : std::runtime_error { using std::runtime_error::runtime_error; };
+/* The owner planner refused the placement, e.g. a round-robin helper is left without an expert (RSC51 asks before
+ * reserving; a tail placement is not refused for that). */
+struct OwnerPlanRefused : std::runtime_error { using std::runtime_error::runtime_error; };
 
 /* The engine plan a measured manifest carries and what it was measured for (the interim plan cache's entry and its key
  * inputs). */
@@ -66,6 +82,7 @@ struct BuiltManifest {
     std::string text;    // the document as written: two-space indent, trailing newline
     std::string digest;  // "sha256:" + hex, also in document.metadata.content_digest
     uint64_t routed_experts = 0, helper_experts = 0;  // the owner planner's counts; 0 for an engine-only layout
+    std::optional<int64_t> unowned_expert_bytes;     // routed experts no helper holds; empty when not counted
 };
 
 /* Throws std::runtime_error with the failing step's message. */
@@ -130,6 +147,7 @@ struct NativeWriterOutcome {
     nlohmann::json s8_replay_source;      // Kind::built with want_s8_replay_evidence, else null
     std::string notes;                    // what the writer reports about the live policy (one line each)
     bool host_kv_sized = false;           // Kind::built: auto sized the host KV tier after the measuring run
+    std::optional<int64_t> host_margin_mib;  // an unmeasured draft only: the calibrated host pool margin, if stated
 };
 
 /* Throws std::runtime_error with the failing step's message; a cache miss and a host-pool change are results, not errors. */

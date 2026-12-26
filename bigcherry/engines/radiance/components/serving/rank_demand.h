@@ -46,10 +46,11 @@ uint64_t engine_resident_units(const EngineRankDemand& measured);
 /* What the first, ordinary measure of a start says about holding experts on the engine ranks (RUM36 slice 2). `derived`: every rank
  * can hold `units` (> 0) routed experts, so the start measures once more with them reserved. `no_room`: the smallest rank
  * holds none (a dense model, or a plane smaller than one unit); `facts_missing`: a rank carries no expert-plane facts. Both of
- * those seal the first measure as it is, which is exactly the single-pass plan. The reason is only ever read from the receipt:
+ * those seal the first measure as it is, which is exactly the single-pass plan; so does `helper_would_be_empty`: with `units`
+ * reserved the owner planner leaves a helper no expert, and such a helper can be neither started nor measured (RSC51). The reason is only ever read from the receipt:
  * there is no constant and no per-model switch. `measure_refused` and `room_shrank` are the reasons the remeasure with experts reserved
  * was given up for the single-pass plan (it failed, or it no longer holds the reserved count). */
-enum class EngineFirstReason { derived, no_room, facts_missing, measure_refused, room_shrank, helpers_hold_all };
+enum class EngineFirstReason { derived, no_room, facts_missing, measure_refused, room_shrank, helpers_hold_all, helper_would_be_empty };
 struct EngineFirstDerivation {
     EngineFirstReason reason = EngineFirstReason::facts_missing;
     uint64_t units = 0;

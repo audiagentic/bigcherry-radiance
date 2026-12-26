@@ -39,7 +39,7 @@ constexpr size_t kBlock = 512;
 // (tools/bigcherry/release/runtime_assets.py SHIPPED_DATA).
 constexpr std::array<std::string_view, 3> kDataFiles = {"data/archs.yaml", "data/calibration.yaml",
                                                          "data/helper_profile.yaml"};
-// Heat seeds are named by the configs that use them (`@bundle/heat/NAME`); the packer ships exactly those, so the installer
+// Heat seeds are named by the configs that use them (`@layouts/heat/NAME`); the packer ships exactly those, so the installer
 // checks only that a member is one bounded, plain filename under heat/.
 bool is_heat_seed(std::string_view name) {
     constexpr std::string_view head = "heat/";

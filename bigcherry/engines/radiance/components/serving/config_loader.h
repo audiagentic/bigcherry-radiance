@@ -1,5 +1,5 @@
 #pragma once
-/* Serving configs are native Radiance YAML files (engines/radiance/configs/NAME.yaml) with a closed x-bigcherry section. The
+/* Serving configs are native Radiance YAML files (layouts/radiance/test/NAME.yaml) with a closed x-bigcherry section. The
  * engine's own parser reads one (the inspector, session.h); this turns what it returned into the layout table the resolver
  * reads (cards, wire, helper groups, settings), so the resolver's checks stay the resolver's. There is no other config source:
  * the RSC12 TOML catalogue and the layout files are gone. */

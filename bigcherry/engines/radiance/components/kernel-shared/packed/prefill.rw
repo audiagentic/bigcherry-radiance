@@ -1,0 +1,5 @@
+@@ find 1
+                    const uint16_t* g = (const uint16_t*)a.kv + o + ch * KEL;
+@@ replace
+                    const uint16_t* g = (const uint16_t*)((const uint8_t*)a.kv + o) + ch * KEL;
+@@ end

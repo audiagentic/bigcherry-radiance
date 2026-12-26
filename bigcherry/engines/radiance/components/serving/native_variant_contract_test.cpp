@@ -259,6 +259,11 @@ void test_edges() {
     refused({{"base", base}, {"child", child}}, "must be true or false");
     child["x-bigcherry"]["helper"] = {{"combine", true}};
     audit({{"base", base}, {"child", child}});
+    auto lanes = tiny("base");
+    lanes["x-bigcherry"]["handoff"] = {{"small-lanes", {4, 32}}};
+    audit({{"base", lanes}});
+    lanes["x-bigcherry"]["handoff"] = {{"small-lanes", Json::array()}};
+    refused({{"base", lanes}}, "nonempty list");
     auto removed = child;
     removed["x-bigcherry"]["helper"].erase("combine");
     removed["x-bigcherry"]["differs"] = Json::array();

@@ -94,7 +94,7 @@ struct NativeEngineSettings {
 // resolver's source of a config's model, ranks, helpers, wire and BigCherry-owned settings.
 struct InspectedConfig {
     std::string name;
-    std::filesystem::path yaml_path;   // the file read; its directory's sibling heat/ holds @bundle/heat seeds
+    std::filesystem::path yaml_path;   // the file read; its directory's sibling heat/ holds @layouts/heat seeds
     std::string sha256;                // digest of the exact bytes the inspector parsed
     std::filesystem::path radiance_home;   // the canonical runtime home that parsed them (a start must keep it)
     std::string model;                 // as authored: absolute, or relative to the model root
@@ -127,6 +127,9 @@ struct Options {
 std::optional<std::string> layered_string(const Options& options, const std::string& section, const std::string& key);
 struct Resolved {
     Json host_kv_request; // validated authored fixed/auto/expression intent; values carry the numeric engine projection
+    // Nothing stated memory.host_kv_mib and no site cap bounds it: the writer then takes the larger of the default and
+    // auto (ledger.h, unstated_host_kv). Not written to the manifest.
+    bool host_kv_unstated = false;
     Config typed;
     Json values, provenance, facts, manifest;
     std::string hash;

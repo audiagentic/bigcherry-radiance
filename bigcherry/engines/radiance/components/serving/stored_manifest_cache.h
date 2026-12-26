@@ -103,4 +103,17 @@ nlohmann::json plan_reuse_json(const PlanReuse& reuse);
 PlanReuse lookup_stored_manifest(const std::filesystem::path& index, const std::string& static_key,
                                  const std::map<std::string, std::string>& current_inputs = {});
 
+// RSC51: the two terms of a host pool that only the engine can state, as the last published measurement of a named
+// config had them. The store's index is keyed by the static inputs, so this record is keyed by the config's name: it
+// survives the key change that makes a start measure again. A hint for the first pool of that measurement and nothing
+// else: it enters no plan key, manifest or provenance.
+struct PoolTerms {
+    std::string model_digest;  // container_identity() of the model they were measured with
+    int64_t embedding_bytes = 0, staging_bytes = 0;
+};
+std::filesystem::path pool_terms_path(const std::filesystem::path& work_root, const std::string& config);
+void write_pool_terms(const std::filesystem::path& path, const PoolTerms& terms);
+// Empty for an absent or damaged record, a negative or missing term, or another model's.
+std::optional<PoolTerms> read_pool_terms(const std::filesystem::path& path, const std::string& model_digest);
+
 } // namespace bc::serving::session

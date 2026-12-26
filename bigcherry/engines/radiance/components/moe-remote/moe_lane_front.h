@@ -4,6 +4,7 @@
 #include "moe_lane_common.h"
 #if R3MOE_NATIVE_PREQUEUE
 #include "lane_publish_contract.h"
+#include "lane_reload.h"
 #endif
 
 namespace r3_moe_gpu {
@@ -106,10 +107,12 @@ __global__ void native_dynamic_front(
     uint32_t seq, uint32_t rows, uint32_t bank, uint64_t epoch,
     uint64_t route_off, uint64_t activation_off, LaneShape shape,
     uint32_t* state, const uint32_t* publish_limit, const uint32_t* burst, uint32_t* fault, uint64_t* stats,
-    int32_t* sorted, int32_t* offsets, int32_t* counts, uint32_t sort_experts) {
+    int32_t* sorted, int32_t* offsets, int32_t* counts, uint32_t sort_experts, uint32_t generation, uint64_t* started) {
     using namespace r3::moe_shm;
     __shared__ uint32_t valid, selected, actual, released;
     if (threadIdx.x == 0) {
+        /* RSC57: started[0] is stamped when a front begins, started[1] when it is released to work (lane_reload.h). */
+        lane_store64_sys_rel(started, r3::lane_reload::stamp(generation, seq));
         while (lane_load_sys_acq(published) < seq && !lane_load_sys_acq(fault) &&
                !(lane_load_sys_acq(burst)&kBurstStop) &&
                r3::lane_publish::permitted(seq, lane_load_sys_acq(publish_limit)))
@@ -122,7 +125,10 @@ __global__ void native_dynamic_front(
                    r3::lane_publish::permitted(seq,lane_load_sys_acq(publish_limit));
         /* The request's start (R3_MOE_WORKER_TRACE), before the table update and the input staging, where the unqueued
          * path stamps it too, so helper_gpu_us covers the same work either way. */
-        if (released) q->trace[3] = wall_clock64();
+        if (released) {
+            lane_store64_sys_rel(started + 1, r3::lane_reload::stamp(generation, seq));
+            q->trace[3] = wall_clock64();
+        }
         valid = released && lane_request_valid(q, slot, seq, rows, layers, shape) &&
             q->lane == lane && q->generation_slot == bank &&
             q->placement_epoch == epoch && q->route_offset == route_off &&

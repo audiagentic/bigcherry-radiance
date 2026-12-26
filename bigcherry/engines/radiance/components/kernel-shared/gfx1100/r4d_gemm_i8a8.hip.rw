@@ -225,7 +225,7 @@ __device__ __forceinline__ f8v kpar_wmma_128(const Stage8 (&a)[2], const r4d_u32
 
 # K-parallel decode tiles: upstream 2.11 gives them an exact waves-per-EU (min = max), a VGPR cap sized on gfx1201. Through the
 # gfx11 compatibility forms the 256-K group kernels need more registers than that and spill on gfx1100 (68 to 240 VGPRs; kpar2 NT=2 48).
-# Keep upstream's figure as the upper bound and drop the lower one, as hc_read.hip does, so the compiler may use registers instead of
+# Keep upstream's figure as the upper bound and drop the lower one, as the former hc_read.hip did, so the compiler may use registers instead of
 # scratch. The launches, their grids and the arithmetic are upstream's.
 @@ find 2
 __global__ __launch_bounds__(KW * kWave) R4D_WAVES(kpar_waves(SB, NT, KW, SINGLE))

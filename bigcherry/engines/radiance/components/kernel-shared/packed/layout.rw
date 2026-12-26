@@ -1,0 +1,40 @@
+# KVP=2 selects bf16 keys. Strides and ROWB remain bytes. Only the V staging
+# path uses the signed int8 unpacker, with four octets per scale.
+@@ find 1
+    constexpr int V4    = ((OPT & O_V4) && !KVP) ? 1 : 0;
+@@ replace
+    static_assert(KVP == 2 && HEAD_DIM == 256 && BS == 4 && !(OPT & (O_KVI8 | O_I4R | O_R6)));
+    constexpr int V4 = 1;
+@@ end
+@@ find 1
+    constexpr int I8    = ((OPT & O_I8) && K6) ? 1 : 0;
+@@ replace
+    constexpr int I8 = 1;
+@@ end
+@@ find 1
+    constexpr int ROWB  = I8 ? 2 * HEAD_DIM + 4 : I4R ? HEAD_DIM * (R6 ? 6 : 4) / 4 + 4
+                        : K6 ? HEAD_DIM * 22 / 16 : V4 ? HEAD_DIM * 25 / 16 : 2 * HEAD_DIM;
+    constexpr int VOFF  = I8 ? HEAD_DIM : I4R ? HEAD_DIM / 2 : K6 ? HEAD_DIM * 3 / 4 : HEAD_DIM;
+    constexpr int KSOFF = I8 ? 2 * HEAD_DIM : I4R ? HEAD_DIM * (R6 ? 6 : 4) / 4 : HEAD_DIM * 5 / 4;
+    constexpr int VSOFF = I8 ? 2 * HEAD_DIM + 2 : I4R ? KSOFF + 2
+                        : K6 ? HEAD_DIM * 21 / 16 : HEAD_DIM * 3 / 2;
+@@ replace
+    constexpr int VOFF = 2 * HEAD_DIM, VSOFF = VOFF + HEAD_DIM;
+    constexpr int ROWB = VSOFF + 2 * (HEAD_DIM / 32);
+    constexpr int KSOFF = 0;
+@@ end
+@@ find 1
+                        sc[j]             = *(const uint16_t*)(base + VSOFF);
+@@ replace
+                        sc[j] = *(const uint16_t*)(base + VSOFF + 2 * (o / 4));
+@@ end
+@@ find 1
+    constexpr int OLDV4 = V4 && !K6;
+@@ replace
+    constexpr int OLDV4 = 0;
+@@ end
+@@ find 1
+    constexpr int K6    = ((OPT & O_K6) && V4) ? 1 : 0;
+@@ replace
+    constexpr int K6 = 0;
+@@ end

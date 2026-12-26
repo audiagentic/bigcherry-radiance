@@ -105,6 +105,22 @@ int main() {
         expect(index.parent_path().parent_path() == work_root / "cache" &&
                    index != ss::named_store_index(work_root, "other-config"),
                "the named store lives under the work root, one index per config");
+        {   // RSC51: the per-config host pool terms
+            const fs::path terms_root = t.root / "terms-work";   // the store checks below count the folders of theirs
+            const fs::path terms = ss::pool_terms_path(terms_root, "fixture");
+            const std::string digest = bc::serving::sha256_hex("model");
+            expect(terms != ss::pool_terms_path(terms_root, "other-config") && !ss::read_pool_terms(terms, digest),
+                   "no record reads as none, one record per config");
+            ss::write_pool_terms(terms, {digest, 1271398400, 10920448});
+            const auto read = ss::read_pool_terms(terms, digest);
+            expect(read && read->embedding_bytes == 1271398400 && read->staging_bytes == 10920448, "the terms round trip");
+            expect(!ss::read_pool_terms(terms, bc::serving::sha256_hex("other model")), "another model's terms are not read");
+            for (const std::string bad : {std::string("{"), std::string("{\"version\":1}"),
+                     "{\"version\":1,\"model_digest\":\"" + digest + "\",\"host_embedding_bytes\":-1,\"staging_bytes\":0}"}) {
+                write(terms, bad);
+                expect(!ss::read_pool_terms(terms, digest), "a damaged, missing or negative term reads as none");
+            }
+        }
         std::string contents((2U * 1024U * 1024U) + 5U, 'm');
         write(model, contents);
         const std::string first = ss::complete_file_identity(model);

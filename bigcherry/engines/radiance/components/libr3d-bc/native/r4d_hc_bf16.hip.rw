@@ -1,6 +1,6 @@
 # The HC unit on gfx11. Upstream's balanced PF2 down projection (hc_down_pf2_bal_kernel<64>) spills 502 VGPRs on gfx1100 (1580
 # bytes of scratch a thread); the ordinary hc_down_pf2_kernel does not spill and upstream documents the two as bit-identical. Take
-# the ordinary one for every shape. Both builds of the unit (hc_read.hip and units/hc_pristine.hip) include the rewritten copy.
+# the ordinary one for every shape. The build of the unit (units/hc_pristine.hip) includes the rewritten copy.
 @@ find 1
     if (lr == 256 && (ntt == 16 || ntt == 17) && ncol <= 260) {
 @@ replace

@@ -49,7 +49,9 @@ public:
         return armed_ && bank == bank_ && epoch == epoch_;
     }
     bool cancel(uint32_t last_published) {
-        if (!armed_ || last_published > last_queued_) return false;
+        // Nothing queued since arm or retarget (last_queued_ 0) bounds nothing: the ring's published sequence runs on
+        // across a retarget, and a park or forced drain then must still hold at it.
+        if (!armed_ || (last_queued_ && last_published > last_queued_)) return false;
         cancelling_ = true;
         limit_ = last_published;
         drained_ = false;

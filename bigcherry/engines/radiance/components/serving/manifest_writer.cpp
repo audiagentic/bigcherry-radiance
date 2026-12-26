@@ -32,6 +32,8 @@
 #include <cstring>
 
 #include <fstream>
+#include <set>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -94,21 +96,25 @@ Json helper_common(const Json& values) {
                 fail("helper_profile.yaml: leaf " + leaf + " names resolver key " + from + " which is not resolved");
             v = values.at(key[0]).at(key[1]);
         }
+        // A stated handoff.small_lanes (RSC56) replaces the table's list; unstated, the table's applies.
+        const bool stated = leaf == "lanes/small_lanes" && values.contains("handoff") && values.at("handoff").contains("small_lanes");
+        if (stated) v = values.at("handoff").at("small_lanes");
+        const std::string source = stated ? "handoff.small_lanes" : "helper_profile.yaml: leaf " + leaf;
         // This list is also consumed by the footprint planner before the manifest is
         // decoded. Validate it before any uint32_t conversion or class truncation.
         if (leaf == "lanes/small_lanes") {
             using namespace r3::moe_shm;
             if (!v.is_array() || v.size() > kSmallClasses)
-                fail("helper_profile.yaml: leaf " + leaf + " must be an array of at most " +
+                fail(source + " must be an array of at most " +
                      std::to_string(kSmallClasses) + " row thresholds");
             uint64_t previous = 0;
             for (const auto& item : v) {
                 if (!item.is_number_integer())
-                    fail("helper_profile.yaml: leaf " + leaf + " requires integer row thresholds");
+                    fail(source + " requires integer row thresholds");
                 const uint64_t rows = item.get<uint64_t>();
                 if (rows <= previous || rows > kMaxRows ||
                     rows > values.at("handoff").at("max_rows").get<uint64_t>())
-                    fail("helper_profile.yaml: leaf " + leaf +
+                    fail(source +
                          " requires positive, strictly ascending row thresholds within handoff.max_rows");
                 previous = rows;
             }
@@ -256,6 +262,13 @@ int64_t retention_tokens(const CachedPlan& measured, int64_t tier_mib, int64_t c
     return static_cast<int64_t>(tokens);
 }
 
+HostKvDemand host_kv_demand(const Resolved& r, const CachedPlan& measured, uint64_t slots) {
+    const v2::PlanHostKvTier& tier = measured.plan.host_kv_tier;
+    return {static_cast<uint64_t>(tier.slot_bytes), static_cast<uint64_t>(tier.block_tokens),
+            measured.plan.checkpoints.slot_bytes ? slots : 0,
+            r.values.at("service").at("max_context").get<uint64_t>(), static_cast<uint64_t>(tier.pool_tokens)};
+}
+
 /* memory.host_kv_mib expression: the tier's size (ledger.h, size_host_kv). The room is what the ledger leaves with the
  * checkpoint store at its want. Its amdgpu pin cap is what is free of it now, by the measure P1 and S8 admit against
  * (measure_live_room: the cap, as the engine's amdgpu_pin_cap states it, less every card's GTT use), so auto never asks
@@ -274,11 +287,7 @@ HostKvSize measured_host_kv(const Resolved& r, const CachedPlan& measured, const
     const v2::PlanHostKvTier& tier = measured.plan.host_kv_tier;
     cap_pin(li, live_pin_bytes);
     li.min_tier_bytes = static_cast<uint64_t>(tier.slot_bytes);
-    const auto demand = [&](uint64_t slots) {
-        return HostKvDemand{static_cast<uint64_t>(tier.slot_bytes), static_cast<uint64_t>(tier.block_tokens),
-                            measured.plan.checkpoints.slot_bytes ? slots : 0,
-                            r.values.at("service").at("max_context").get<uint64_t>(), static_cast<uint64_t>(tier.pool_tokens)};
-    };
+    const auto demand = [&](uint64_t slots) { return host_kv_demand(r, measured, slots); };
     if (resumable) {
         // What the setting asks for before any room: the ledger sizes it together with the store.
         const HostKvSize wish = size_host_kv(demand(li.checkpoints.want_slots), static_cast<uint64_t>(kWireUintMax) / 1048576,
@@ -443,6 +452,7 @@ const std::map<std::string, std::string>& leaf_of_key() {
         {"handoff.skip_owned", "/spec/handoff/transport/skip_owned"}, {"handoff.moe_down_tile", "/spec/handoff/kernels/moe_down_tile"},
         {"handoff.histogram", "/spec/handoff/telemetry/histogram_file"}, {"handoff.histogram_period_s", "/spec/handoff/telemetry/period_s"},
         {"handoff.placement", "/spec/handoff/placement/strategy"}, {"handoff.heat", "/spec/handoff/placement/heat_file"},
+        {"handoff.small_lanes", "/spec/processes/helper_common/lanes/small_lanes"},
         {"helper.combine", "/spec/processes/helper_common/combine/enabled"},
         {"helper.combine_min_rows", "/spec/processes/helper_common/combine/min_rows"},
         {"helper.combine_threads", "/spec/processes/helper_common/combine/threads"},
@@ -515,6 +525,23 @@ Json host_ledger_margin(const Resolved& r, const fs::path& calibration_cache) {
 }
 
 nlohmann::json helper_common_settings(const nlohmann::json& values) { return helper_common(values); }
+
+int64_t expert_bytes_outside(const bc::experts::Container& model, const std::set<std::pair<uint32_t, uint32_t>>& held) {
+    int64_t bytes = 0;
+    for (uint32_t l = 0; l < model.layers; ++l)
+        for (uint32_t e = 0; e < model.experts; ++e) {
+            const bool gate = model.weight(l, e, 0) != nullptr;
+            const bool down = model.weight(l, e, 1) != nullptr;
+            if (!gate && !down) continue;
+            if (gate != down) throw std::runtime_error("expert missing a weight slot");
+            const int64_t count = bc::experts::canonical_expert_bytes(model, l, e);
+            if (count <= 0) throw std::runtime_error("expert missing complete plane sizes");
+            if (held.count({l, e})) continue;
+            if (count > std::numeric_limits<int64_t>::max() - bytes) throw std::runtime_error("unowned expert bytes overflow");
+            bytes += count;
+        }
+    return bytes;
+}
 
 std::string new_instance_id() {
     std::string id = slurp("/proc/sys/kernel/random/uuid");
@@ -695,6 +722,7 @@ static BuiltManifest build_document(const ManifestInputs& in, OwnerPlan* owner_m
                 {"spec", std::move(spec)}, {"provenance", std::move(provenance)}};
 
     uint64_t routed_experts = 0, helper_experts = 0;
+    std::optional<int64_t> unowned_bytes;
     // The owner map is the planner's answer for the placement this very document declares: decode a draft with an empty
     // map, ask the shared planner (the policies come from the draft), write its sets and digests into the document.
     if (engine_only) {
@@ -722,9 +750,14 @@ static BuiltManifest build_document(const ManifestInputs& in, OwnerPlan* owner_m
         bc::experts::OwnerMap planned;
         std::string why;
         if (!bc::experts::plan_owners(container, owner_policies(m), helper_archs(m), helper_budgets(m), &planned, &why))
-            fail("the declared placement cannot be planned for this model: " + why);
+            throw OwnerPlanRefused("the declared placement cannot be planned for this model: " + why);
         routed_experts = planned.routed;
         helper_experts = planned.routed - planned.unowned.size();
+        std::set<std::pair<uint32_t, uint32_t>> held;
+        for (const auto& helper : planned.helpers)
+            for (auto [l, e] : helper.expert) held.insert({static_cast<uint32_t>(l), static_cast<uint32_t>(e)});
+        // Only the first pool is predicted from it (RSC51): a model it cannot be counted for predicts nothing.
+        try { unowned_bytes = expert_bytes_outside(container, held); } catch (const std::runtime_error&) {}
         Json helpers = Json::array();
         std::string all;
         for (std::size_t i = 0; i < planned.helpers.size(); ++i) {
@@ -769,6 +802,7 @@ static BuiltManifest build_document(const ManifestInputs& in, OwnerPlan* owner_m
     out.text = out.document.dump(2) + "\n";
     out.routed_experts = routed_experts;
     out.helper_experts = helper_experts;
+    out.unowned_expert_bytes = unowned_bytes;
     out.digest = out.document.at("metadata").at("content_digest").get<std::string>();
     // The gate: what a consumer will do with these bytes.
     v2::Result<v2::Manifest> back = v2::read_manifest(out.text, "the manifest bc-serve built",
@@ -839,6 +873,10 @@ NativeWriterOutcome write_native_manifest(const NativeWriterRequest& request) {
         in.experiment_from = request.experiment_from;
         outcome.built = build_manifest(in);
         outcome.notes = "live policy: unmeasured; calibration not available \n";
+        // For the first pool only (RSC51): a calibration without the margin predicts nothing and fails nothing here.
+        try {
+            outcome.host_margin_mib = host_ledger_margin(in.resolved, opts.calibration_cache).at("mib").get<int64_t>();
+        } catch (const std::exception&) {}
         return outcome;
     }
     const auto key_inputs = plan_key_inputs(v, facts, container_identity(model),
@@ -913,12 +951,24 @@ NativeWriterOutcome write_native_manifest(const NativeWriterRequest& request) {
             const auto shortage = "host pool per rank (MiB) measured=" + std::to_string(plan->plan.host_pool_mib)
                 + " required=" + std::to_string(*need) + " available=" + std::to_string(fits)
                 + " shortfall=" + std::to_string(plan->plan.host_pool_mib - fits);
-            if (fits < *need || !request.allow_pool_retry) throw std::runtime_error(shortage);
+            if (fits < *need || !request.allow_pool_retry) throw HostPoolShortage(shortage);
             outcome.kind = NativeWriterOutcome::Kind::host_pool_change;
             outcome.host_pool_limit_mib = outcome.derived_pool_mib = fits;
             outcome.notes = shortage + ", measuring with the lower ceiling\n";
             return outcome;
         }
+    }
+    std::string host_kv_choice;
+    if (r.host_kv_unstated) {
+        const uint64_t fixed = r.host_kv_request.get<uint64_t>();   // the schema default
+        r.host_kv_request = unstated_host_kv(host_kv_demand(r, *plan, 0), fixed, std::string(v2::kOwnerDefault_host_kv_auto));
+        const bool automatic = r.host_kv_request.is_string();
+        // From here auto is what a config that states auto has, the measuring start's probe tier included.
+        if (automatic) r.values["memory"]["host_kv_mib"] = kHostKvProbeMib;
+        host_kv_choice = "bc-serve: host KV tier not stated: " +
+                         (automatic ? "1.5x the card cache is more than " + std::to_string(fixed) + " MiB, so auto\n"
+                                    : std::to_string(fixed) + " MiB, which 1.5x the card cache does not exceed\n");
+        outcome.notes += host_kv_choice;
     }
     if (r.values.at("memory").at("host_kv_mib").get<uint64_t>() > 0) {
         // Every positive setting is sized/capped here before P1. One numeric allocation reaches
@@ -930,7 +980,7 @@ NativeWriterOutcome write_native_manifest(const NativeWriterRequest& request) {
             // The cached plan reserved the tier's VRAM staging; an engine without a tier does not, so it is measured
             // again without one.
             outcome.kind = NativeWriterOutcome::Kind::host_kv_off;
-            outcome.notes = "bc-serve: " + line + "; measuring without a host tier\n";
+            outcome.notes = host_kv_choice + "bc-serve: " + line + "; measuring without a host tier\n";
             return outcome;
         }
         opts.sets.push_back("memory.host_kv_mib=" + std::to_string(size.mib));
@@ -1008,9 +1058,9 @@ NativeWriterOutcome write_native_manifest(const NativeWriterRequest& request) {
                 try {
                     (void)host_ledger(requested);
                 } catch (const std::runtime_error& reason) {
-                    throw std::runtime_error(room.error().message + ". " + reason.what());
+                    throw HostPoolShortage(room.error().message + ". " + reason.what());
                 }
-                throw std::runtime_error(room.error().message);
+                throw HostPoolShortage(room.error().message);
             }
             if (room.value() < *want) limit = room.value();
         }

@@ -184,7 +184,7 @@ Keys: `x-bigcherry.handoff.heat`, `x-bigcherry.handoff.heat-form`, `x-bigcherry.
 
 ```yaml
 x-bigcherry:
-  handoff: {heat: '@bundle/heat/perf51.rank0.hot-first', heat-form: hot-first, histogram-period-s: 1}
+  handoff: {heat: '@layouts/heat/perf51.rank0.hot-first', heat-form: hot-first, histogram-period-s: 1}
 ```
 
 ## Helper prequeue
@@ -260,7 +260,7 @@ Keys: `max-model-len`, `kv-cache-tokens`, `max-num-seqs`, `max-num-batched-token
 models:
   flashnext: {kv-cache-tokens: 524288, max-num-seqs: 8, max-num-batched-tokens: 2048, rope-scaling: 'yarn:2'}
 x-bigcherry:
-  memory: {host-pool-mib: 4096}
+  memory: {host-pool-mib: 2048}
 ```
 
 ## Conversations saved in host memory
@@ -274,6 +274,7 @@ Keys: `x-bigcherry.memory.host-kv-mib`, `x-bigcherry.memory.kv-tier-verify`, `kv
 | glimmer | yes | not proven |
 | nemochonk | yes | not proven |
 | qwen27b | yes | not proven |
+| qwen4 | yes | not proven |
 
 ```yaml
 x-bigcherry:

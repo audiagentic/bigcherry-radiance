@@ -1645,6 +1645,18 @@ void Engine::rank_loop(int index) {
                     r.ctx.xp_update_pools(lo, hi, st, n);
                     r.xp_pool_epoch = ep;
                 }
+                /* BC_RSC61 */
+                const BcMoeRemoteGeneration* gen = bc_remote_admission_.generation();
+                const int64_t asked = rad_mono_ns();
+                const bool off = r.mover.expert_off_card(
+                    bc_moe_remote_elsewhere_key(gen),
+                    [&](int layer, int expert) { return bc_moe_remote_unit_elsewhere(gen, index, layer, expert) != 0; });
+                /* The walk over every expert, timed once, on the second pass that finds none off the card (the
+                 * first builds the list). */
+                if (!off && r.xp_walks < 2 && ++r.xp_walks == 2)
+                    RAD_INFO("rank %d: expert prefetch: asking whether an expert is off the card took %.1f us", index,
+                             (double)(rad_mono_ns() - asked) / 1000.0);
+                r.ctx.xp_set_off_card(off);
             }
             r.ctx.bc_moe_remote_issue(bc_remote_admission_.generation(), b->enc ? BcMoeRemoteTicket{} : bc_remote_admission_.issued_ticket());
             int s = what == kIssueSampler ? RAD_OK : r.ctx.run_step(b);

@@ -749,6 +749,30 @@ public:
     /* Monotonic epoch bumped whenever a HostArena frontier moves (pool_ranges() changed). */
     uint64_t pool_ranges_epoch() const { return pool_ranges_epoch_; }
 
+    /* BC_RSC61: whether any expert this rank computes is off the card. An expert is off it when it holds no slab
+     * slot and is not static VRAM; the host slot a resident keeps does not count. `elsewhere(layer, expert)` names
+     * the ones another card computes: they are never read here. The list of experts is built once for each
+     * `key` (who computes what), and the last one found off the card is looked at first. */
+    bool expert_off_card(uint64_t key, const std::function<bool(int layer, int expert)>& elsewhere) {
+        if (!plan_) return false;
+        if (!watch_built_ || watch_key_ != key) {
+            watch_.clear();
+            for (size_t u = 0; u < plan_->units.size() && u < unit_.size(); ++u) {
+                const MoveUnit& mu = plan_->units[u];
+                if (mu.layer >= 0 && mu.expert >= 0 && mu.tier != Tier::Mapped && !elsewhere(mu.layer, mu.expert))
+                    watch_.push_back((int32_t)u);
+            }
+            watch_built_ = true;
+            watch_key_ = key;
+            watch_hit_ = 0;
+        }
+        const auto off = [&](int32_t u) { return unit_[(size_t)u].slab_slot < 0 && unit_[(size_t)u].tier != Tier::VRAM; };
+        if (watch_hit_ < watch_.size() && off(watch_[watch_hit_])) return true;
+        for (size_t i = 0; i < watch_.size(); ++i)
+            if (off(watch_[i])) { watch_hit_ = i; return true; }
+        return false;
+    }
+
     /* Where a unit's bytes are right now, as a device-visible address, or null for a file-tier
      * unit that has not been staged. */
     void* unit_base(int32_t unit) const;
@@ -1244,6 +1268,10 @@ private:
      * taken, so starting there keeps the search short when lent slots put many in flight. */
     mutable size_t       rec_cursor_ = 0;
     uint64_t             pool_ranges_epoch_ = 1;
+    std::vector<int32_t> watch_;            /* BC_RSC61: expert_off_card's experts */
+    bool                 watch_built_ = false;
+    uint64_t             watch_key_ = 0;
+    size_t               watch_hit_ = 0;
 
     int  retire(HeatEngine* heat);
     int  record_gate();

@@ -1,7 +1,7 @@
 # serving
 
 For current native YAML, init, explain and feature discovery, start with the
-[configuration guide](https://github.com/audiagentic/bigcherry/blob/main/engines/radiance/configs/README.md) and
+[configuration guide](https://github.com/audiagentic/bigcherry/blob/main/layouts/radiance/README.md) and
 [diagnostics workflow](../../../../docs/guides/RADIANCE_EXTENSIONS.md#trace-a-feature-from-implementation-to-run).
 
 ## Summary
@@ -245,7 +245,7 @@ Build with `-DCMAKE_PREFIX_PATH=<installed radiance>` and
 `-DRADIANCE_SRC=<radiance source>`; build `bc-serve bc_serving_test`
 then run `ctest --output-on-failure`. Tests are CPU-only, including a
 synthetic KFD/PCI/proc/sysfs tree. The resolver tests are engine-free: they select a
-config through a C++ preset (`test_config_fixture.h`), generated from the shipped `engines/radiance/configs/NAME.yaml` by
+config through a C++ preset (`test_config_fixture.h`), generated from the shipped `layouts/radiance/test/NAME.yaml` by
 `gen_fixture_presets.py` (a test fails when they drift); the production resolver reads a config only from its YAML.
 
 Commands: `--detect [--json]`, `--schema`, `--validate <site> [profile]`, `--explain [--json]` (read-only). The manifest is written
@@ -263,7 +263,8 @@ Schema:
 - `layout`: name, engine_card (PCI BDF), helper_cards (PCI BDFs)
 - `memory`: host_pool_mib, host_kv_mib,
   helper_budgets_mib (in helper order)
-- `handoff`: shm, max_rows, small_rows, moe_down_tile,
+- `handoff`: shm, max_rows, small_rows, small_lanes (up to four ascending
+  pre-queued row counts, instead of small_rows; unstated, one lane), moe_down_tile,
   skip_owned, heat, histogram, histogram_period_s, placement; these are
   the launcher's COMMON mailbox settings, not WorkerConfig fields
 - `helper`: **exactly** the ten WorkerConfig fields: count, index,
@@ -310,7 +311,7 @@ reuse radiance's existing nlohmann/json v3.12.0.
 
 ## RSC02 step 6: native named-config inspection (RSC12)
 
-`bc-serve explain CONFIG --configs engines/radiance/configs --site SITE --model-root ROOT [--set key=value] [--json]`
+`bc-serve explain CONFIG --configs layouts/radiance/production --site SITE --model-root ROOT [--set key=value] [--json]`
 inspects the effective RSC12 named configuration using the **same native
 detector, config loader and resolver** as `serve/start CONFIG`. It starts no
 children and does not measure a plan. In text mode it
@@ -333,7 +334,7 @@ cases without requiring any GPU, permission failure or fake planner.
 ## RSC02 step 5: named configs and immutable stored replay
 
 A foreground owner can start an RSC12 config with `bc-serve serve CONFIG --run-dir DIR
---configs engines/radiance/configs` or `BIGCHERRY_CONFIGS` set to the config file/directory.
+--configs layouts/radiance/production` or `BIGCHERRY_CONFIGS` set to the config file/directory.
 `bc-serve start CONFIG` detaches the **same** owner, which restores power settings when it stops. A named start reuses a
 stored startup measurement when the work root (`--work-root`) holds one for the
 same **reuse key**; otherwise it measures, writes a strict manifest and stores

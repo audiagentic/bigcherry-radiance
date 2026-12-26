@@ -1,5 +1,5 @@
 // The owner plan alone (plan_owner_map, what the P1 producer reads) against the owner map and helper settings of the full manifest
-// (build_manifest), for EVERY layout the release ships (engines/radiance/configs/*.yaml, through the generated presets) on the
+// (build_manifest), for EVERY layout the release ships (layouts/radiance/*/*.yaml, through the generated presets) on the
 // card-free four-card host. They must agree byte for byte; a layout the full path refuses must be refused by the plan alone too.
 #include "manifest_writer.h"
 #include "test_manifest_fixture.h"

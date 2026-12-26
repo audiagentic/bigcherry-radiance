@@ -69,7 +69,7 @@
 
 namespace {
 // An engine-free resolver test names a config; production gets it from its YAML through the inspector, so the test hands
-// the resolver the matching preset (test_config_fixture.h: one per shipped engines/radiance/configs/NAME.yaml).
+// the resolver the matching preset (test_config_fixture.h: one per shipped layouts/radiance/test/NAME.yaml).
 bc::serving::Resolved tresolve(bc::serving::Options options, const nlohmann::json& facts,
                                const bc::serving::NativeEngineSettings* native = nullptr) {
     if (!options.inspected)
@@ -370,6 +370,18 @@ void type_range_required(Fixture& t) {
             const auto eight = tresolve(private_lane, t.facts);
             assert(eight.values.at("handoff").at("small_rows") == 8);
             assert(eight.provenance.at("handoff.small_rows").at("origin") == "schema-default");
+            // RSC56: stated small lanes reach the manifest; unstated states none; small_rows with them is refused.
+            assert(!plain.values.at("handoff").contains("small_lanes"));
+            assert(sv::helper_common_settings(plain.values).at("lanes").at("small_lanes").empty());
+            Options two = standard;
+            two.sets.push_back("handoff.small_lanes=[4, 32]");
+            const auto lanes = tresolve(two, t.facts);
+            assert(sv::helper_common_settings(lanes.values).at("lanes").at("small_lanes") ==
+                   Json::array({4, 32}));
+            assert(lanes.provenance.at("handoff.small_lanes").at("origin") == "cli");
+            Options both = two;
+            both.sets.push_back("handoff.small_rows=6");
+            fail(both, t.facts, "not both");
             // RUM57: live moves are off unless the config turns them on.
             assert(!sv::live_moves_on(eight));
             Options moving = standard;
@@ -717,7 +729,7 @@ void host_ledger_plan() {
     bool refused = false;
     try {
         (void)bc::serving::host_ledger(in);
-    } catch (const std::exception& e) {
+    } catch (const bc::serving::HostLedgerRefused& e) {   // the type a predicted pool falls back on
         const std::string w = e.what();
         refused = w.find("under MemAvailable") != std::string::npos &&
                   w.find("4705 MiB reserve") != std::string::npos &&
@@ -1023,6 +1035,11 @@ void host_kv_auto_rule() {
         assert(refused);
     }
     const HostKvDemand d{MiB, 16, 0, 320, 640};
+    // Nothing stated (RSC59): auto only where it asks for more than the fixed default (here 60 MiB).
+    assert(unstated_host_kv(d, 59, automatic) == Json("auto"));
+    assert(unstated_host_kv(d, 60, automatic) == Json(60));
+    assert(unstated_host_kv(d, 12288, automatic) == Json(12288));
+    assert(unstated_host_kv(HostKvDemand{0, 0, 0, 320, 640}, 12288, automatic) == Json(12288));
     assert(size(d, 1000, "auto").mib == 60);
     assert(size(d, 1000, "2x session").mib == 40);
     assert(size(d, 1000, "0.25x kv").mib == 10);
@@ -1879,7 +1896,7 @@ void session_engine_plan(Fixture& t) {
                 const Json full = {{"schema", 1}, {"description", "d"}, {"ranks", ranks},
                                    {"service", {{"objective", "balanced"}}},
                                    {"memory", {{"host-pool-mib", 0}}},
-                                   {"handoff", {{"heat", "@bundle/heat/x"}, {"moe-down-tile", true}}},
+                                   {"handoff", {{"heat", "@layouts/heat/x"}, {"moe-down-tile", true}}},
                                    {"helper", {{"combine", true}}}, {"kernels", {{"attn-native", true}}}};
                 if (const std::string pass = preflight(section(full)); !pass.empty())
                     throw std::runtime_error("preflight: a full x-bigcherry section was refused: " + pass);
@@ -2770,7 +2787,7 @@ void helper_vram_owner_graph(Fixture& t) {
         {"TEST_NATIVE_INSPECT_MAX_SEQUENCES", service.at("max_sessions").dump()},
         {"TEST_NATIVE_INSPECT_KERNELS", kernels.dump()},
         {"TEST_NATIVE_INSPECT_SETTINGS", Json({{"ngram_placement", engine.at("ngram_placement")}}).dump()},
-        // flashnext-2xtx: the R9700 engine, both 7900 XTX as head helpers (as engines/radiance/configs/flashnext-2xtx.yaml)
+        // flashnext-2xtx: the R9700 engine, both 7900 XTX as head helpers (as layouts/radiance/test/flashnext-2xtx.yaml)
         {"TEST_NATIVE_INSPECT_XBIGCHERRY",
          Json{{"schema", 1}, {"description", "flashnext-2xtx fixture"},
               {"ranks", Json::array({{{"arch", "gfx1201"}, {"count", 1}}})},

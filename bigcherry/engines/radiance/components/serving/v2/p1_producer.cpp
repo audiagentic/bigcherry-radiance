@@ -153,20 +153,13 @@ json produce_p1(const bc::serving::ManifestInputs& manifest_inputs, const json& 
         refuse("owner_map", "expert owned by more than one helper");
     }
   int64_t unowned_bytes = 0;
-  for (uint32_t l = 0; routed && l < model.layers; ++l)
-    for (uint32_t e = 0; e < model.experts; ++e) {
-      const auto key = std::make_pair(l,e);
-      const bool gate = model.weight(l,e,0) != nullptr;
-      const bool down = model.weight(l,e,1) != nullptr;
-      if (!gate && !down) continue;
-      if (gate != down) refuse("model", "expert missing a weight slot");
-      const int64_t count = bc::experts::canonical_expert_bytes(model,l,e);
-      if (count <= 0) refuse("model", "expert missing complete plane sizes");
-      if (!used.count(key)) {
-        if (count > kMax - unowned_bytes) refuse("unowned_experts", "overflow");
-        unowned_bytes += count;
-      }
+  if (routed) {
+    try {
+      unowned_bytes = bc::serving::expert_bytes_outside(model, used);
+    } catch (const std::runtime_error& e) {
+      refuse("model", e.what());
     }
+  }
   native.unowned_expert_bytes = unowned_bytes;
   // What the engine card keeps of them beside the preferred KV: all or none (the host pool then holds none of them).
   native.unowned_expert_resident_bytes = unowned_bytes - unowned_experts_beyond_vram(

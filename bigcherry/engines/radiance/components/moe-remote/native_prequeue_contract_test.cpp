@@ -99,4 +99,32 @@ int main() {
     live.stream_drained();
     check(live.release());
     check(!live.retarget(1, 8, true, true));                  // released
+
+    /* RSC56 step B, a release inside a burst: 4 queued, the limit set to 1, but the front of 2 was released before it
+     * saw the limit and published. The claim is told of 2, or a later park cannot cancel at 2. */
+    Claim ahead;
+    check(ahead.arm(0, 1, true, true));
+    for (uint32_t s = 1; s <= 4; ++s) check(ahead.enqueue(s));
+    check(ahead.cancel(1));
+    ahead.stream_drained();
+    check(ahead.cancel(2) && !ahead.resume());   // told of 2: drain again before the limit opens
+    ahead.stream_drained();
+    check(ahead.resume());
+    check(ahead.cancel(2));                      // a park at once, nothing queued since
+    ahead.stream_drained();
+    check(ahead.resume() && ahead.enqueue(3));
+
+    /* A lane that queued nothing since a live move retargeted it is still parked at the ring's published sequence. */
+    Claim moved;
+    check(moved.arm(0, 1, true, true));
+    for (uint32_t s = 1; s <= 100; ++s) check(moved.enqueue(s));
+    check(moved.cancel(100));
+    moved.stream_drained();
+    check(moved.resume());                        // parked and reopened; the move then commits
+    check(moved.retarget(1, 2, true, true));
+    check(moved.cancel(100));                     // the park before anything was queued for the new generation
+    check(!moved.may_publish(101));
+    moved.stream_drained();
+    check(moved.resume() && moved.enqueue(101));
+    check(!moved.cancel(102));                    // something is queued again: the bound holds
 }

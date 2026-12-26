@@ -1,7 +1,7 @@
 #pragma once
 // Test-only fixtures for the engine-free resolver tests. Production reads a config from its native YAML through the engine's
 // inspector; a card-free test has no engine, and bc-serve has no YAML parser of its own, so a test hands the resolver the
-// InspectedConfig directly. A Preset is named after the shipped engines/radiance/configs/NAME.yaml it copies and is GENERATED
+// InspectedConfig directly. A Preset is named after the shipped layouts/radiance/test/NAME.yaml it copies and is GENERATED
 // from it (gen_fixture_presets.py; a test fails when the generated file drifts). A test that needs another shape builds a
 // Preset by hand.
 #include <cstdint>
@@ -31,7 +31,7 @@ struct Preset {
 
 inline Preset preset(const std::string& name) {
 #include "test_config_presets.inc"
-    throw std::runtime_error("no test preset named " + name + " (one per engines/radiance/configs/NAME.yaml)");
+    throw std::runtime_error("no test preset named " + name + " (one per layouts/radiance/test/NAME.yaml)");
 }
 
 inline bool has_preset(const std::string& name) {
@@ -44,7 +44,7 @@ inline bool has_preset(const std::string& name) {
 }
 
 // What the inspector would hand the resolver for this preset. `configs` is the directory its YAML would live in (the
-// bundle's @bundle/heat/... seeds resolve against it).
+// bundle's @layouts/heat/... seeds resolve against it).
 inline InspectedConfig inspected(const Preset& p, const std::filesystem::path& configs = "/fixture/configs") {
     InspectedConfig c;
     c.name = p.name;

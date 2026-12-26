@@ -36,7 +36,7 @@
 #error "BC_SERVE_EXE must name bc-serve"
 #endif
 #ifndef BC_CONFIGS_DIR
-#error "BC_CONFIGS_DIR must name engines/radiance/configs"
+#error "BC_CONFIGS_DIR must name the test layouts folder (test_layouts.cmake)"
 #endif
 
 namespace bc::test {
@@ -298,7 +298,7 @@ inline NativeSessionPlan native_helper_session_inputs(const fs::path& host, cons
         {"TEST_NATIVE_INSPECT_MAX_SEQUENCES", service.at("max_sessions").dump()},
         {"TEST_NATIVE_INSPECT_KERNELS", kernels.dump()},
         {"TEST_NATIVE_INSPECT_SETTINGS", Json({{"ngram_placement", engine.at("ngram_placement")}}).dump()},
-        // flashnext-2xtx: the R9700 engine, both 7900 XTX as head helpers (as engines/radiance/configs/flashnext-2xtx.yaml)
+        // flashnext-2xtx: the R9700 engine, both 7900 XTX as head helpers (as layouts/radiance/test/flashnext-2xtx.yaml)
         {"TEST_NATIVE_INSPECT_XBIGCHERRY",
          Json{{"schema", 1}, {"description", "flashnext-2xtx fixture"},
               {"ranks", Json::array({{{"arch", "gfx1201"}, {"count", 1}}})},

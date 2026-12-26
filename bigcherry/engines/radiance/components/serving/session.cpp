@@ -27,6 +27,7 @@
 #include "power_profile_file.h"
 #include "v2/document_bytes.h"
 #include "v2/s8_rules.h"
+#include "experts.h"
 #include "serving_codec.h"
 #include "v2/strict_json.h"
 
@@ -1189,6 +1190,11 @@ class HelperReadinessReader {
     std::string line_;
     bool ready_ = false;
 };
+
+// The engine refused its memory plan before loading weights: its structured room refusal exits with the typed
+// admission-refused code (v2::exit_code_of) after printing needed/available/shortfall to its log. Memory moved since the
+// owner admitted the plan (a build, the page cache); that is a resource refusal, not a launch failure.
+constexpr int kEngineRoomRefusalExit = 4;
 
 class Owner {
   public:
@@ -2444,10 +2450,6 @@ class Owner {
             inputs.config->descriptor(), native_launch->root.descriptor(), {inputs.admission->descriptor()});
     }
 
-    // The engine refused its memory plan before loading weights: its structured room refusal exits with the typed
-    // admission-refused code (v2::exit_code_of) after printing needed/available/shortfall to its log. Memory moved since the
-    // owner admitted the plan (a build, the page cache); that is a resource refusal, not a launch failure.
-    static constexpr int kEngineRoomRefusalExit = 4;
     bool engine_refused_room_ = false;
     // A configuration refusal exits 2; only the plan check's own plan_mismatch means the stored measurement is wrong.
     static constexpr int kEngineConfigRefusalExit = 2;
@@ -3818,6 +3820,12 @@ static CarriedLoad load_carried_measurement(const fs::path& stored) {
     }
 }
 
+// The host pool could not be granted: the preflight, the writer or the measuring engine said so. A start whose first
+// pool was predicted goes back to the configured one once (RSC51); any other start ends as for any PlanFailed.
+struct HostPoolRefused : PlanFailed {
+    using PlanFailed::PlanFailed;
+};
+
 // The remeasure with experts reserved cannot be used: a typed reason for the fallback to the single-pass plan.
 struct EngineFirstFallback : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -3863,7 +3871,7 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
     if (layouts.at("kind").value(name, "") != "config")
         throw PlanFailed(
             "serve: " + name + " is a layout (" + layouts.at("source").value(name, "") +
-            "); bc-serve serves configs (engines/radiance/configs, --configs): convert it first (RSC12)");
+            "); bc-serve serves configs (NAME.yaml, --configs): convert it first (RSC12)");
     Json processes = r.manifest.at("process_helpers");
     if (in.lab_experiment) {
         // `quality` and foreground `serve` read a schedule (main.cpp); `start` has no such option.
@@ -4177,11 +4185,27 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
     };
     uint64_t engine_units = carried ? carried->engine_units : 0;
     bool engine_first_done = bool(carried), engine_first_round = false, engine_first_refined = false;
+    std::string engine_first_unplannable;   // the owner planner's reason, for the receipt (RSC51)
     // A measure with another reservation has its own inputs, so its host pool is its own convergence problem: its changes
     // are counted from the pool in effect, not against what the measures before it spent (a fresh Flash-Next start needs
     // a pool change for the first measure, the reserved one and the refined one).
     int64_t measuring_pool = initial_pool;
+    // RSC51: a fresh start may begin with the pool the last measurement of this config needed. `predicted` stays set
+    // while the pool being measured is that prediction.
+    bool prediction_asked = bool(carried), predicted = false;
+    // Every restart goes through this; the configured pool adds no --set.
+    const auto restart_with_pool = [&](int64_t pool) {
+        round_options.sets = in.options.sets;
+        round_options.sets.insert(round_options.sets.end(), kv_off_sets.begin(), kv_off_sets.end());
+        if (pool != initial_pool)
+            round_options.sets.push_back("memory.host_pool_mib=" + std::to_string(pool));
+        measuring_pool = pool;
+        measured_pools = {pool};
+        host_pool_limit_mib.reset();
+        predicted = false;
+    };
     const auto new_reservation_budget = [&] {
+        predicted = false;
         measured_pools = {measuring_pool};
         return -1;
     };
@@ -4219,8 +4243,18 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
             }
         }
         NativeWriterOutcome drafted;
+        if (hooks.writer_request)
+            require_callback(hooks.writer_request.invoke("session.hooks.writer_request", draft_request), "hooks.writer_request");
         try {
             drafted = write_native_manifest(draft_request);
+        } catch (const HostPoolShortage& error) {
+            const std::string why = std::string("native v3 draft writer failed: ") + error.what();
+            if (predicted) throw HostPoolRefused(why);
+            throw PlanFailed(why);
+        } catch (const HostLedgerRefused& error) {
+            const std::string why = std::string("native v3 draft writer failed: ") + error.what();
+            if (predicted) throw HostPoolRefused(why);
+            throw PlanFailed(why);
         } catch (const std::exception& error) {
             throw PlanFailed(std::string("native v3 draft writer failed: ") + error.what());
         }
@@ -4239,10 +4273,57 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         if (!native_settings_match(settings, verified.parsed.spec))
             throw PlanFailed("native v3 draft differs from the matched parser's engine settings");
 
+        // RSC51: the draft has planned the owners, which is all of the pool that is not stored from last time.
+        if (!prediction_asked) {
+            prediction_asked = true;
+            const auto terms = cache && !cache->index.empty()
+                ? read_pool_terms(pool_terms_path(in.work_root, in.named_config), cache->model_digest) : std::nullopt;
+            const bool engine_only = round_resolved.manifest.at("process_helpers").empty();
+            // An engine-only layout with experts holds none of them in the pool or all: only the measurement says.
+            bool countable = drafted.built.unowned_expert_bytes.has_value();
+            int64_t unowned = countable ? *drafted.built.unowned_expert_bytes : 0;
+            if (engine_only) {
+                bc::experts::Container model;
+                countable = !(model.open(round_values.at("engine").at("model").get<std::string>().c_str()) &&
+                              model.layers && model.experts);
+                unowned = 0;
+            }
+            if (terms && countable && drafted.host_margin_mib) {
+                v2::MeasuredResourceInputs measured;
+                measured.host_embedding_bytes = terms->embedding_bytes;
+                measured.staging_bytes = terms->staging_bytes;
+                measured.unowned_expert_bytes = unowned;
+                measured.host_pool_margin_calibration.mib = *drafted.host_margin_mib;
+                const auto pool = v2::derived_host_pool_mib(measured, round_values.at("engine").at("tp").get<int64_t>());
+                // The resolver refuses a pool above the host's memory: such a prediction is dropped before it can fail a start.
+                bool resolves = false;
+                if (pool && *pool > 0 && *pool != initial_pool) {
+                    try {
+                        Options trial = round_options;
+                        trial.sets.push_back("memory.host_pool_mib=" + std::to_string(*pool));
+                        NativeEngineSettings unused = settings;
+                        (void)resolve(trial, round_facts, &unused);
+                        resolves = true;
+                    } catch (const std::exception& refused) {
+                        std::cerr << "plan: the host pool of the last measurement (" << *pool << " MiB) does not resolve here ("
+                                  << refused.what() << "); measuring with the configured one\n";
+                    }
+                }
+                if (resolves) {
+                    std::cerr << "plan: starting with the " << *pool << " MiB host pool the last measurement of this "
+                              << "configuration needed (configured " << initial_pool << " MiB)\n";
+                    restart_with_pool(*pool);
+                    predicted = true;
+                    --round;  // not a host-pool change
+                    continue;
+                }
+            }
+        }
+
         const fs::path measuring_execution = verified.pinned->path();
         const Json current_facts = detect(in.options.sys_root);
         if (const auto refusal = resources::preflight_host_pool(verified.parsed, current_facts))
-            throw PlanFailed("native resources: " + refusal->message);
+            throw HostPoolRefused("native resources: " + refusal->message);
         // A lab serve runs at stock: refused here, at the one power admission of a fresh plan, before any write.
         if (in.lab_experiment && !in.quality_score && verified.parsed.spec.plan.power.mode == v2::PowerMode::kApply)
             throw PlanFailed("serve --lab-experiment: this plan applies the power profile " +
@@ -4336,9 +4417,15 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         if (!WIFEXITED(measuring_status) || WEXITSTATUS(measuring_status) != 0 ||
             !fs::is_regular_file(plan_path) || !fs::is_regular_file(ranks_path) ||
             fs::file_size(plan_path) == 0 || fs::file_size(ranks_path) == 0 ||
-            fs::file_size(plan_path) > v2::kMaxDocumentBytes || fs::file_size(ranks_path) > v2::kMaxDocumentBytes)
-            throw PlanFailed("native v3 measuring engine failed or produced incomplete plan/rank output" +
-                             engine_reason(measurement_log) + "; see " + measurement_log.string());
+            fs::file_size(plan_path) > v2::kMaxDocumentBytes || fs::file_size(ranks_path) > v2::kMaxDocumentBytes) {
+            const std::string why = "native v3 measuring engine failed or produced incomplete plan/rank output" +
+                                    engine_reason(measurement_log) + "; see " + measurement_log.string();
+            // The engine's one source of this exit is its VRAM fit (rad0011, bc_plan_memory.cpp: static weights, staging
+            // and the expert floor). The floor follows from the host pool, so a predicted pool can cause it.
+            if (WIFEXITED(measuring_status) && WEXITSTATUS(measuring_status) == kEngineRoomRefusalExit)
+                throw HostPoolRefused(why);
+            throw PlanFailed(why);
+        }
         release_measuring_helpers(group, baseline, in, measuring);
         if (!handoff.empty() && complete_file_identity(helper_binary) != helper_identity)
             throw PlanFailed("native v3 helper worker changed during measurement");
@@ -4420,8 +4507,18 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
             final_request.experiment_from = "--experiment " + experiment_file.filename().string();
         }
         NativeWriterOutcome finished;
+        if (hooks.writer_request)
+            require_callback(hooks.writer_request.invoke("session.hooks.writer_request", final_request), "hooks.writer_request");
         try {
             finished = write_native_manifest(final_request);
+        } catch (const HostPoolShortage& error) {
+            const std::string why = std::string("native v3 measured writer refused its owner receipt: ") + error.what();
+            if (predicted) throw HostPoolRefused(why);
+            throw PlanFailed(why);
+        } catch (const HostLedgerRefused& error) {
+            const std::string why = std::string("native v3 measured writer refused its owner receipt: ") + error.what();
+            if (predicted) throw HostPoolRefused(why);
+            throw PlanFailed(why);
         } catch (const std::exception& error) {
             throw PlanFailed(std::string("native v3 measured writer refused its owner receipt: ") + error.what());
         }
@@ -4447,6 +4544,7 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
             round_options.sets.insert(round_options.sets.end(), kv_off_sets.begin(), kv_off_sets.end());
             round_options.sets.push_back("memory.host_pool_mib=" + std::to_string(pool));
             measuring_pool = pool;
+            predicted = false;
             std::cerr << "plan: native v3 measured inputs need a " << pool
                       << " MiB host pool; measuring with it\n";
             continue;
@@ -4476,15 +4574,50 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         } else if (!carried && !engine_first_done && !handoff.empty()) {
             engine_first_done = true;
             const EngineFirstDerivation room = derive_engine_first(decoded_ranks);
-            const EngineFirstDerivation first =
+            EngineFirstDerivation first =
                 bound_engine_first(room, finished.built.routed_experts, finished.built.helper_experts);
             if (room.units != first.units)
                 std::cerr << "plan: engine-first: the engine ranks have room for " << room.units << " experts and the model routes "
                           << finished.built.routed_experts << "; the helpers keep the " << finished.built.helper_experts
                           << " they held\n";
-            std::cerr << "plan: engine-first " << engine_first_reason_name(first.reason) << " engine_units=" << first.units
-                      << (first.reason == EngineFirstReason::derived ? "; measuring once more with them reserved\n"
-                                                                    : "; this measure is the plan\n");
+            // RSC51: ask the owner planner, which takes no card, whether the reservation leaves every helper an expert.
+            // One without any cannot be measured or started, so the second measure could only fail. A round-robin
+            // placement is refused by the planner; a tail placement plans the empty helper, so its map is read too.
+            std::optional<std::string> unplannable;
+            if (first.reason == EngineFirstReason::derived) {
+                try {
+                    NativeWriterRequest probe = draft_request;
+                    probe.engine_resident_units = first.units;
+                    const NativeWriterOutcome probed = write_native_manifest(probe);
+                    if (probed.kind == NativeWriterOutcome::Kind::built) {
+                        const Json doc = Json::parse(probed.built.text);
+                        const Json& owned = doc.at("spec").at("plan").at("owner_map").at("helpers");
+                        for (size_t i = 0; i < owned.size() && !unplannable; ++i)
+                            if (owned.at(i).at("count").get<int64_t>() == 0)
+                                unplannable = "helper " + std::to_string(i) + " (" +
+                                    doc.at("spec").at("processes").at("helpers").at(i).at("gpu").get<std::string>() +
+                                    ") would own no experts";
+                    }
+                } catch (const OwnerPlanRefused& refused) {
+                    // Only the reservation differs from the draft this round planned: a helper would be left with none.
+                    unplannable = refused.what();
+                } catch (const PlanStopped&) {
+                    throw;
+                } catch (const std::exception& probe_error) {
+                    std::cerr << "plan: engine-first: the owner map with " << first.units << " experts reserved could not be planned ("
+                              << probe_error.what() << "); measuring as before\n";
+                }
+            }
+            if (unplannable) {
+                std::cerr << "plan: engine-first helper_would_be_empty: reserving " << first.units
+                          << " experts leaves a helper none (" << *unplannable << "); this measure is the plan\n";
+                first = {EngineFirstReason::helper_would_be_empty, 0};
+                engine_first_unplannable = *unplannable;
+            } else {
+                std::cerr << "plan: engine-first " << engine_first_reason_name(first.reason) << " engine_units=" << first.units
+                          << (first.reason == EngineFirstReason::derived ? "; measuring once more with them reserved\n"
+                                                                        : "; this measure is the plan\n");
+            }
             if (first.reason == EngineFirstReason::derived) {
                 engine_units = first.units;
                 engine_first_round = true;
@@ -4578,6 +4711,17 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
             if (!cache->index.empty()) {
                 try {   // the store is for later starts: it never fails this one
                     publish_stored_measurement(cache->index, entry, measured_manifest);
+                    // The first pool of a later measurement, nothing else (RSC51). A trial arm does not overwrite
+                    // the terms of the served layout.
+                    if (!in.quality_score && !in.auto_calibrate && final_spec.plan.resource_inputs) {
+                        try {
+                            write_pool_terms(pool_terms_path(in.work_root, in.named_config),
+                                             {cache->model_digest, final_spec.plan.resource_inputs->host_embedding_bytes,
+                                              final_spec.plan.resource_inputs->staging_bytes});
+                        } catch (const std::exception& unwritten) {
+                            std::cerr << "bc-serve: WARNING the host pool terms could not be stored (" << unwritten.what() << ")\n";
+                        }
+                    }
                 } catch (const std::exception& unstored) {
                     std::cerr << "bc-serve: WARNING the measurement could not be stored (" << unstored.what()
                               << "); this start goes on, the store is unchanged\n";
@@ -4599,6 +4743,7 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         out.native_helper_resident_mib = measured_helpers_mib;
         out.handoff_shm = handoff;
         out.summary["plan_measurement_attempt"] = attempt_id;
+        if (!engine_first_unplannable.empty()) out.summary["engine_first_unplannable"] = engine_first_unplannable;
         if (carried) {
             out.summary["plan_carried_from"] = carried->provenance();
             if (cache) out.reused_store = cache->index;   // the engine's plan check can still refuse it
@@ -4633,6 +4778,14 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         carried.reset();
         --round;  // not a host-pool change
     } catch (const std::exception& refused) {
+        if (predicted && dynamic_cast<const HostPoolRefused*>(&refused)) {
+            std::cerr << "plan: the predicted host pool was refused (" << refused.what()
+                      << "); measuring with the configured one\n";
+            require_retired_transport();
+            restart_with_pool(initial_pool);   // once a start: nothing sets `predicted` again
+            round = -1;
+            continue;
+        }
         if (engine_first_round) {
             // The remeasure with experts reserved failed: this start must not do worse than the single pass it replaces.
             const EngineFirstReason why = dynamic_cast<const EngineFirstFallback*>(&refused)
@@ -4643,9 +4796,7 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
             engine_first_round = false;
             require_retired_transport();   // a transport that is still up cannot be measured over: the start is refused
             // The single-pass plan converges its host pool from the configured one, as a start without the second measure does.
-            round_options.sets = in.options.sets;
-            round_options.sets.insert(round_options.sets.end(), kv_off_sets.begin(), kv_off_sets.end());
-            measured_pools = {initial_pool};
+            restart_with_pool(initial_pool);
             round = -1;   // the single-pass start has its own host-pool budget; the engine-first round is never repeated
             continue;
         }
@@ -4662,7 +4813,7 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         engine_first_done = false;   // this start now measures, and derives its own reservation
         round_options = in.options;
         kv_off_sets.clear();
-        measured_pools = {initial_pool};
+        restart_with_pool(initial_pool);
         round = -1;
     }
     }

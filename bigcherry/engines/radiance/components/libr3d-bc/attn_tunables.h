@@ -1,6 +1,6 @@
 // libr4d's one attention tunable (the number of split-KV segments per sequence), shared by the attention row tables of libr3d-bc (RCS29 S08c). Each table
 // includes this header, so the tunable and its values array have internal linkage in each unit and `sizeof(tAttnSplit)` is a complete-array size there.
-// tools/tests/release/test_attn_gqa8_bs4_in_libr3d_bc.py compares the table (key, values, default, doc, count) with libr4d's.
+// tools/tests/release/test_attn_h128_gqa8_in_libr3d_bc.py compares the table (key, values, default, doc, count) with libr4d's.
 #pragma once
 #include <cstdint>
 #include "rad_abi.h"

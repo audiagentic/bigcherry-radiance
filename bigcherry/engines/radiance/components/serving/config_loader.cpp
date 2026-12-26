@@ -59,20 +59,22 @@ Json config_as_layout(const Json& c, const fs::path& model_root, const fs::path&
     Json settings = Json::object();
     for (const auto& t : kSettingsTables)
         if (c.contains(t) && !c.at(t).empty()) settings[t] = c.at(t);
-    // @bundle/heat/... is a config-only reference to the runtime data
+    // @layouts/heat/... is a config-only reference to the runtime data
     // sibling of prefix/configs. Resolve it from the defining config's file,
     // not the caller's cwd; a site/profile/--set may still override the seed.
     if (settings.contains("handoff") && settings.at("handoff").contains("heat") &&
         settings.at("handoff").at("heat").is_string()) {
         const std::string seed = settings.at("handoff").at("heat").get<std::string>();
-        if (seed.starts_with("@bundle/")) {
-            const fs::path rel(seed.substr(std::string("@bundle/").size()));
+        if (seed.starts_with("@bundle/"))
+            throw std::runtime_error("config handoff.heat: " + seed + ": heat files are named @layouts/heat/NAME now");
+        if (seed.starts_with("@layouts/")) {
+            const fs::path rel(seed.substr(std::string("@layouts/").size()));
             if (heat_source.empty() || rel.is_absolute() || rel.empty() ||
                 rel.begin() == rel.end() || *rel.begin() != "heat" ||
                 std::any_of(rel.begin(), rel.end(), [](const auto& part) {
                     return part == ".." || part == ".";
                 }) || rel.filename().empty() || rel.filename() == "heat")
-                throw std::runtime_error("config handoff.heat: unsafe @bundle/heat path");
+                throw std::runtime_error("config handoff.heat: unsafe @layouts/heat path");
             settings["handoff"]["heat"] =
                 (fs::absolute(heat_source).parent_path().parent_path() / rel).lexically_normal().string();
         }
@@ -88,7 +90,7 @@ Json config_as_layout(const Json& c, const fs::path& model_root, const fs::path&
 }
 
 // An inspected config (its native YAML, parsed by the engine) as the same effective table a catalogue entry gave, so one
-// builder (config_as_layout) and the resolver's own checks serve both. `@bundle/heat/...` resolves against the YAML's
+// builder (config_as_layout) and the resolver's own checks serve both. `@layouts/heat/...` resolves against the YAML's
 // file, whose directory is the bundle's configs/.
 Json inspected_as_layout(const InspectedConfig& c, const fs::path& model_root) {
     const XBigcherry& x = c.x;

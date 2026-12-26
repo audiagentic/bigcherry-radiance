@@ -116,6 +116,9 @@ const std::vector<Field>& schema_fields() {
         add("handoff.small_rows", "integer", 8,
             "launcher COMMON R3_MOE_WORKER_SMALL_ROWS=8", "tuned",
             "startup-only", 1);
+        add_optional("handoff.small_lanes", "integer_array",
+                     "RSC56: the helper's pre-queued small lanes, up to four ascending row counts; a stated list replaces "
+                     "helper_profile.yaml's and the single small_rows lane. Not with small_rows", 1, UINT32_MAX);
         add("handoff.moe_down_tile", "boolean", true,
             "launcher COMMON R3_MOE_WORKER_MOE_DOWN_TILE=1");
         add("handoff.skip_owned", "boolean", true,
@@ -1483,6 +1486,11 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
     const auto small = value_at(values, "handoff.small_rows").get<uint64_t>();
     if (small > max_rows)
         throw std::runtime_error("handoff: require small_rows <= max_rows");
+    if (exists(values, "handoff.small_lanes")) {
+        const std::string by = provenance.at("handoff.small_rows").at("origin").get<std::string>();
+        if (by != "schema-default" && by != "derived")
+            throw std::runtime_error("handoff: state small_lanes or small_rows, not both (small_rows is set by " + by + ")");
+    }
     const auto shm = value_at(values, "handoff.shm").get<std::string>();
     if (shm[0] != '/' || shm.size() <= 1 || shm.find('/', 1) != std::string::npos)
         throw std::runtime_error("handoff.shm must be a POSIX shm name /name");
@@ -1530,6 +1538,10 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
 
     Resolved r;
     r.host_kv_request = host_kv_request;
+    // A site cap holds the default where it is: auto could ask for more than the cap allows, and the start would refuse.
+    r.host_kv_unstated = provenance.at("memory.host_kv_mib").at("origin") == "schema-default" &&
+                         !(site.contains("hard_caps") && site.at("hard_caps").contains("memory") &&
+                           site.at("hard_caps").at("memory").contains("host_kv_mib"));
     r.values = values; r.provenance = provenance; r.facts = facts;
     r.typed.schema_version = values.at("schema_version").get<uint32_t>();
     auto& c = r.typed;

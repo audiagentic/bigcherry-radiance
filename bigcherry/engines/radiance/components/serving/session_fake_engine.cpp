@@ -529,13 +529,22 @@ int main(int argc, char** argv) {
             std::fflush(stdout);
             return 42;
         }
+        if (fake_env("TEST_FAKE_ROOM_REFUSE_NTH_MEASURE", 0) == measure_no) {   // the engine's typed room refusal
+            std::printf("E host memory plan refused (fake measure %lld)\n", static_cast<long long>(measure_no));
+            std::fflush(stdout);
+            return 4;
+        }
         const json cards = m.value("engine_cards", json::array({"0000:01:00.0"}));
         // The fake card's claimable room (TEST_FAKE_CARD_BYTES): a case whose expert plane holds the whole model needs more.
         const int64_t card = fake_env("TEST_FAKE_CARD_BYTES", 10);
         json plan_doc = {
             {"plan_version", 1}, {"producer", "radiance --plan-memory (rad0011)"},
             {"host", json::array()},
-            {"checkpoints", {{"slot_bytes", 1048576}, {"floor_slots", 8}, {"want_slots", fake_env("TEST_FAKE_WANT_SLOTS", 72)},
+            // TEST_FAKE_NO_ROOM_NTH_MEASURE: that measure's checkpoint floor leaves the writer no room for any host pool.
+            {"checkpoints", {{"slot_bytes", 1048576},
+                             {"floor_slots", fake_env("TEST_FAKE_NO_ROOM_NTH_MEASURE", 0) == measure_no ? 1 << 20 : 8},
+                             {"want_slots", fake_env("TEST_FAKE_NO_ROOM_NTH_MEASURE", 0) == measure_no
+                                                ? 1 << 20 : fake_env("TEST_FAKE_WANT_SLOTS", 72)},
                               {"from", "engine plan (fake measurement)"}}},
             {"kv_one_session", {{"bytes", std::max<int64_t>(4096, m.value("max_context", int64_t{4096}))},
                                   {"from", "engine plan (fake measurement)"}}},

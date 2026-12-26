@@ -97,7 +97,8 @@ install(TARGETS bc-release RUNTIME DESTINATION radiance_home/bin)
 
 include(CTest)
 # The source fork omits the layouts used by this integration suite.
-if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../configs")
+include("${CMAKE_CURRENT_SOURCE_DIR}/test_layouts.cmake")
+if(BUILD_TESTING AND BC_TEST_LAYOUTS_DIR)
   add_executable(bc_release_install_test EXCLUDE_FROM_ALL release_install_test.cpp)
   target_link_libraries(bc_release_install_test PRIVATE bc_release_core)
   target_compile_definitions(bc_release_install_test PRIVATE
@@ -160,7 +161,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../configs")
   add_dependencies(bc_release_install_test bc-serve bc-release bc_fake_engine)
   add_executable(bc_config_init_test EXCLUDE_FROM_ALL config_init_test.cpp)
   target_link_libraries(bc_config_init_test PRIVATE bc_serving)
-  target_compile_definitions(bc_config_init_test PRIVATE BC_CONFIGS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../configs")
+  target_compile_definitions(bc_config_init_test PRIVATE BC_CONFIGS_DIR="${BC_TEST_LAYOUTS_DIR}")
   add_test(NAME bc_config_init_test COMMAND bc_config_init_test)
   add_executable(bc_expert_split_test EXCLUDE_FROM_ALL expert_split_test.cpp)
   add_test(NAME bc_expert_split_test COMMAND bc_expert_split_test)
@@ -179,7 +180,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../configs")
   add_executable(bc_serving_test EXCLUDE_FROM_ALL serving_test.cpp)
   target_link_libraries(bc_serving_test PRIVATE bc_serving)
   target_compile_definitions(bc_serving_test PRIVATE
-    ${bc_calibration_fixture} BC_CONFIGS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../configs")
+    ${bc_calibration_fixture} BC_CONFIGS_DIR="${BC_TEST_LAYOUTS_DIR}")
   add_dependencies(bc_serving_test bc_fake_engine bc-serve)
   target_compile_definitions(bc_serving_test PRIVATE BC_FAKE_ENGINE="$<TARGET_FILE:bc_fake_engine>")
   target_compile_definitions(bc_serving_test PRIVATE BC_SERVE_EXE="$<TARGET_FILE:bc-serve>")
@@ -199,7 +200,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../configs")
   add_dependencies(bc_session_stored_test bc_fake_engine bc-serve)
   target_compile_definitions(bc_session_stored_test PRIVATE
     BC_FAKE_ENGINE="$<TARGET_FILE:bc_fake_engine>" BC_SERVE_EXE="$<TARGET_FILE:bc-serve>"
-    BC_CONFIGS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../configs")
+    BC_CONFIGS_DIR="${BC_TEST_LAYOUTS_DIR}")
   add_test(NAME bc_session_stored_test COMMAND bc_session_stored_test)
   add_dependencies(bc_release_install_test bc_session_stored_test)
   add_executable(bc_stored_manifest_cache_test EXCLUDE_FROM_ALL stored_manifest_cache_test.cpp)
@@ -233,7 +234,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../configs")
   add_dependencies(bc_session_test bc_fake_engine bc-serve)
   target_compile_definitions(bc_session_test PRIVATE
     BC_FAKE_ENGINE="$<TARGET_FILE:bc_fake_engine>" BC_SERVE_EXE="$<TARGET_FILE:bc-serve>"
-    BC_CONFIGS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../configs")
+    BC_CONFIGS_DIR="${BC_TEST_LAYOUTS_DIR}")
   # The session tests run as four CTest tests of about equal run time (session_test.cpp, `--group N`), each its own
   # declared target, so CTest can run them side by side. Building any of them builds the one executable.
   foreach(bc_session_group RANGE 1 4)
@@ -306,7 +307,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../configs")
   target_link_libraries(bc_owner_plan_layouts_test PRIVATE bc_serving)
   target_include_directories(bc_owner_plan_layouts_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../moe-remote" "${CMAKE_CURRENT_SOURCE_DIR}/../kernel-shared/mailbox")
   target_compile_definitions(bc_owner_plan_layouts_test PRIVATE BC_FAKE_ENGINE="unused" BC_SERVE_EXE="unused"
-    BC_CONFIGS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../configs")
+    BC_CONFIGS_DIR="${BC_TEST_LAYOUTS_DIR}")
   add_test(NAME bc_owner_plan_layouts_test COMMAND bc_owner_plan_layouts_test)
 
   # S9: compile and test the inactive generated v2 codec, never production linked.

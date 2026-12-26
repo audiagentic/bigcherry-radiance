@@ -61,6 +61,21 @@ int main() {
     expect(profile("[16]") == nlohmann::json::array({16}), "single explicit class");
     expect(profile("[4, 16]") == nlohmann::json::array({4, 16}), "multiple classes survive YAML");
     expect(profile("[1, 4, 16, 32]") == nlohmann::json::array({1, 4, 16, 32}), "four classes");
+    // A stated handoff.small_lanes replaces the table's list and is held to the same rules.
+    const auto stated = [&](const nlohmann::json& lanes) {
+        nlohmann::json v = values;
+        v["handoff"]["small_lanes"] = lanes;
+        write(root / "host/helper_profile.yaml", "row:\n  - leaf: lanes/small_lanes\n    value: [16]\n");
+        bc::serving::set_host_data_dir(root / "host");
+        return bc::serving::helper_common_settings(v).at("lanes").at("small_lanes");
+    };
+    expect(stated({4, 32}) == nlohmann::json::array({4, 32}), "the stated list wins");
+    for (const auto& invalid : {nlohmann::json{32, 4}, nlohmann::json{1, 2, 4, 8, 16}, nlohmann::json{4, 33}}) {
+        bool rejected = false;
+        try { (void)stated(invalid); }
+        catch (const std::runtime_error& e) { rejected = std::string(e.what()).find("handoff.small_lanes") != std::string::npos; }
+        expect(rejected, ("invalid stated lanes rejected: " + invalid.dump()).c_str());
+    }
     for (const std::string invalid : {"4", "[0, 16]", "[-1, 16]", "[16, 4]", "[4, 4]",
                                       "[1, 2, 4, 8, 16]", "[4, 33]", "[4, 4294967297]",
                                       "[4, true]", "[4, 1.5]", "[4, '16']", "[[4], 16]"}) {

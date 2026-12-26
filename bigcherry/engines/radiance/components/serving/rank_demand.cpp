@@ -79,6 +79,7 @@ const char* engine_first_reason_name(EngineFirstReason reason) {
     case EngineFirstReason::measure_refused: return "measure_refused";
     case EngineFirstReason::room_shrank: return "room_shrank";
     case EngineFirstReason::helpers_hold_all: return "helpers_hold_all";
+    case EngineFirstReason::helper_would_be_empty: return "helper_would_be_empty";
     }
     return "unknown";
 }

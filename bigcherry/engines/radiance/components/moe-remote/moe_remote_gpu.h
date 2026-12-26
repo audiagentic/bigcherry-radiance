@@ -20,6 +20,16 @@
 #include "rad_abi_layout.h"
 #include "native_helper_executor.h"
 #include "native_prequeue_contract.h"
+#include "lane_reload.h"
+#include <algorithm>
+#include <atomic>
+#include <map>
+#include <string>
+
+/* rad0138 (serving-core); absent in a build without it, hence weak. */
+extern "C" int rad_stream_reload(hipStream_t st) __attribute__((weak));
+extern "C" int rad_stream_reload_stalled(hipStream_t st, uint64_t sampled) __attribute__((weak));
+extern "C" int rad_stream_progress(hipStream_t st, uint64_t* written, uint64_t* read) __attribute__((weak));
 
 namespace r3_moe_gpu {
 
@@ -139,6 +149,11 @@ public:
             if (!hip_ok(hipHostGetDevicePointer(reinterpret_cast<void **>(&q->dev_limit), q->limit, 0),
                         "map native cancel word"))
                 return failed("cancel word mapping");
+            if (!hip_ok(hipHostMalloc(reinterpret_cast<void **>(&q->started), 2 * sizeof(uint64_t), hipHostMallocMapped),
+                        "front start words") ||
+                !hip_ok(hipHostGetDevicePointer(reinterpret_cast<void **>(&q->dev_started), q->started, 0), "map front start words"))
+                return failed("front start words");
+            q->started[0] = q->started[1] = 0;
             bytes += q->dst.bytes + q->src.bytes + q->live.bytes + q->state.bytes;
             n.prequeue = std::move(q);
             ++lanes_on;
@@ -243,7 +258,7 @@ public:
             h->activation_offset[slot], lane_shape_, static_cast<uint32_t *>(q.state.p), q.dev_limit,
             reinterpret_cast<const uint32_t *>(dev_at(&h->burst)),
             reinterpret_cast<uint32_t *>(dev_at(&h->helper_fault)), static_cast<uint64_t *>(w.d_stats.p),
-            sort.sorted, sort.offsets, sort.counts, sort.experts);
+            sort.sorted, sort.offsets, sort.counts, sort.experts, q.generation, q.dev_started);
         if (!hip_ok(hipGetLastError(), "native prequeue front"))
             return -EIO;
         if (n.executor->issue_prepared(rows, seq) != RAD_OK)
@@ -260,6 +275,7 @@ public:
     /* Routed experts per layer, from the container; and the thread count of the one-block routing kernels: a power of two, at least
      * kFuseMaxRoutes and the expert count (0 when the count is beyond what one block can scan). */
     uint32_t experts() const { return model_.experts; }
+    uint32_t layers() const { return model_.layers; }
     uint32_t weight_format() const { return weight_format_; }
     /* The shape the kernels run with: hidden width, routes a token, activation group (RCS09-06). Checked against the capacities the
      * kernels are built for (per-token scratch, whole 16-byte activation pieces) and copied to the device. */
@@ -1008,6 +1024,75 @@ public:
      * unconsumed waits are released; UINT32_MAX again once drained. Device memory, so the check costs no PCIe read. */
     /* R3_MOE_WORKER_COMBINE (RAD42): this helper's index; its large lane then publishes Header::chunks.seq[k]. */
     void set_chunk_helper(uint32_t k) { chunk_helper_ = k; }
+    /* RSC57: the lane queues its requests anew. */
+    void arm_lane(uint32_t lane) {
+#if R3MOE_NATIVE_PREQUEUE
+        if (lane < native_lanes_.size() && native_lanes_[lane].prequeue) ++native_lanes_[lane].prequeue->generation;
+#endif
+    }
+    /* Whether the front of `seq` of this arm has not begun (word 0) or not been released (word 1); false for a lane
+     * without pre-queued fronts. */
+    bool front_behind(uint32_t lane, uint32_t word, uint32_t seq) const {
+#if R3MOE_NATIVE_PREQUEUE
+        if (lane < native_lanes_.size() && native_lanes_[lane].prequeue) {
+            const auto& q = *native_lanes_[lane].prequeue;
+            return r3::lane_reload::behind(__atomic_load_n(q.started + word, __ATOMIC_ACQUIRE), q.generation, seq);
+        }
+#endif
+        return false;
+    }
+    /* What a reload call did. NotHere: no such call in this build, or a card with MES. There is no busy result: the
+     * call waits for the stream's lock. */
+    enum class Reload { Done, NotHere, Failed };
+    /* RSC57: the driver reloads this lane's queue (rad0138; does nothing without it or on a card with MES). From any
+     * thread: the core call takes the stream's lock. */
+    Reload reload_lane(uint32_t lane, const char* why) {
+        if (!rad_stream_reload || lane >= lane_.size()) return Reload::NotHere;
+        const auto t0 = std::chrono::steady_clock::now();
+        const int rc = rad_stream_reload(lane_[lane].stream);
+        if (rc == 1) return Reload::NotHere;
+        const uint64_t us = std::max<uint64_t>(1, std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - t0).count());
+        if (rc != 0) {
+            std::fprintf(stderr, "r3_moe_worker: queue reload of lane %u (%s): status %d\n", lane, why, rc);
+            return Reload::Failed;
+        }
+        for (uint64_t seen = slowest_reload_us_.load(); seen < us && !slowest_reload_us_.compare_exchange_weak(seen, us);) {}
+        reloads_.fetch_add(1);
+        std::lock_guard<std::mutex> lock(reload_count_mu_);
+        ++reload_counts_[{lane, why}];
+        return Reload::Done;
+    }
+    /* One line at the helper's stop: how often each lane was reloaded, and why. */
+    void reload_report() const {
+        std::lock_guard<std::mutex> lock(reload_count_mu_);
+        if (reload_counts_.empty()) return;
+        std::string line;
+        for (const auto& [key, n] : reload_counts_)
+            line += " lane " + std::to_string(key.first) + " " + key.second + " " + std::to_string(n) + ";";
+        std::fprintf(stderr, "r3_moe_worker: queue reloads:%s\n", line.c_str());
+    }
+    mutable std::mutex reload_count_mu_;
+    std::map<std::pair<uint32_t, std::string>, uint64_t> reload_counts_;
+    /* RSC57: a watchdog's reload from another thread, of a queue seen standing at `sampled` with packets pending. False
+     * when the stream's lock was busy: try again. */
+    bool reload_stalled(uint32_t lane, uint64_t sampled) {
+        if (!rad_stream_reload_stalled || lane >= lane_.size()) return true;
+        const int rc = rad_stream_reload_stalled(lane_[lane].stream, sampled);
+        if (rc == 3) return false;
+        if (rc == 0) {
+            std::lock_guard<std::mutex> lock(reload_count_mu_);
+            ++reload_counts_[{lane, "stall"}];
+        }
+        return true;
+    }
+    uint64_t slowest_reload_us() const { return slowest_reload_us_.load(); }
+    uint64_t reloads() const { return reloads_.load(); }
+    /* The lane queue's packets written and read, for a stall report. */
+    bool lane_queue_state(uint32_t lane, uint64_t* written, uint64_t* read) const {
+        return rad_stream_progress && lane < lane_.size() && rad_stream_progress(lane_[lane].stream, written, read) == 0;
+    }
+    std::atomic<uint64_t> slowest_reload_us_{0}, reloads_{0};
     bool set_publish_limit(uint32_t lane, uint32_t limit) {
 #if R3MOE_NATIVE_PREQUEUE
         if (native_prequeue(lane)) {
@@ -1279,7 +1364,10 @@ private:
         uint64_t epoch = 0;
         uint32_t* limit = nullptr;
         uint32_t* dev_limit = nullptr;
-        ~Prequeue() { if (limit) (void)hipHostFree(limit); }
+        uint64_t* started = nullptr;     /* RSC57: [0] the last front begun, [1] the last released (lane_reload.h) */
+        uint64_t* dev_started = nullptr;
+        uint32_t generation = 0;        /* one an arm: a released front of the arm before reads as older */
+        ~Prequeue() { if (limit) (void)hipHostFree(limit); if (started) (void)hipHostFree(started); }
     };
 #endif
     struct NativeLane {

@@ -109,7 +109,7 @@ Ledger host_ledger(const LedgerInputs& in) {
                     why += "; the largest consumer is " + largest->name + " (" +
                            std::to_string(mib_up(largest->bytes)) + " MiB, " + largest->from + ")" +
                            (largest->remedy.empty() ? "" : ": " + largest->remedy);
-                throw std::runtime_error(why);
+                throw HostLedgerRefused(why);
             }
             // The pin cap's room is read again by the engine at start: what is handed out leaves the drift margin free.
             // The refusal above does not, so the floor is never refused for it.
@@ -234,6 +234,21 @@ TierSplit split_store(uint64_t room, uint64_t vram, uint64_t target, uint64_t mi
     return {std::min(target, room - idle), idle};
 }
 
+namespace {
+// What an authored setting asks for, before any limit.
+long double host_kv_asked_mib(const HostKvDemand& d, const HostKvSetting& request) {
+    if (request.mode == HostKvSetting::Mode::fixed) return request.mib;
+    const uint64_t tokens = request.mode == HostKvSetting::Mode::kv ? d.pool_tokens : d.max_context;
+    const uint64_t blocks = tokens / d.block_tokens + (tokens % d.block_tokens != 0);
+    return std::ceil(request.multiplier * static_cast<long double>(blocks) * d.slot_bytes / kMiB);
+}
+}  // namespace
+
+Json unstated_host_kv(const HostKvDemand& d, uint64_t fixed_mib, const std::string& auto_expression) {
+    if (!d.slot_bytes || !d.block_tokens) return fixed_mib;   // no paged cache: size_host_kv says so
+    return host_kv_asked_mib(d, parse_host_kv_setting(auto_expression)) > fixed_mib ? Json("auto") : Json(fixed_mib);
+}
+
 HostKvSize size_host_kv(const HostKvDemand& d, uint64_t room_mib,
                         const Json& setting, const std::string& auto_expression) {
     auto request = parse_host_kv_setting(setting);
@@ -265,12 +280,7 @@ HostKvSize size_host_kv(const HostKvDemand& d, uint64_t room_mib,
             }
         }
     }
-    long double target_mib = request.mib;
-    if (request.mode != HostKvSetting::Mode::fixed) {
-        const uint64_t tokens = request.mode == HostKvSetting::Mode::kv ? d.pool_tokens : d.max_context;
-        const uint64_t blocks = tokens / d.block_tokens + (tokens % d.block_tokens != 0);
-        target_mib = std::ceil(request.multiplier * static_cast<long double>(blocks) * d.slot_bytes / kMiB);
-    }
+    const long double target_mib = host_kv_asked_mib(d, request);
     const uint64_t target = static_cast<uint64_t>(std::min(target_mib, static_cast<long double>(max_bytes / kMiB)));
     const uint64_t size = std::min({room_mib, cap_mib, target});
     const bool wire_clamped = target_mib > static_cast<long double>(max_bytes / kMiB) &&
