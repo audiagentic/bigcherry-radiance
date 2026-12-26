@@ -201,7 +201,7 @@ int check(const v2::EnginePlan& live) {
     const v2::AdmissionMargins m = v2::admission_margins(g_expected, live);
     std::fprintf(stderr,
                  "radiance: plan check: admitted: claimable %lld >= required %lld bytes (margin %lld); resolved KV %lld "
-                 "bytes, %.2f times one full-length session's %lld\n",
+                 "bytes, %.2f times the cache's minimum of %lld\n",
                  (long long)m.claimable, (long long)m.required_total, (long long)(m.claimable - m.required_total),
                  (long long)m.kv_resolved,
                  m.kv_one_session > 0 ? (double)m.kv_resolved / (double)m.kv_one_session : 0.0,

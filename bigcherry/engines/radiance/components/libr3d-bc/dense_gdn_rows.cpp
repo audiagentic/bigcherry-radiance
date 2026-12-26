@@ -1,6 +1,7 @@
-// libr4d's dense GEMM, gated-delta-net, qsa_score and prefetch rows (RCS29 S09): gemm_bf16_nt_m16 / _m64 / _tiled / _bias_tiled, gemm_w2a8_nt, the five gdn rows
-// (kkt solve, chunk scan, recurrent update, and the conv-fused update with its had-quant form), qsa_score_bf16 and prefetch. Each launcher is libr4d's, built unchanged from its
-// unit through the shim headers (units/s09_*.hip, no rewrite: libr3 compiles the same text with r3_compat.h only). Priority, constraints, strings, operand shapes, layout hooks
+// The registered S09 rows are the recurrent GDN update and its two conv-fused forms,
+// BF16 m16, W2A8 and prefetch. The scan and m64 units supply launcher dependencies.
+// Each launcher comes from its own S09 unit.
+// Priority, constraints, strings, operand shapes, layout hooks
 // and the fusion hook (r4d_fuse_gdn_conv_recurrent_update, libr4d's own, built by fuse.cpp) are libr4d's, field for field. The three tunable tables and the geometry
 // legality callback r4d_tune_valid_gemm are libr4d's text (r4d_rows.cpp): the callback is compared with the pinned source by tools/tests/release/test_dense_gdn_rows_in_libr3d_bc.py,
 // the tables key by key. Concurrent 1 is libr4d's answer for every row here (no stateful prefix matches); chain 2 for the rows libr4d's chain list names. The other rows of

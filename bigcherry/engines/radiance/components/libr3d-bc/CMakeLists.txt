@@ -100,10 +100,6 @@ set(attn_h128_gqa16_wrapper ${CMAKE_CURRENT_BINARY_DIR}/units/attn_h128_gqa16.hi
 file(GENERATE OUTPUT ${attn_h128_gqa16_wrapper} CONTENT "#define BC_G8_NATIVE_LAUNCH 1\n#include \"bc_gfx11_compat.h\"\n#include \"bc_gfx11_i8.h\"\n#include \"bc_gfx11_fp8.h\"\n#include \"bc_gfx11_attn.h\"\n#include \"bc_attn_native.h\"\n#include \"bc_attn_fp8_f16.h\"\n#include \"../r4d-src/r4d_attn_paged_h128_gqa16.hip\"\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/attn_h128_gqa16_b16.inc\"\n")
 set(attn_window_wrapper ${CMAKE_CURRENT_BINARY_DIR}/units/attn_window.hip)
 file(GENERATE OUTPUT ${attn_window_wrapper} CONTENT "#define BC_WIN_NATIVE_LAUNCH 1\n#include \"bc_gfx11_compat.h\"\n#include \"bc_gfx11_i8.h\"\n#include \"bc_gfx11_fp8.h\"\n#include \"bc_gfx11_attn.h\"\n#include \"bc_attn_native.h\"\n#include \"bc_attn_fp8_f16.h\"\n#include \"../r4d-src/r4d_attn_paged_window.hip\"\n")
-# 2.10's INT8 QSA pair unit: libr4d's h128 gqa-8 unit calls its pair launchers, so it is built with it (no row of ours; same shim headers).
-set(qsa_wrapper ${CMAKE_CURRENT_BINARY_DIR}/units/attn_qsa_pair_i8.hip)
-file(GENERATE OUTPUT ${qsa_wrapper} CONTENT "#include \"bc_gfx11_compat.h\"\n#include \"bc_gfx11_i8.h\"\n#include \"bc_gfx11_fp8.h\"\n#include \"bc_gfx11_attn.h\"\n#include \"bc_attn_native.h\"\n#include \"bc_attn_fp8_f16.h\"\n#include \"../r4d-src/r4d_attn_qsa_pair_i8.hip\"\n")
-list(APPEND attn_geo_wrappers ${qsa_wrapper})
 # libr4d's activation quantiser unit (RCS29 S08e part 2), no rewrite, with the owned rotated launcher (had_quant_act_fp8.hip).
 set(quant_vit_wrappers ${CMAKE_CURRENT_SOURCE_DIR}/had_quant_act_fp8.hip)
 # libr4d's KV-store units (RCS29 S08e part 3): r4d_model_bf16.hip (kv_store_fp8, kv_store_page16_b16i8 launchers) and r4d_qk_norm_rope_gate.hip, no rewrite of either, through the
@@ -130,7 +126,7 @@ execute_process(COMMAND ${Python3_EXECUTABLE} -B ${packed_dir}/generate.py ${r3d
 # launcher calls r4d_rad_gemm_bf16_m64.
 set(dense_gdn_wrappers)
 foreach(u s09_gdn_scan:r4d_gdn_chunk_scan_k128_v128_c64_bf16 s09_gdn_rec:r4d_gdn_recurrent_update_k128_v128_bf16_fp32state
-          s09_vit_bf16:r4d_vit_bf16 s09_gemm_m16:r4d_gemm_bf16_nt_m16 s09_gemm_m64:r4d_gemm_bf16_nt_m64
+          s09_gemm_m16:r4d_gemm_bf16_nt_m16 s09_gemm_m64:r4d_gemm_bf16_nt_m64
           s09_gemm_w2a8:r4d_gemm_w2a8_nt s09_prefetch:r4d_prefetch)
   string(REPLACE ":" ";" parts ${u})
   list(GET parts 0 wname)
@@ -184,7 +180,7 @@ if(EXISTS "${grouped_arch}")
     list(APPEND grouped_wrappers "${r3d}/r3d_moe_gemm_mxfp4a8.hip")
     list(APPEND grouped_wrappers "${CMAKE_CURRENT_SOURCE_DIR}/moe_mxfp4_gate.hip")
     set_source_files_properties(moe_mxfp4_gate.hip PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
-    foreach(unit r4d_moe_mxfp4 r4d_gdp r4d_nemochonk_elem_bf16 r4d_router_sigmoid r4d_nemotron_bf16 r4d_attn_embed_h64_bf16)
+    foreach(unit r4d_moe_mxfp4 r4d_gdp r4d_nemochonk_elem_bf16 r4d_router_sigmoid)
       set(wrapper "${CMAKE_CURRENT_BINARY_DIR}/units/grouped_${unit}.hip")
       set(grouped_include "<${unit}.hip>")
       if(unit STREQUAL "r4d_gdp")

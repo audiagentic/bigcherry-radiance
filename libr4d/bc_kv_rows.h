@@ -18,28 +18,6 @@ static const RadConstraint c_attn_decode_ghq_h256_gqa8_bs4_b16i8[] = {
     C_EQ("group", 128), C_IN("act", "sigmoid"),
 };
 
-static const RadConstraint c_attn_prefill_h256_gqa6_bs4_b16i8[] = {
-    C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 6), C_EQ("block_size", 4),
-    C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "bf16_i8"),
-    C_EQ("causal", 1),
-};
-static const RadConstraint c_attn_decode_h256_gqa6_bs4_b16i8[] = {
-    C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 6), C_EQ("block_size", 4),
-    C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "bf16_i8"),
-    C_GE("causal", 0), C_LE("q_len", 10),
-};
-static const RadConstraint c_attn_decode_gq_h256_gqa6_bs4_b16i8[] = {
-    C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 6), C_EQ("block_size", 4),
-    C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "bf16_i8"),
-    C_GE("causal", 0), C_LE("q_len", 10),
-    C_EQ("group", 128), C_IN("act", "sigmoid"),
-};
-static const RadConstraint c_attn_decode_ghq_h256_gqa6_bs4_b16i8[] = {
-    C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 6), C_EQ("block_size", 4),
-    C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "bf16_i8"),
-    C_GE("causal", 0), C_LE("q_len", 10),
-    C_EQ("group", 128), C_IN("act", "sigmoid"),
-};
 static const RadConstraint c_attn_prefill_h256_gqa6_b16i8[] = {
     C_EQ("window", 0), C_EQ("head_dim", 256), C_EQ("gqa", 6), C_EQ("block_size", 16),
     C_IN("q_dtype", "bf16"), C_IN("kv_dtype", "bf16_i8"),
@@ -102,30 +80,6 @@ BC_B16_QSA_CONSTRAINTS(B16I8, "bf16_i8")
   nullptr, nullptr, r4d_rad_attn_decode_ghq_h256_gqa8_bs4_b16i8,
   r4d_rad_attn_decode_h256_gqa8_bs4_b16i8_scratch, nullptr, nullptr, nullptr, nullptr, r4d_fuse_attn_paged_gate_had_quant },
 
-{ "attn_prefill_h256_gqa6_bs4_b16i8", "attn_paged", "attn",
-  "Resident packed KV prefill attention", "H256/GQA6/page4", "bf16_i8",
-  RAD_DOMAIN_DEVICE, R4D_PRIO_ATTN_PREFILL, ROW(c_attn_prefill_h256_gqa6_bs4_b16i8), NOTUNE,
-  nullptr, nullptr, r4d_rad_attn_prefill_h256_gqa6_b16i8,
-  r4d_rad_attn_prefill_h256_gqa6_b16i8_scratch, nullptr, nullptr, r4d_shape_attn_paged, nullptr, nullptr, RAD_KERNEL_CAP_DYNAMIC_PREFILL_SPLIT },
-
-{ "attn_decode_h256_gqa6_bs4_b16i8", "attn_paged", "attn",
-  "Resident packed KV decode attention", "H256/GQA6/page4", "bf16_i8",
-  RAD_DOMAIN_DEVICE, R4D_PRIO_ATTN_DECODE, ROW(c_attn_decode_h256_gqa6_bs4_b16i8), ROW(tAttnSplit), nullptr,
-  nullptr, nullptr, r4d_rad_attn_decode_h256_gqa6_b16i8,
-  r4d_rad_attn_decode_h256_gqa6_b16i8_scratch, nullptr, nullptr, r4d_shape_attn_paged },
-
-{ "attn_decode_gq_h256_gqa6_bs4_b16i8", "attn_paged_gate_quant", "attn",
-  "Resident packed KV decode_gq attention", "H256/GQA6/page4", "bf16_i8",
-  RAD_DOMAIN_DEVICE, R4D_PRIO_ATTN_DECODE, ROW(c_attn_decode_gq_h256_gqa6_bs4_b16i8), ROW(tAttnSplit), nullptr,
-  nullptr, nullptr, r4d_rad_attn_decode_gq_h256_gqa6_b16i8,
-  r4d_rad_attn_decode_h256_gqa6_b16i8_scratch, nullptr, nullptr, r4d_shape_attn_paged_gate_quant, nullptr, r4d_fuse_attn_paged_gate_quant },
-
-{ "attn_decode_ghq_h256_gqa6_bs4_b16i8", "attn_paged_gate_had_quant", "attn",
-  "Resident packed KV decode_ghq attention", "H256/GQA6/page4", "bf16_i8",
-  RAD_DOMAIN_DEVICE, R4D_PRIO_ATTN_DECODE, ROW(c_attn_decode_ghq_h256_gqa6_bs4_b16i8), ROW(tAttnSplit), nullptr,
-  nullptr, nullptr, r4d_rad_attn_decode_ghq_h256_gqa6_b16i8,
-  r4d_rad_attn_decode_h256_gqa6_b16i8_scratch, nullptr, nullptr, nullptr, nullptr, r4d_fuse_attn_paged_gate_had_quant },
-
 { "attn_prefill_h256_gqa6_b16i8", "attn_paged", "attn",
   "Resident packed KV prefill attention", "H256/GQA6/page16", "bf16_i8",
   RAD_DOMAIN_DEVICE, R4D_PRIO_ATTN_PREFILL, ROW(c_attn_prefill_h256_gqa6_b16i8), NOTUNE,
@@ -172,12 +126,6 @@ BC_B16_QSA_CONSTRAINTS(B16I8, "bf16_i8")
   nullptr, nullptr, r4d_rad_attn_decode_gq_h256_gqa12_##sym, \
   r4d_rad_attn_decode_h256_gqa12_##sym##_scratch, nullptr, nullptr, \
   r4d_shape_attn_paged_gate_quant, nullptr, r4d_fuse_attn_paged_gate_quant }, \
-{ "attn_decode_ghq_h256_gqa12_" #sym, "attn_paged_gate_had_quant", "attn", \
-  "Resident packed split-KV decode with gated rotated output quantisation", "H256/GQA12/page4", description, \
-  RAD_DOMAIN_DEVICE, R4D_PRIO_ATTN_DECODE, ROW(cB16Gate##tag), ROW(tAttnSplit), nullptr, \
-  nullptr, nullptr, r4d_rad_attn_decode_ghq_h256_gqa12_##sym, \
-  r4d_rad_attn_decode_h256_gqa12_##sym##_scratch, nullptr, nullptr, \
-  nullptr, nullptr, r4d_fuse_attn_paged_gate_had_quant }, \
 { "kv_store_" #sym, "kv_store", "attn", "Resident packed KV store", "H256/page4", description, \
   RAD_DOMAIN_DEVICE, R4D_PRIO_ONLY, ROW(cB16Store##tag), NOTUNE, \
   nullptr, nullptr, r4d_rad_kv_store_##sym, nullptr, nullptr, nullptr, r4d_shape_kv_store }, \
@@ -195,7 +143,6 @@ BC_B16_QSA_ROWS(B16I8, b16i8, "BF16 K, int8 V with FP16 group scales")
         "attn_decode_h256_gqa12_b16i8",
 /* BC_KV_CHAIN_rad0051 */
         "qk_norm_rope_gate_kv_store_page16_b16i8",
-        "attn_decode_h256_gqa6_bs4_b16i8",
         "attn_decode_h256_gqa8_bs4_b16i8",
         "attn_decode_h256_gqa6_b16i8",
         "attn_decode_h128_gqa4_fp8kv",
