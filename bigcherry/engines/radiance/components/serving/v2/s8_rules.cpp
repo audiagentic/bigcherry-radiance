@@ -290,7 +290,7 @@ Result<S8Resolution> resolve_s8(const S8Measured &m,
   const int64_t tile = has_helpers ? choice("handoff.moe_down_tile") : 0;
   if (has_helpers &&
       (!positive(max_rows) || max_rows > m.dispatch_row_capacity ||
-       !positive(small_rows) || small_rows > max_rows || tile > 2)) {
+       !positive(small_rows) || (!m.small_ladder && small_rows > max_rows) || tile > 2)) {
     return fail(ConfigErrorCode::invalid_value, "spec.handoff",
                 "handoff rows/tile do not fit the worker's dispatch geometry");
   }

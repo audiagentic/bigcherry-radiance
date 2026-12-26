@@ -39,7 +39,7 @@ endif()
 set(moe_unit ${CMAKE_CURRENT_BINARY_DIR}/units/moe_unit.hip)
 # The unit defines the form and down-tile pins the remote-MoE helper resolves; this library builds hidden, so the declarations ahead of the include give them default
 # visibility (libr2d-bc and libr3d-bc do the same).
-file(GENERATE OUTPUT ${moe_unit} CONTENT "extern \"C\" __attribute__((visibility(\"default\"))) void r4d_moe_gemm_pin_prefill(int);\nextern \"C\" __attribute__((visibility(\"default\"))) void r4d_moe_gemm_pin_down_tile(int);\n#if !defined(__HIP_DEVICE_COMPILE__) || defined(__gfx1201__)\n#include <r4d_moe.hip>\n#endif\n")
+file(GENERATE OUTPUT ${moe_unit} CONTENT "#if !defined(__HIP_DEVICE_COMPILE__) || defined(__gfx1201__)\n#include <r4d_moe.hip>\n#endif\n")
 set_source_files_properties(${moe_unit} PROPERTIES COMPILE_OPTIONS "${moe_flags}")
 # libr4d's int8 GEMM unit, from a copy with this component's block rules applied (native/*.rw): the build tree only, libr4d's sources are not edited.
 set(r4d_rw ${CMAKE_CURRENT_BINARY_DIR}/r4d-src)
@@ -52,11 +52,19 @@ if(NOT rewrite_rc EQUAL 0)
 endif()
 file(GLOB bc_native_rules CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/native/*.rw)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${bc_native_rules} ${r4d}/r4d_gemm_i8a8.hip)
+# GLM15: the fused q/k norm, rotary and packed 16/8 store at head size 128, from libgeneric's unit with the rules in kernel-shared/packed.
+set(packed_dir ${CMAKE_CURRENT_SOURCE_DIR}/../kernel-shared/packed)
+file(GLOB packed_rules CONFIGURE_DEPENDS ${packed_dir}/*.rw ${packed_dir}/*.inc)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${packed_rules} ${packed_dir}/generate.py
+    ${RADIANCE_SRC}/libgeneric/gen_qkv_norm_rope.hip ${r4d}/r4d_b16_kv.h)
+execute_process(COMMAND ${Python3_EXECUTABLE} -B ${packed_dir}/generate.py ${RADIANCE_SRC} ${CMAKE_CURRENT_BINARY_DIR} qkv
+    COMMAND_ERROR_IS_FATAL ANY)
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/packed_qkv.hip PROPERTIES INCLUDE_DIRECTORIES "${RADIANCE_SRC}/libgeneric;${RADIANCE_SRC}/kernelcommon")
 rad_add_plugin(libr4d-bc kernels
   SOURCES     "${CMAKE_CURRENT_SOURCE_DIR}/../kernel-shared/host/registry.cpp" "${r4d}/r4d_shapes.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/extra_rows.cpp"
               ${r4d}/r4d_iqr_layout.cpp ${r4d}/r4d_layout.cpp ${r4d}/r4d_fp8_layout.cpp ${r4d}/r4d_fuse.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../libr2d-bc/r2_w4_rows_contract.cpp ${CMAKE_CURRENT_SOURCE_DIR}/r4d_cfg_gemm.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../../shim/bc_helper_config.cpp ${r4d}/r4d_hsimd.cpp ${r4d_simd_objects}
   HIP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/had_quant_act_fp8.hip" ${moe_unit} "${CMAKE_CURRENT_SOURCE_DIR}/w4_gemv_row.hip"
-              ${r4d}/r4d_keyed.hip ${r4d_rw}/r4d_gemm_i8a8.hip
+              ${r4d}/r4d_keyed.hip ${r4d_rw}/r4d_gemm_i8a8.hip ${CMAKE_CURRENT_BINARY_DIR}/packed_qkv.hip
   GPU_TARGETS gfx1201
   INCLUDES    ${CMAKE_CURRENT_SOURCE_DIR} ${r4d} ${RADIANCE_SRC}/libquant ${RADIANCE_SRC}/kernelcommon ${CMAKE_CURRENT_SOURCE_DIR}/../../shim)   # the gfx11 instruction stand-ins (bc_gfx11_i8.h)
 target_include_directories(libr4d-bc PRIVATE ${RADIANCE_SRC}/abi)

@@ -264,7 +264,8 @@ Schema:
 - `memory`: host_pool_mib, host_kv_mib,
   helper_budgets_mib (in helper order)
 - `handoff`: shm, max_rows, small_rows, small_lanes (up to four ascending
-  pre-queued row counts, instead of small_rows; unstated, one lane), moe_down_tile,
+  pre-queued row counts, instead of small_rows; unstated, one lane), moe_down_tile (no
+  longer used, accepted for stored manifests),
   skip_owned, heat, histogram, histogram_period_s, placement; these are
   the launcher's COMMON mailbox settings, not WorkerConfig fields
 - `helper`: **exactly** the ten WorkerConfig fields: count, index,

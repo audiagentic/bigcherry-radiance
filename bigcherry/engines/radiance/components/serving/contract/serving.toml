@@ -220,7 +220,7 @@ key = "handoff.moe_down_tile"
 value_kind = "integer"
 value_minimum = 0
 value_maximum = 2
-doc = "Chosen MoE downprojection tile mode, measured with correctness and speed A/Bs."
+doc = "No longer used, accepted for stored manifests."
 
 [[calibration_key]]
 key = "handoff.histogram_period_s"
@@ -388,7 +388,7 @@ doc = "Use half-precision activations."
 path = "$defs/helperCommon/kernels/moe_form"
 kind = "int_enum"
 values = [0, 1, 2]
-doc = "MoE kernel form (0, 1 or 2)."
+doc = "No longer used, accepted for stored manifests (0, 1 or 2)."
 
 [[field]]
 path = "$defs/helperCommon/kernels/vecio"
@@ -1452,7 +1452,7 @@ doc = "Handoff kernel selection."
 path = "/spec/handoff/kernels/moe_down_tile"
 kind = "int_enum"
 values = [0, 1, 2]
-doc = "MoE down-projection tile mode (0, 1 or 2)."
+doc = "No longer used, accepted for stored manifests (0, 1 or 2)."
 
 [[field]]
 path = "/spec/processes"

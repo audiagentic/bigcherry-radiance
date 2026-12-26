@@ -1484,9 +1484,11 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
         throw std::runtime_error("missing required key: engine.tp_wire (a multi-card engine needs its all-reduce transport)");
     const auto max_rows = value_at(values, "handoff.max_rows").get<uint64_t>();
     const auto small = value_at(values, "handoff.small_rows").get<uint64_t>();
-    if (small > max_rows)
-        throw std::runtime_error("handoff: require small_rows <= max_rows");
-    if (exists(values, "handoff.small_lanes")) {
+    // A stated ladder replaces small_rows (worker_footprint.h small_classes), so only the single lane is held to max_rows.
+    if (!exists(values, "handoff.small_lanes")) {
+        if (small > max_rows)
+            throw std::runtime_error("handoff: require small_rows <= max_rows");
+    } else {
         const std::string by = provenance.at("handoff.small_rows").at("origin").get<std::string>();
         if (by != "schema-default" && by != "derived")
             throw std::runtime_error("handoff: state small_lanes or small_rows, not both (small_rows is set by " + by + ")");

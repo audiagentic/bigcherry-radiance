@@ -1,0 +1,16 @@
+# 392-byte slots start on eight-byte boundaries, including odd tokens.
+@@ find 1
+#include <hip/hip_runtime.h>
+@@ replace
+#include <hip/hip_runtime.h>
+static __device__ __forceinline__ uint4 packed_key128_gfx11_bc(const void* p) {
+    uint4 v;
+    __builtin_memcpy(&v, __builtin_assume_aligned(p, 8), sizeof v);
+    return v;
+}
+@@ end
+@@ find 1
+                        kreg[p * (KEL / 8) + q] = *(const uint4*)(g + 8 * q);
+@@ replace
+                        kreg[p * (KEL / 8) + q] = packed_key128_gfx11_bc(g + 8 * q);
+@@ end

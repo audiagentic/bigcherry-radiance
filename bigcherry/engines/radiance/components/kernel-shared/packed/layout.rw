@@ -3,7 +3,7 @@
 @@ find 1
     constexpr int V4    = ((OPT & O_V4) && !KVP) ? 1 : 0;
 @@ replace
-    static_assert(KVP == 2 && HEAD_DIM == 256 && BS == 4 && !(OPT & (O_KVI8 | O_I4R | O_R6)));
+    static_assert(KVP == 2 && ((HEAD_DIM == 256 && BS == 4) || (HEAD_DIM == 128 && BS == 16)) && !(OPT & (O_KVI8 | O_I4R | O_R6)));
     constexpr int V4 = 1;
 @@ end
 @@ find 1

@@ -362,6 +362,7 @@ Result<S10Inputs> s10_inputs(const Manifest &m, const bc::serving::Resolved &r, 
     s.live_policy_requested = live;
     // The worker's lanes are sized for the resolver's max_rows (worker_footprint.h): that is its dispatch capacity.
     s.dispatch_row_capacity = setting(r, "handoff.max_rows").value;
+    s.small_ladder = m.spec.processes.helper_common && !m.spec.processes.helper_common->lanes.small_lanes.empty();
     for (const char *key : {"handoff.max_rows", "handoff.small_rows",
                             "handoff.moe_down_tile", "handoff.histogram_period_s"})
       s.settings[key] = setting(r, key);

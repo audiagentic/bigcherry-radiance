@@ -14,8 +14,6 @@ LIBR3D_BC_1 {
         rad_plugin_freed;
         bc_r4d_configure_helper;
         bc_r4d_helper_config;
-        r4d_moe_gemm_pin_prefill;
-        r4d_moe_gemm_pin_down_tile;
     local:
         *;
 };

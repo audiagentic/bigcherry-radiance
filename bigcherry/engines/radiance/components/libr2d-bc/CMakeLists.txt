@@ -29,7 +29,7 @@ endif()
 set(moe_unit ${CMAKE_CURRENT_BINARY_DIR}/units/moe_unit.hip)
 # The unit defines the form and down-tile pins the remote-MoE helper resolves (r3_moe_worker, moe_remote_gpu.h); this library builds hidden, so the declarations ahead of
 # the include give them default visibility (libr3d-bc does the same for its wrapper).
-file(GENERATE OUTPUT ${moe_unit} CONTENT "extern \"C\" __attribute__((visibility(\"default\"))) void r4d_moe_gemm_pin_prefill(int);\nextern \"C\" __attribute__((visibility(\"default\"))) void r4d_moe_gemm_pin_down_tile(int);\n#include <r4d_moe.hip>\n")
+file(GENERATE OUTPUT ${moe_unit} CONTENT "#include <r4d_moe.hip>\n")
 set_source_files_properties(${moe_unit} PROPERTIES COMPILE_OPTIONS "-include;r3_compat.h;${moe_flags}")
 # The host side of the unit's rows: libr4d's own layout hooks and operand shapes, compiled from RADIANCE_SRC (its CPU SIMD dispatch objects with them).
 include(${RADIANCE_SRC}/cmake/RadSimdLevels.cmake)

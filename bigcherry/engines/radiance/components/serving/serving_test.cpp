@@ -382,6 +382,13 @@ void type_range_required(Fixture& t) {
             Options both = two;
             both.sets.push_back("handoff.small_rows=6");
             fail(both, t.facts, "not both");
+            // A ladder within a short large lane: the unused small_rows default (8) does not refuse it.
+            Options narrow = standard;
+            narrow.sets.push_back("handoff.prequeue=off");
+            narrow.sets.push_back("handoff.max_rows=4");
+            fail(narrow, t.facts, "small_rows <= max_rows");
+            narrow.sets.push_back("handoff.small_lanes=[1, 4]");
+            assert(tresolve(narrow, t.facts).values.at("handoff").at("max_rows") == 4);
             // RUM57: live moves are off unless the config turns them on.
             assert(!sv::live_moves_on(eight));
             Options moving = standard;

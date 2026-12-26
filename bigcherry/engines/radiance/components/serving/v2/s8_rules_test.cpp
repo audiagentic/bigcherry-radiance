@@ -360,6 +360,14 @@ int main() {
   assert(solved && solved.value().transport->max_rows == 256 &&
          solved.value().transport->small_rows == 6 &&
          solved.value().kernels->moe_down_tile == 2);
+  // small_rows above max_rows is refused for the single lane; a stated ladder replaces small_rows.
+  auto narrow = calibrated;
+  narrow[1].value = 4;
+  narrow[1].measured_candidates = {4, 512};
+  changed = fixture_input;
+  assert(!s8::resolve_s8(changed, narrow, now));
+  changed.small_ladder = true;
+  assert(s8::resolve_s8(changed, narrow, now));
   changed = fixture_input;
   changed.resource_inputs.host_pool_margin_calibration.mib = 4;
   bad_cal = calibrated;

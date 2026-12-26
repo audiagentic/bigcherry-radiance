@@ -117,7 +117,7 @@ The specification is `docs/design/serving-manifest-v2/spec.md`; every value belo
 | `/spec/handoff/telemetry/histogram_file` | string, length ≥ 1 or null | yes | policy |  | Live expert histogram file; null disables it. |
 | `/spec/handoff/telemetry/period_s` | `uint` | yes | policy |  | Histogram period, seconds. |
 | `/spec/handoff/kernels` | object `HandoffKernels` | yes | derived |  | Handoff kernel selection. |
-| `/spec/handoff/kernels/moe_down_tile` | one of `0`, `1`, `2` | yes | derived |  | MoE down-projection tile mode (0, 1 or 2). |
+| `/spec/handoff/kernels/moe_down_tile` | one of `0`, `1`, `2` | yes | derived |  | No longer used, accepted for stored manifests (0, 1 or 2). |
 | `/spec/processes` | object `Processes` | yes |  |  | Per-process settings. |
 | `/spec/processes/engine` | object `EngineProcess` | yes | derived |  | Engine process settings. |
 | `/spec/processes/engine/device` | object `EngineDevice` | yes | derived |  | Engine GPUs. |
@@ -421,7 +421,7 @@ The seven helper concern groups (spec §2.1). C++ `HelperCommon`.
 | `$defs/helperCommon/kernels/native` | boolean | yes | policy |  | Use native kernels. |
 | `$defs/helperCommon/kernels/fp16` | boolean | yes | policy |  | Use fp16 kernels. |
 | `$defs/helperCommon/kernels/ahalf` | boolean | yes | policy |  | Use half-precision activations. |
-| `$defs/helperCommon/kernels/moe_form` | one of `0`, `1`, `2` | yes | policy |  | MoE kernel form (0, 1 or 2). |
+| `$defs/helperCommon/kernels/moe_form` | one of `0`, `1`, `2` | yes | policy |  | No longer used, accepted for stored manifests (0, 1 or 2). |
 | `$defs/helperCommon/kernels/vecio` | boolean | yes | policy |  | Vectorized I/O. |
 | `$defs/helperCommon/kernels/sparse_act` | boolean | yes | policy |  | Sparse activations. |
 
@@ -513,7 +513,7 @@ Nonempty role override of power settings. Every member of `powerSettings`, each 
 | `host_ledger_margin.mib` | `uint` | Host memory the host ledger leaves unplanned beyond the reserve, for what the host loses between the manifest being written and the engine's own host-room check, MiB (amendment 11). |
 | `handoff.max_rows` | `positive` | Largest transport batch size, qualified against engine dispatch capacity and row-batch A/Bs. |
 | `handoff.small_rows` | `positive` | Small lane threshold, measured with workload-matched row shape A/Bs. |
-| `handoff.moe_down_tile` | integer 0..2 | Chosen MoE downprojection tile mode, measured with correctness and speed A/Bs. |
+| `handoff.moe_down_tile` | integer 0..2 | No longer used, accepted for stored manifests. |
 | `handoff.histogram_period_s` | `positive` | Histogram sample period, measured with coverage/overhead and heat-age evidence. |
 | `handoff.live_cadence_ns` | `positive` | Placement cadence, measured against histogram period, migration cost and settle windows. |
 

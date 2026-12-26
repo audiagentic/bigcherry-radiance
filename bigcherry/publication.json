@@ -1,7 +1,7 @@
 {
-  "bundle_name": "bigcherryrad-598de303cf71096ecb766693703e0e63.tar.gz",
-  "bundle_sha256": "9f3fea2b5c6fd46e97197f784547e9bcbf416a65ed3c65d9ff65bf4b0c3ec9cf",
-  "commit": "958ccde5d8720535997356ce5bf870e1d8d28977",
+  "bundle_name": "bigcherryrad-c144ee4888da2c5779e437f863739f7c.tar.gz",
+  "bundle_sha256": "f54b651c328dceb531cd21c88640f5b0176bc340e646f058b1f691adedb13480",
+  "commit": "610c0923ba9b9836b669981faad37d66584d5397",
   "patches": [
     {
       "digest": "3c7622a92d5dbc1dc0baf45a119ecb7d8fdcb0bbf2c703953cf95c802648d996",
@@ -184,7 +184,7 @@
       "id": "rad0125_nck05_ownership"
     },
     {
-      "digest": "8d1b6b9e3a15d8825b177b6589e71dd07abbfc5abdc5ef9a59bebe100213d987",
+      "digest": "f36727e0cbcfbb4ce92e4dee3a1dfc3d340610ca496b0e02a3fdba24bf452b47",
       "id": "rad0126_nck06_nemochonk"
     },
     {
@@ -222,10 +222,14 @@
     {
       "digest": "a2f17436b84206f787cb3335fd36a887c236fb2378336e4436c619261a45db8a",
       "id": "rad0143_rsc61_kv_on_step"
+    },
+    {
+      "digest": "c21d373fa995629b71306456b8c103eab9d29038e53ae8287db2947b709010a8",
+      "id": "rad0144_rsc53_experts_first"
     }
   ],
-  "release": "bc-radiance-2130.3.0",
-  "source_tree_oid": "8a4717fad152ae7a178b8df0979d073fe1cda1a4",
+  "release": "bc-radiance-2130.4.0",
+  "source_tree_oid": "fdc3e037be7ce51b8e1b0c1c866a2ca8330afbf6",
   "upstream": "v2.13.0",
   "upstream_commit": "fdf733d9307ee462d1ac270973b7b7c18fde8609"
 }

@@ -139,6 +139,12 @@ models:
   nemochonk: {expert-split: '164,164,184'}
 ```
 
+## Paired expert down projection
+
+Two adjacent rows for the same expert share weight reads on compatible XTX cards.
+
+On by itself; there is no key.
+
 ## Helper cards for experts
 
 Extra cards hold and compute experts that do not fit on the engine cards.

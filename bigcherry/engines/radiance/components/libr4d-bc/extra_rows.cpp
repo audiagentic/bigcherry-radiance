@@ -7,6 +7,7 @@
 
 int bc_iqr_row_count();                  // kernel-shared/iqr/iqr_rows.cpp
 const RadKernelInfo* bc_iqr_row_at(int);
+extern "C" int bc_packed_qkv_store_h128(const RadArgs* a, RadStream s);     // kernel-shared/packed, generated from libgeneric's unit
 extern "C" int r4d_rad_gemm_i8a8_m16(const RadArgs* a, RadStream s);          // libr4d's int8 GEMM unit, built with native/*.rw
 extern "C" int64_t r4d_rad_gemm_i8a8_m16_scratch(const RadArgs* a);
 namespace bc_w4_gemv { const RadKernelInfo* row(const RadKernelInfo* base); }   // w4_gemv_row.hip
@@ -39,20 +40,30 @@ const RadKernelInfo kIq8rM16Row = {
     r4d_rad_unrelayout_i8_block, nullptr, 0,
 };
 
+/* GLM15: q/k norms, rotary and the packed 16/8 cache store in one launch, at head size 128 (libr3d-bc has the same row for gfx1100). */
+const RadConstraint kQkvStoreH128B16[] = { RAD_CEQ("head_dim", 128), RAD_CIN("dtype", "bf16"), RAD_CGE("block_size", 1), RAD_CIN("kv_dtype", "bf16_i8") };
+const RadKernelInfo kQkvStoreH128B16Row = {
+    "qkv_norm_rope_kv_store_h128_b16i8_bc", "qkv_norm_rope_kv_store", "attn",
+    "q/k norms, rotary and packed 16/8 cache store in one launch", "H128, v_norm 0 or 1; v_from_k refused", "bf16 q/k/v, bf16_i8 cache",
+    RAD_DOMAIN_DEVICE, R4D_PRIO_ONLY, kQkvStoreH128B16, (int)(sizeof(kQkvStoreH128B16) / sizeof(kQkvStoreH128B16[0])), nullptr, 0, nullptr, nullptr, nullptr,
+    bc_packed_qkv_store_h128, nullptr, nullptr, nullptr, r4d_shape_qkv_norm_rope_kv_store, nullptr, nullptr, 0,
+};
+
 }  // namespace
 
-// The rows follow the shared row in the plugin's table: the IQR family, the owned Gemv row over libr4d's moe_gemm_w4a8 (kMoeW4Base), the IQ8R GEMM.
-int bc_extra_row_count() { return bc_iqr_row_count() + 2; }
+// The rows follow the shared row in the plugin's table: the IQR family, the owned Gemv row over libr4d's moe_gemm_w4a8 (kMoeW4Base), the IQ8R GEMM, the packed store.
+int bc_extra_row_count() { return bc_iqr_row_count() + 3; }
 const RadKernelInfo* bc_extra_row_at(int i) {
     if (i < 0) return nullptr;
     if (i < bc_iqr_row_count()) return bc_iqr_row_at(i);
     if (i == bc_iqr_row_count()) return bc_w4_gemv::row(&kMoeW4Base);
-    return i == bc_iqr_row_count() + 1 ? &kIq8rM16Row : nullptr;
+    if (i == bc_iqr_row_count() + 1) return &kIq8rM16Row;
+    return i == bc_iqr_row_count() + 2 ? &kQkvStoreH128B16Row : nullptr;
 }
 // The IQR rows keep the overlay's answers (concurrent 0, chain 0). The Gemv row and the IQ8R GEMM answer libr4d's for the rows they stand in front of
 // (r4d_rows.cpp: concurrent 1, chain 2).
 int bc_extra_row_concurrent(int i) { return i >= bc_iqr_row_count() ? 1 : 0; }
 int bc_extra_row_chain(int i) { return i >= bc_iqr_row_count() ? 2 : 0; }
-// The Gemv row's op, moe_gemm_q: libr4d declares the same schema (both come from Radiance's builder), which the loader accepts as a re-declaration.
-int bc_extra_op_count() { return 1; }
-const char* bc_extra_op_at(int i) { return i == 0 ? "moe_gemm_q" : nullptr; }
+// The Gemv row's op, moe_gemm_q, and the fused store's: libr4d declares the same schema (both come from Radiance's builder), which the loader accepts as a re-declaration.
+int bc_extra_op_count() { return 2; }
+const char* bc_extra_op_at(int i) { return i == 0 ? "moe_gemm_q" : i == 1 ? "qkv_norm_rope_kv_store" : nullptr; }
