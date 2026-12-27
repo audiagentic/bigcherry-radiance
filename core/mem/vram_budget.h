@@ -210,22 +210,85 @@ int vram_budget_resolve(Config& cfg, const std::vector<VramFacts>& per_rank, Vra
  * two programs before resolving one (Engine::plan's table placement). */
 int vram_budget_trial(const Config& cfg, const std::vector<VramFacts>& per_rank, VramBudget* out);
 
-/* BC_RSC53: experts first. `all` is one card's every expert with the mover's spare slots, `least` the smallest cache
- * that will do (negative: it could not be sized). When both fit a card's elastic memory, the split keeps all experts on
- * the cards and `least` is only the cache's minimum, so the cache takes the rest. When they do not, nothing is lent in
- * the plan: the experts come first and the cache keeps its one session. 2 MiB: weights and cache round separately. */
-inline void vram_experts_first(const Config& cfg, int64_t all, int64_t least, std::vector<VramFacts>* facts) {
-    VramBudget trial;
-    if (vram_budget_trial(cfg, *facts, &trial) != RAD_OK) return;
-    const bool fit = least >= 0 && all <= trial.elastic && least <= trial.elastic - all - (int64_t{2} << 20);
-    for (VramFacts& f : *facts) {
-        if (fit) {
-            f.expert_floor = all;
-            f.kv_one = least;
-        } else {
-            f.lends = false;
-        }
+/* BC_RSC53: experts first, one rule for equal and unequal ranks. all[i]: rank i's every expert with the
+ * mover's spare slots; least[i]: the smallest cache that will do there (negative: it could not be sized). 2 MiB:
+ * weights and cache round separately. `per_rank` says whether the step that sizes each rank alone may run.
+ *
+ * Experts and cache cost equal on all ranks: the joint trial of the common split decides, and the facts make that
+ * split keep all experts (the cache takes the rest) or, when they do not fit, lend nothing (one session).
+ *
+ * Ranks that differ, where per_rank allows: each rank is judged by its own facts and its own card. Fit on all: the
+ * facts stay, and the rule names the count every rank pages beside all its experts (tokens_in(rank, pool_mib), at
+ * most `most`) with each rank's weights and cache pool. Not fit: nothing is lent anywhere.
+ *
+ * Ranks that differ without per_rank: equal experts take the joint trial, unequal experts are left alone. */
+struct VramExpertsFirst {
+    bool    fit = false;
+    bool    per_rank = false;            /* tokens and the pools below are for the per-rank step */
+    int64_t tokens = 0;
+    std::vector<int64_t> weights_mib, pool_mib;
+};
+template <class TokensIn>
+inline VramExpertsFirst vram_experts_first(const Config& cfg, const std::vector<int64_t>& all,
+                                           const std::vector<int64_t>& least, int64_t most, bool per_rank,
+                                           TokensIn tokens_in, std::vector<VramFacts>* facts) {
+    constexpr int64_t MiB = int64_t{1} << 20;
+    VramExpertsFirst r;
+    const size_t n = facts->size();
+    if (!n || all.size() != n || least.size() != n) return r;
+    bool same_experts = true, same_cache = true;
+    int64_t all_max = 0, least_max = 0;
+    for (size_t i = 0; i < n; ++i) {
+        same_experts = same_experts && all[i] == all[0];
+        same_cache = same_cache && (*facts)[i].kv_ceiling == (*facts)[0].kv_ceiling &&
+                     (*facts)[i].kv_fixed == (*facts)[0].kv_fixed;
+        all_max = std::max(all_max, all[i]);
+        least_max = least[i] < 0 || least_max < 0 ? -1 : std::max(least_max, least[i]);
     }
+    const auto holds = [](const VramBudget& b, int64_t a, int64_t l) {
+        return l >= 0 && a <= b.elastic && l <= b.elastic - a - 2 * (int64_t{1} << 20);
+    };
+    if ((same_experts && same_cache) || !per_rank) {
+        if (!same_experts) return r;
+        VramBudget trial;
+        if (vram_budget_trial(cfg, *facts, &trial) != RAD_OK) return r;
+        r.fit = holds(trial, all_max, least_max);
+        for (VramFacts& f : *facts) {
+            if (r.fit) {
+                f.expert_floor = all_max;
+                f.kv_one = least_max;
+            } else {
+                f.lends = false;
+            }
+        }
+        return r;
+    }
+    int64_t tokens = most;
+    std::vector<int64_t> weights(n), pools(n);
+    bool fit = true;
+    for (size_t i = 0; i < n; ++i) {
+        const VramFacts& f = (*facts)[i];
+        Config c = cfg;
+        if (i < c.devices.size()) c.devices = { cfg.devices[i] }; /* that card's own named headroom */
+        VramBudget b;
+        if (vram_budget_trial(c, { f }, &b) != RAD_OK) return r;
+        if (!holds(b, all[i], least[i])) {
+            fit = false;
+            continue;
+        }
+        weights[i] = (b.statics + all[i] + MiB - 1) / MiB;
+        pools[i] = b.claimable / MiB - weights[i];
+        tokens = std::min<int64_t>(tokens, tokens_in(i, pools[i]));
+    }
+    if (!fit) {
+        for (VramFacts& f : *facts) f.lends = false;
+        return r;
+    }
+    r.fit = r.per_rank = true;
+    r.tokens = tokens;
+    r.weights_mib = std::move(weights);
+    r.pool_mib = std::move(pools);
+    return r;
 }
 
 /* Bytes a card must give this program, as vram_budget_resolve charges them: `need` holds the fixed

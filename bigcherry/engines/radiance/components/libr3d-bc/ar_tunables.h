@@ -29,6 +29,7 @@ const int64_t kArTsPiecesMin[] = { 0, 524288, 1048576, 2097152, 4194304, 8388608
 const RadTunable tAr[] = {
   /* BC_VTP36_TS3P_AXES_AR (rad0032): read by the three-rank exact two-shot only */
   /* BC_VTP36_TS3O_AXIS_AR (rad0033) */
+  { "ts_coded_min", kArTsPiecesMin, (int)(sizeof(kArTsPiecesMin) / sizeof(kArTsPiecesMin[0])), 0, "three-rank exact host BF16: minimum elements for coded duplex exchange, 0 disables" },
   { "ts_once", kArTsDuplex, (int)(sizeof(kArTsDuplex) / sizeof(kArTsDuplex[0])), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, (int)(sizeof(kArTsPieces) / sizeof(kArTsPieces[0])), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
   { "ts_pieces_low", kArTsPiecesLow, (int)(sizeof(kArTsPiecesLow) / sizeof(kArTsPiecesLow[0])), 1, "three-rank exact two-shot: pieces per block below the piece floor" },
@@ -46,6 +47,7 @@ const RadTunable tAr[] = {
 const RadTunable tArLane[] = {
   /* BC_VTP36_TS3P_AXES_LANE (rad0032): read by the three-rank exact two-shot only */
   /* BC_VTP36_TS3O_AXIS_LANE (rad0033) */
+  { "ts_coded_min", kArTsPiecesMin, (int)(sizeof(kArTsPiecesMin) / sizeof(kArTsPiecesMin[0])), 0, "three-rank exact host BF16: minimum elements for coded duplex exchange, 0 disables" },
   { "ts_once", kArTsDuplex, (int)(sizeof(kArTsDuplex) / sizeof(kArTsDuplex[0])), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, (int)(sizeof(kArTsPieces) / sizeof(kArTsPieces[0])), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
   { "ts_pieces_low", kArTsPiecesLow, (int)(sizeof(kArTsPiecesLow) / sizeof(kArTsPiecesLow[0])), 1, "three-rank exact two-shot: pieces per block below the piece floor" },

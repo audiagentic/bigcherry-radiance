@@ -1,5 +1,6 @@
 #include "config_loader.h"
 
+#include <regex>
 #include <algorithm>
 #include <cstdlib>
 #include <sstream>
@@ -32,10 +33,26 @@ std::filesystem::path config_yaml_for(const std::string& name, const std::vector
     return {};
 }
 
-std::filesystem::path config_yaml_for(const std::string& name, const std::vector<std::filesystem::path>& given,
-                                      const std::filesystem::path& bundled) {
-    if (const fs::path found = config_yaml_for(name, given); !found.empty() || bundled.empty()) return found;
-    return config_yaml_for(name, {bundled});
+std::string check_min_release(const std::string& layout, const std::optional<std::string>& need,
+                              const fs::path& radiance_home) {
+    if (!need) return {};
+    const fs::path prefix = radiance_home.parent_path();
+    static const std::regex tag(R"(bc-radiance-([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9}))"),
+        version(R"(([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9}))");
+    const std::string dir = prefix.filename().string();
+    std::smatch have, want;
+    if (prefix.parent_path().filename() != "releases" || !std::regex_match(dir, have, tag))
+        return "layout " + layout + " needs release " + *need + " or newer; this build is no release, so it is not checked";
+    if (!std::regex_match(*need, want, version))
+        throw std::runtime_error("layout " + layout + ": min-release is not a version: " + *need);
+    for (int i = 1; i <= 3; ++i) {
+        const auto h = std::stoul(have[i].str()), w = std::stoul(want[i].str());
+        if (h > w) return {};
+        if (h < w)
+            throw std::runtime_error("layout " + layout + " needs release " + *need + " or newer; this is " +
+                                     have[1].str() + "." + have[2].str() + "." + have[3].str());
+    }
+    return {};
 }
 
 Json config_as_layout(const Json& c, const fs::path& model_root, const fs::path& heat_source) {
@@ -91,7 +108,7 @@ Json config_as_layout(const Json& c, const fs::path& model_root, const fs::path&
 
 // An inspected config (its native YAML, parsed by the engine) as the same effective table a catalogue entry gave, so one
 // builder (config_as_layout) and the resolver's own checks serve both. `@layouts/heat/...` resolves against the YAML's
-// file, whose directory is the bundle's configs/.
+// file; heat/ is beside its folder.
 Json inspected_as_layout(const InspectedConfig& c, const fs::path& model_root) {
     const XBigcherry& x = c.x;
     Json effective = Json::object();

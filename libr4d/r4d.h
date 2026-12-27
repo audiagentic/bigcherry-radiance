@@ -547,6 +547,8 @@ extern "C" void r4d_ar_twoshot_8rank_exact_c(
     long timeline, long form, long chain);
 int r4d_ar_twoshot_8rank_coded_ok(long n_elem, long dtype, const int* shard_weights,
                                   long slot_stride16);
+void r4d_ar_coded3(const long*, const long*, long, long, long, long, long, long, long, long,
+                   long, long, long, long, const int*);
 void r4d_ar_twoshot_8rank_exact_coded(const long* peer_scratch, const long* peer_flags,
                                       long my_scratch, long my_flags, long seq_ctrs,
                                       long slot_stride16, long inp, long out, long n_elem,

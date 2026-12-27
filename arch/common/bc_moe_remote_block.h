@@ -209,7 +209,7 @@ struct BcMoeRemote {
         }
         if (!publish || !publish_fused || !add || !inject) {
             std::fprintf(stderr, "radiance: MoE remote hand-off is on but its mailbox ops are not declared at layer "
-                         "%d (publish %d/%d merge %d inject %d; q %d s %d rot %d); is libr3moe loaded?\n", layer,
+                         "%d (publish %d/%d merge %d inject %d; q %d s %d rot %d); is the mailbox library of every engine card in server.kernels?\n", layer,
                          publish != 0, publish_fused != 0, add != 0, inject != 0, aq != 0, as != 0, (int)c.expert_rot);
             return RAD_E_INVAL;
         }

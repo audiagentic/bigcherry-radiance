@@ -23,8 +23,6 @@ extern "C" int r3_moe_wait_drained(uint64_t hook, const R3MoeDrainSnapshot* snap
 extern "C" int r3_moe_all_ranks_consumed(uint64_t hook, const R3MoeDrainSnapshot* snapshot);
 extern "C" int r3_moe_reopen_admission(uint64_t hook, uint32_t epoch, uint32_t generation_slot);
 
-extern "C" int r3_moe_mailbox_schema_count(void);
-
 /* Transition-only API: asynchronous upload on a rank-private stream; event
  * query does not synchronize serving. Live coordinator wiring is later work. */
 extern "C" int r3_moe_owner_generation_upload(uint64_t hook, int rank, uint32_t slot, uint64_t epoch, uint64_t digest);

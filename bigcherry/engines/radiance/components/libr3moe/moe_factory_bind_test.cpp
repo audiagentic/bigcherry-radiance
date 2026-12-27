@@ -1,4 +1,4 @@
-// The engine's explicit factory bind against the REAL built libr3moe (RUM06 S1): load the plugin library, resolve
+// The engine's explicit factory bind against the REAL built mailbox libraries (RUM06 S1): load each, resolve
 // bc_moe_remote_plugin_open on its own handle (what Registry::plugin(...)->handle is), and open generations through the
 // engine's actual generation code (core/place/bc_moe_remote.cpp of the patched tree). Host-only: no helper process runs,
 // so the plugin refuses the open (no shared segment) -- which must leave nothing bound and nothing mapped. A successful
@@ -29,10 +29,7 @@ extern "C" int bc_serving_remote_settings(int64_t* rows, uint32_t* skip, uint32_
     return 0;
 }
 
-int main(int argc, char** argv) {
-    if (argc != 2) return 2;
-    void* plugin = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-    if (!plugin) { std::fprintf(stderr, "dlopen: %s\n", dlerror()); return 3; }
+static void check(void* plugin) {
     // The library is a plugin the loader accepts, and exports the factory the engine looks for.
     assert(dlsym(plugin, "rad_plugin_info") && dlsym(plugin, "rad_plugin_abi_version"));
     assert(dlsym(plugin, BC_MOE_REMOTE_OPEN_SYMBOL));
@@ -89,7 +86,19 @@ int main(int argc, char** argv) {
     BcMoeRemoteGeneration* g = nullptr;
     assert(bc_moe_remote_open(other, 4, 2, 5, &g) == BC_MOE_REMOTE_ABSENT && !g);
     dlclose(other);
+}
+
+int main(int argc, char** argv) {
+    if (argc != 3) return 2;
+    void* plugins[2] = {};
+    for (int i = 0; i < 2; ++i) {
+        plugins[i] = dlopen(argv[i + 1], RTLD_NOW | RTLD_LOCAL);
+        if (!plugins[i]) { std::fprintf(stderr, "dlopen: %s\n", dlerror()); return 3; }
+    }
+    // One host library a process: both handles reach the same factory, so mixed engine cards share one ledger.
+    assert(dlsym(plugins[0], BC_MOE_REMOTE_OPEN_SYMBOL) == dlsym(plugins[1], BC_MOE_REMOTE_OPEN_SYMBOL));
+    for (void* plugin : plugins) check(plugin);
     // Unloading a plugin that never opened a generation is clean.
-    assert(dlclose(plugin) == 0);
+    for (void* plugin : plugins) assert(dlclose(plugin) == 0);
     return 0;
 }

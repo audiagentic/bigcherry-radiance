@@ -234,10 +234,8 @@ std::set<std::string> file_map(const Json& manifest, const Json& record) {
     };
     require(std::includes(names.begin(), names.end(), must_have.begin(), must_have.end()),
             ErrorCode::invalid_install, "required native runtime member missing");
-    // A release needs a config of its own recorded set, not a particular name from this build: the released set is the
-    // configs directory the packer read (tools/bigcherry/release/runtime_assets.py), not a list kept here.
-    require(std::ranges::any_of(names, [](const std::string& name) { return is_config_profile(name); }),
-            ErrorCode::invalid_install, "required native runtime config missing");
+    // A release carries no layout and no heat file (RSC52); the packer refuses one (tools/bigcherry/release/
+    // runtime_assets.py). Their members stay accepted here because a release from before that is still installed.
     require(names.size() <= kMaxFiles, ErrorCode::invalid_install, "too many runtime files");
     require(record["file_names"] == sorted, ErrorCode::wrong_identity,
             "receipt file_names differs from manifest");

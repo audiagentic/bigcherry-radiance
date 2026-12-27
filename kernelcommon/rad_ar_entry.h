@@ -82,7 +82,43 @@ static int rad_ar_caught(const char* who, const char* what, int code = RAD_E_DEV
 #endif
 namespace {
 
+// GLM15 6c. All quantities are BF16 elements except the explicitly named bytes.
+// For 64/64/0 the two nonempty shards must each contain whole 256-element
+// waves. Other sizes keep the plain split, including odd numbers of waves.
+struct BcCoded3 {
+    long long minimum = 0;
+    long long plain_bytes = 0;
+
+    // Serial and overlapping ops share the slot and sequence words. Check
+    // each declaration even on cache hits. The second barrier protects
+    // slower readers from the next declaration.
+    template<class Barrier>
+    static bool agree(bool (&lanes)[3], int rank, bool overlap, Barrier meet) {
+        lanes[rank] = overlap;
+        if (!meet()) return false;
+        const bool same = lanes[0] == lanes[1] && lanes[1] == lanes[2];
+        return meet() && same;
+    }
+
+    bool eligible(long long elements, const int* weights, int limit, bool overlap) const {
+        return minimum > 0 && !overlap && elements >= minimum && elements % 512 == 0 &&
+               limit >= 4 && weights && weights[0] == 64 && weights[1] == 64 && weights[2] == 0;
+    }
+
+    // Use the largest eligible shard, in 16-byte words. Both regions have
+    // room for a raw shadow. Bound the 32-bit device offsets and six slots.
+    long bytes(long long elements) const {
+        if (!minimum || elements < minimum) return 0;
+        if (elements > 0x7fffffffLL) return -1;
+        const long shard = (long)(elements / 512) * 32;
+        const long shadow = (12 * shard + shard / 8 + 15) & ~15L;
+        return 2 * ((shadow + 16 * shard + 255) & ~255L);
+    }
+};
+
 struct Rendezvous {
+    long long coded3_contract[3][9] = {};
+    bool coded3_lanes[3] = {};
     std::mutex              m;
     std::condition_variable cv;
     uint32_t arrived_mask = 0;
@@ -205,6 +241,7 @@ struct ArInst {
 #endif
     long peer_scratch[RAD_AR_SYM(MAX_PEERS)] = { 0 };
     long peer_flags  [RAD_AR_SYM(MAX_PEERS)] = { 0 };
+    BcCoded3 coded3;
     long slot_bytes = 0;      /* per-slot capacity, 16-byte aligned                  */
     long slot16     = 0;      /* the same in 16-byte words                           */
     long max_numel  = 0;      /* the declared bound the sizing was computed from     */
@@ -625,6 +662,13 @@ int build(ArInst* in, int rank, int world, long long max_numel, int dtype_code, 
 #endif
     }
 
+    in->coded3.plain_bytes = in->slot_bytes;
+    const long coded_bytes = in->coded3.bytes(cap_numel);
+    if (coded_bytes < 0) return RAD_E_SHAPE;
+    if (coded_bytes > in->slot_bytes) {
+        in->slot_bytes = coded_bytes;
+        in->slot16 = coded_bytes / 16;
+    }
     int maxb = 0, nb_design = 0, max_peers = 0;
     if (world == 2) {
         maxb = RAD_AR_FN(ar_max_blocks)();
@@ -764,6 +808,11 @@ int build(ArInst* in, int rank, int world, long long max_numel, int dtype_code, 
 #ifdef RAD_AR_BC_SHARED_rad0017 /* BC_VTP14_N3_PUBLISH */
         if (const int rc_ = bc_ar_before_publish(rv, in, dev, free_allocs)) return rc_;
 #endif
+        if (world == 3) {
+            const long long descriptor[] = {in->coded3.minimum, in->slot_bytes, in->coded3.plain_bytes,
+                in->nb_cap, in->shard_wd_ok, in->shard_wd[0], in->shard_wd[1], in->shard_wd[2], in->window};
+            std::memcpy(rv.coded3_contract[rank], descriptor, sizeof descriptor);
+        }
         rv.scratch[rank] = sc;
         rv.flags[rank]   = fl;
         rv.seq[rank]     = sq;
@@ -779,6 +828,18 @@ int build(ArInst* in, int rank, int world, long long max_numel, int dtype_code, 
      * rank's own card needs none (the runtime refuses to enable it): r4d_selftest runs eight ranks
      * on one card that way, each on its own stream. */
     RvFailGuard peer_guard(rv, rank, world);
+    if (world == 3) {
+        for (int peer = 1; peer < world; ++peer) {
+            const auto& base = rv.coded3_contract[0];
+            const auto& other = rv.coded3_contract[peer];
+            if ((base[0] || other[0]) && std::memcmp(base, other, sizeof base)) return RAD_E_STATE;
+        }
+    }
+    if (in->coded3.minimum) {
+        const long long pinned = (long long)nslots * in->slot_bytes + (flag_words + 2L * maxb) * 4L + kWakeBytes;
+        std::fprintf(stderr, "[" RAD_AR_TAG "] coded3 rank=%d min=%lld slot_bytes=%ld pinned_bytes=%lld\n",
+                     rank, in->coded3.minimum, in->slot_bytes, pinned);
+    }
     int j = 0;
     for (int r = 0; r < world; ++r) {
         if (r == rank) continue;
@@ -824,7 +885,9 @@ struct CacheKey {
     long long numel;
     int       host;
     int       whole;
+    long long coded_min = 0;
     bool operator==(const CacheKey& o) const {
+        if (coded_min != o.coded_min) return false;
 #if RAD_AR_EXTENDED
         return group == o.group && rank == o.rank && world == o.world && dtype == o.dtype &&
                numel == o.numel && host == o.host && whole == o.whole;
@@ -875,6 +938,7 @@ int acquire(const CacheKey& k, ArInst** out, int row_window = 0, int model_windo
      * rank has one declare thread, so no two builders race for one key. */
     ArInst* in = new (std::nothrow) ArInst();
     if (!in) return RAD_E_NOMEM;
+    in->coded3.minimum = k.coded_min;
 #if RAD_AR_EXTENDED
     int rc = build(in, k.group, k.rank, k.world, k.numel, k.dtype, k.host, k.whole, row_window,
                    model_window);
@@ -902,7 +966,7 @@ int acquire_at_least(const CacheKey& k, ArInst** out, int row_window = 0, int mo
         for (CacheSlot& s : g_cache)
             if (s.key.group == k.group && s.key.rank == k.rank && s.key.world == k.world &&
                 s.key.dtype == k.dtype && s.key.host == k.host && s.key.whole == k.whole &&
-                s.key.numel >= k.numel && s.in) {
+                s.key.coded_min == k.coded_min && s.key.numel >= k.numel && s.in) {
                 ++s.refs;
                 *out = s.in;
                 return RAD_OK;
@@ -974,8 +1038,19 @@ static int ar_init(const RadParam* p, int n_p, int rank, int world, int host, in
     const ArSlotGates g = ar_gates(p, n_p, row_window);
 #if RAD_AR_EXTENDED
     const long long group = pgeti_hi(p, n_p, "tp_group", 0);
-    int rc = acquire(CacheKey{ group, rank, world, dt, numel, host, g.whole }, &in, g.row_window,
+    const long long coded_min = host && world == 3 && dt == 0
+        ? pgeti_hi(p, n_p, "ts_coded_min", 0) : 0;
+    if (coded_min < 0 || (coded_min && numel > 0x7fffffffLL)) return RAD_E_SHAPE;
+    int rc = acquire(CacheKey{ group, rank, world, dt, numel, host, g.whole, coded_min }, &in, g.row_window,
                      g.model_window);
+    if (rc == RAD_OK && coded_min) {
+        auto& rv = rv_for(group);
+        const bool overlap = pgeti_hi(p, n_p, "overlap", 0) != 0;
+        if (!BcCoded3::agree(rv.coded3_lanes, rank, overlap, [&] {
+                return rv_barrier_impl(rv, rank, world) == RAD_OK;
+            })) { release(in); return RAD_E_STATE; }
+    }
+
 #else
     int rc = acquire(CacheKey{ rank, world, dt, numel, host, g.whole }, &in, g.row_window,
                      g.model_window);
@@ -1919,12 +1994,19 @@ static int ts3_exact(const RadArgs* a, RadStream s, bool any_size) {
     /* BC_VTP36_TS3P_DUPLEX (rad0032): under `ts_duplex`, the duplex table where the settled one applies and
      * its shard pair fits the slot. A function of the message size and the instance, the same on every rank. */
     if (weights && c.in->shard_wd_ok && RAD_AR_FN(cfg_ar_ts_duplex)(a) != 0 &&
-        2 * RAD_AR_FN(ar_shard_table)(words16, c.in->world, c.in->shard_wd, off) * 16 <= c.in->slot_bytes)
+        2 * RAD_AR_FN(ar_shard_table)(words16, c.in->world, c.in->shard_wd, off) * 16 <= c.in->coded3.plain_bytes)
         weights = c.in->shard_wd;
     const long sh_max = RAD_AR_FN(ar_shard_table)(words16, c.in->world, weights, off);
     if (2 * sh_max * 16 > c.in->slot_bytes) return RAD_E_SCRATCH;
     const ArInst* in = c.in;
     traffic_twoshot(c.in, c.numel, weights, kTrTwoShot);
+    if (in->coded3.minimum && in->coded3.eligible(c.numel, weights, in->nb_cap,
+            RAD_AR_FN(geti_or)(a, "overlap", 0) != 0)) {
+        RAD_AR_TRY("ar_coded3", RAD_AR_FN(ar_coded3)(in->peer_scratch, in->peer_flags,
+            in->my_scratch, in->my_flags, in->my_seq, in->slot16, c.inp, c.out, c.numel,
+            in->rank, (long)(uintptr_t)s, c.drain, c.acq, c.pub, weights));
+        return RAD_OK;
+    }
     /* BC_VTP36_TS3P_PIECES (rad0032): `ts_pieces` from `ts_pieces_min` elements, by default the instance's
      * piece floor, as the eight-rank row. */
     const long ts_floor = RAD_AR_FN(cfg_ar_ts_pieces_min)(a) > 0 ? RAD_AR_FN(cfg_ar_ts_pieces_min)(a) : (long)in->pieces_min;

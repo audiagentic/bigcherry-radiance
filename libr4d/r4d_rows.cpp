@@ -1697,6 +1697,9 @@ static const RadConstraint cDsaTokenScoreH4[] = { C_GE("M", 1), C_LE("M", 65535)
 static const RadConstraint cDsaTokenSelectNemo[] = { C_GE("M", 1), C_LE("M", 65535),
                                                      C_EQ("topk", 2048), C_EQ("window", 0),
                                                      C_GE("block_size", 1), C_GE("seqs", 1) };
+/* NCK04_CONSTRAINTS */ static const RadConstraint cMqaSparseB16I8[] = {
+    C_GE("M",1), C_LE("M",65535), C_EQ("heads",16), C_EQ("head_dim",256),
+    C_EQ("block_size",16), C_IN("dtype","bf16"), C_IN("kv_dtype","bf16_i8") };
 static const RadConstraint cMqaSparseBf16[] = { C_GE("M", 1), C_LE("M", 65535), C_GE("heads", 1),
                                                 C_LE("heads", 64), C_EQ("head_dim", 256),
                                                 C_GE("block_size", 1), C_IN("dtype", "bf16"),
@@ -2728,6 +2731,7 @@ static const int64_t kArTsPiecesMin[] = { 0, 524288, 1048576, 2097152, 4194304, 
 static const RadTunable tAr[] = {
   /* BC_VTP36_TS3P_AXES_AR (rad0032): read by the three-rank exact two-shot only */
   /* BC_VTP36_TS3O_AXIS_AR (rad0033) */
+  { "ts_coded_min", kArTsPiecesMin, NELEM(kArTsPiecesMin), 0, "three-rank exact host BF16: minimum elements for coded duplex exchange, 0 disables" },
   { "ts_once", kArTsDuplex, NELEM(kArTsDuplex), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, NELEM(kArTsPieces), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
   { "ts_pieces_low", kArTsPiecesLow, NELEM(kArTsPiecesLow), 1, "three-rank exact two-shot: pieces per block below the piece floor" },
@@ -2765,6 +2769,7 @@ static const int64_t kArNblocksLane4[] = { 0, 4, 8, 16, 24 };
 static const RadTunable tArTs4Lane[] = {
   /* BC_VTP36_TS3P_AXES_TS4LANE (rad0032): read by the three-rank exact two-shot only */
   /* BC_VTP36_TS3O_AXIS_TS4LANE (rad0033) */
+  { "ts_coded_min", kArTsPiecesMin, NELEM(kArTsPiecesMin), 0, "three-rank exact host BF16: minimum elements for coded duplex exchange, 0 disables" },
   { "ts_once", kArTsDuplex, NELEM(kArTsDuplex), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, NELEM(kArTsPieces), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
   { "ts_pieces_low", kArTsPiecesLow, NELEM(kArTsPiecesLow), 1, "three-rank exact two-shot: pieces per block below the piece floor" },
@@ -2786,6 +2791,7 @@ static const RadTunable tArTs4Lane[] = {
 static const RadTunable tArLane[] = {
   /* BC_VTP36_TS3P_AXES_LANE (rad0032): read by the three-rank exact two-shot only */
   /* BC_VTP36_TS3O_AXIS_LANE (rad0033) */
+  { "ts_coded_min", kArTsPiecesMin, NELEM(kArTsPiecesMin), 0, "three-rank exact host BF16: minimum elements for coded duplex exchange, 0 disables" },
   { "ts_once", kArTsDuplex, NELEM(kArTsDuplex), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, NELEM(kArTsPieces), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
   { "ts_pieces_low", kArTsPiecesLow, NELEM(kArTsPiecesLow), 1, "three-rank exact two-shot: pieces per block below the piece floor" },
@@ -3379,6 +3385,10 @@ ROW_DEV_NOTUNE("dsa_token_select_nemo_i32", "dsa_token_select", "attn",
     "topk 2048, window 0, block_size>=1; causal remote union window",
     "f32 scores, i32 tables & positions, i32 slots & length",
     R4D_PRIO_ONLY + 1, cDsaTokenSelectNemo, r4d_rad_dsa_token_select_nemo, r4d_rad_dsa_token_select_nemo_scratch, nullptr, nullptr, r4d_shape_dsa_token_select),
+/* NCK04_REGISTER */ ROW_DEV_NOTUNE("mqa_attn_sparse_h256_b16i8", "mqa_attn_sparse", "attn",
+    "Nano sparse MQA, BF16 keys and group-scaled INT8 values", "H256, 16 heads, page 16",
+    "bf16 q and out, bf16_i8 cache", R4D_PRIO_ONLY, cMqaSparseB16I8,
+    r4d_rad_mqa_attn_sparse_h256, r4d_rad_mqa_attn_sparse_h256_scratch, nullptr, nullptr, nullptr),
 ROW_DEV_NOTUNE("mqa_attn_sparse_h256_bf16", "mqa_attn_sparse", "attn",
     "sparse MQA over per-row token slots, distinct K and V, no positions: 16 heads a workgroup on WMMA over 16-key LDS tiles; split over the slot list at <= 16 rows",
     "head_dim=256, one K/V head [K | V] (kv_store at n_head_kv 1), heads 1..64, block_size>=1",

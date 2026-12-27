@@ -1,7 +1,7 @@
-# bc-radiance-2.13.0-r5
+# bc-radiance-2.13.0-r6
 
 BigCherry generates this branch from Radiance v2.13.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/3d0d63e6e6254427d5f697285f47fbd20e8c6d6a).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/1e7c2418dc93fddbd9e0ca5c4eb4ecb450960ca1).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -21,12 +21,12 @@ for the devices specified in its own declaration.
 
 [What each feature does and how to turn it on](docs/BIGCHERRY_FEATURES.md)
 
-[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2130.5.0)
+[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2130.6.0)
 
 Supply your own configurations and heat files. The serving integration tests
 use fixtures from the BigCherry checkout. Build here with BUILD_TESTING=OFF.
 
-bigcherryrad-26f10777babb22254f6f6689bb605eb6.tar.gz SHA-256: 57bb2607b532e29ce4392eb29c590a5f1f29f2403abee752928ec7ee9e59f463
+bigcherryrad-90b9e75e3afaa3d22a47cc79ec207e88.tar.gz SHA-256: 994d12ba692133c6cb22f2522e614dcfb58181c0dd5a588439c2b8cce41c8d8e
 
 ## Licensing
 
@@ -129,6 +129,7 @@ Third-party code retains the licences listed here.
 - `libr4d/r4d_ar_twoshot_Nrank_exact.hip`
 - `libr4d/r4d_args.h`
 - `libr4d/r4d_attn_decode_h256_gqa6.hip`
+- `libr4d/r4d_attn_mqa_sparse_h256.hip`
 - `libr4d/r4d_attn_paged_gqa8.hip`
 - `libr4d/r4d_attn_paged_h128_gqa4.hip`
 - `libr4d/r4d_attn_paged_h256_gqa6.hip`
@@ -143,6 +144,7 @@ Third-party code retains the licences listed here.
 - `libr4d/r4d_rows.cpp`
 - `libr4d/r4d_shapes.cpp`
 - `libref/ref_attn.cpp`
+- `libref/ref_sdsa.cpp`
 - `spec.md`
 - `tests/CMakeLists.txt`
 - `tests/abi_layout_table.h`

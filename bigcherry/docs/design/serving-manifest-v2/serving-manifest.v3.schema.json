@@ -1635,6 +1635,13 @@
                       "type": "string",
                       "minLength": 1
                     },
+                    "kv_cache_priority": {
+                      "description": "Routed models with no stated cache size (`--kv-cache-priority`): `experts-first` (the engine's default) keeps every expert on its card and the cache takes the rest; `kv-first` gives the cache what the experts' floor leaves.",
+                      "enum": [
+                        "experts-first",
+                        "kv-first"
+                      ]
+                    },
                     "tp_ownership": {
                       "description": "Uneven tensor-parallel split, one count a rank in rank order: `kv=..;ffn=..[;q=..][;lk=..;lv=..]` (`--tp-ownership`, BigCherry rad0018; amendment 18). The engine checks it against the loaded model.",
                       "type": "string",

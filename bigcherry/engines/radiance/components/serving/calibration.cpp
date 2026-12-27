@@ -138,7 +138,10 @@ Calibration Calibration::load(const Json& seed, const std::filesystem::path& cac
         catch (const toml::parse_error& e) { throw std::runtime_error(cache.string() + ": TOML parse error: " + e.what()); }
         std::vector<Entry> refits;
         parse(refits_root, cache.string(), "cache", refits, &c.problems_);
-        for (auto& e : refits) c.entries_.push_back(std::move(e));
+        for (auto& e : refits) {
+            e.rank = 2;
+            c.entries_.push_back(std::move(e));
+        }
     } catch (const std::exception& e) {
         c.problems_.push_back(e.what());
     }
@@ -147,14 +150,32 @@ Calibration Calibration::load(const Json& seed, const std::filesystem::path& cac
 
 Calibration Calibration::standard(const std::filesystem::path& cache) { return load(data_file("calibration.yaml"), cache); }
 
+void Calibration::add_layout(const std::string& layout, const Json& entries) {
+    const std::string where = "x-bigcherry.calibration of " + layout;
+    if (!entries.is_array()) throw std::runtime_error(where + ": must be a list of mappings");
+    Json list = entries;
+    for (Json& entry : list) {
+        if (!entry.is_object()) continue;   // parse() names it
+        if (entry.contains("match") && entry.at("match").is_object() && entry.at("match").contains("layout"))
+            throw std::runtime_error(where + ": match.layout is the file's own name; leave it out");
+        entry["match"]["layout"] = layout;
+    }
+    std::vector<Entry> own;
+    parse(Json{{"schema_version", 1}, {"entry", std::move(list)}}, where, "seed", own);
+    for (auto& e : own) {
+        e.rank = 1;
+        entries_.push_back(std::move(e));
+    }
+}
+
 std::optional<Calibrated> Calibration::find(const std::string& key, const CalibrationMatch& at) const {
     const Entry* best = nullptr;
     for (const Entry& e : entries_) {
         if (e.key != key || !matches(e.match, at)) continue;
         if (!best) { best = &e; continue; }
         const int a = specificity(e.match), b = specificity(best->match);
-        if (a > b || (a == b && e.source == "cache" && best->source == "seed")) best = &e;
-        else if (a == b && e.source == best->source)
+        if (a > b || (a == b && e.rank > best->rank)) best = &e;
+        else if (a == b && e.rank == best->rank)
             throw std::runtime_error("calibration: ambiguous entries for " + key + ": " + e.match.dump() +
                                      " and " + best->match.dump());
     }

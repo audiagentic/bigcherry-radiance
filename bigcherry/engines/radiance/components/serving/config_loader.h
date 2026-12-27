@@ -4,6 +4,7 @@
  * reads (cards, wire, helper groups, settings), so the resolver's checks stay the resolver's. There is no other config source:
  * the RSC12 TOML catalogue and the layout files are gone. */
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,10 +16,12 @@ namespace bc::serving {
 
 /* NAME.yaml in the first of the config sources (`given`, else BIGCHERRY_CONFIGS) that holds it; empty when none does. */
 std::filesystem::path config_yaml_for(const std::string& name, const std::vector<std::filesystem::path>& given);
-// The same lookup for a start: an explicit source (`given`, else BIGCHERRY_CONFIGS) that holds NAME.yaml overrides the
-// release's own configs (`bundled`, empty outside a verified release), which answer for every other name.
-std::filesystem::path config_yaml_for(const std::string& name, const std::vector<std::filesystem::path>& given,
-                                      const std::filesystem::path& bundled);
+
+/* x-bigcherry.min-release against the release `radiance_home` belongs to (releases/bc-radiance-X.Y.Z/radiance_home).
+ * An older release is refused (std::runtime_error naming both versions). A build that is no release cannot be compared:
+ * the returned note says so; it is empty otherwise. */
+std::string check_min_release(const std::string& layout, const std::optional<std::string>& need,
+                              const std::filesystem::path& radiance_home);
 
 /* The layout table the resolver reads for one effective config (its recipe keys and settings tables). The config's model
  * becomes its lowest engine.model setting: an absolute path as given, a relative one under `model_root`; with no root a

@@ -574,6 +574,16 @@ void calibration_store(Fixture& t) {
         "duplicate entry");
     // The release's seeds (calibration.yaml) parse and carry evidence for every rule parameter the plan reads.
     const Calibration standard = Calibration::standard();
+    // A layout's value ranks above the release's seed and below the host's refit; it names no layout of its own.
+    {
+        const Json own = Json::parse(R"([{"key":"calibration.host_reserve.floor_mib","value":1,"seeded":"d","evidence":"e"}])");
+        Calibration c = Calibration::standard();
+        c.add_layout("mine", own);
+        assert(c.integer("calibration.host_reserve.floor_mib", {"m", "mine", "latency"}) == 1);
+        assert(c.integer("calibration.host_reserve.floor_mib", {"m", "other", "latency"}) == 4096);
+        refused([&] { c.add_layout("mine", Json::parse(R"([{"key":"calibration.x.v","match":{"layout":"a"},"value":1,"seeded":"d","evidence":"e"}])")); },
+                "match.layout");
+    }
     for (const char* objective : {"latency", "balanced"})
         assert(!standard.get("calibration.kv_backing_floor.fraction_ppm", {"m", "flashnext-4gpu", objective})
                     .evidence.empty());
@@ -3527,32 +3537,48 @@ void power_profile_selection() {
     assert(qualify_alone.exit_code != 0 && qualify_alone.output.find("unknown option") != std::string::npos);
 }
 
-// `serve NAME`: an explicit config source overrides the release's NAME.yaml; the release answers for other names.
+// `serve NAME`: --configs, else BIGCHERRY_CONFIGS, and nothing else.
 void config_source_precedence() {
     namespace fs = std::filesystem;
     const fs::path root = fs::current_path() / "bc-config-precedence";
     fs::remove_all(root);
-    for (const char* dir : {"bundle", "given", "environment"}) fs::create_directories(root / dir);
-    for (const char* file : {"bundle/shipped.yaml", "bundle/other.yaml", "given/shipped.yaml", "environment/shipped.yaml"})
+    for (const char* dir : {"given", "environment"}) fs::create_directories(root / dir);
+    for (const char* file : {"given/shipped.yaml", "environment/shipped.yaml"})
         std::ofstream(root / file) << "x\n";
     const char* saved = std::getenv("BIGCHERRY_CONFIGS");
     const std::string before = saved ? saved : "";
     ::unsetenv("BIGCHERRY_CONFIGS");
-    const auto found = [&](const char* name, const std::vector<fs::path>& given) {
-        return bc::serving::config_yaml_for(name, given, root / "bundle");
-    };
-    const bool plain = found("shipped", {}) == root / "bundle/shipped.yaml";
-    const bool given = found("shipped", {root / "given"}) == root / "given/shipped.yaml";
-    const bool rest = found("other", {root / "given"}) == root / "bundle/other.yaml";
+    const bool none = bc::serving::config_yaml_for("shipped", {}).empty();
+    const bool given = bc::serving::config_yaml_for("shipped", {root / "given"}) == root / "given/shipped.yaml";
     ::setenv("BIGCHERRY_CONFIGS", (root / "environment").c_str(), 1);
-    const bool environment = found("shipped", {}) == root / "environment/shipped.yaml";
-    const bool argument_first = found("shipped", {root / "given"}) == root / "given/shipped.yaml";
-    const bool no_bundle = bc::serving::config_yaml_for("other", {}, {}).empty();
+    const bool environment = bc::serving::config_yaml_for("shipped", {}) == root / "environment/shipped.yaml";
+    const bool argument_first =
+        bc::serving::config_yaml_for("shipped", {root / "given"}) == root / "given/shipped.yaml";
+    const bool unknown = bc::serving::config_yaml_for("other", {root / "given"}).empty();
     if (saved) ::setenv("BIGCHERRY_CONFIGS", before.c_str(), 1);
     else ::unsetenv("BIGCHERRY_CONFIGS");
     fs::remove_all(root);
-    if (!(plain && given && rest && environment && argument_first && no_bundle))
-        throw std::runtime_error("config source precedence: explicit sources must override the bundled NAME.yaml");
+    if (!(none && given && environment && argument_first && unknown))
+        throw std::runtime_error("config source precedence: --configs, else BIGCHERRY_CONFIGS");
+}
+
+// x-bigcherry.min-release against the release the runtime home belongs to.
+void min_release_check() {
+    const std::filesystem::path home = "/opt/bc/releases/bc-radiance-2121.2.0/radiance_home";
+    const auto refusal = [&](const std::string& need) {
+        try {
+            (void)bc::serving::check_min_release("demo", need, home);
+        } catch (const std::runtime_error& error) {
+            return std::string(error.what());
+        }
+        return std::string();
+    };
+    const bool ok = bc::serving::check_min_release("demo", std::nullopt, home).empty() && refusal("2121.2.0").empty() &&
+                    refusal("2121.1.9").empty() && refusal("999.9.9").empty() &&
+                    refusal("2122.0.0") == "layout demo needs release 2122.0.0 or newer; this is 2121.2.0" &&
+                    !refusal("2121.10.0").empty() &&
+                    !bc::serving::check_min_release("demo", "2122.0.0", "/work/build/radiance_home").empty();
+    if (!ok) throw std::runtime_error("min-release: an older release refuses, others do not");
 }
 
 int main(int argc, char** argv) {
@@ -3567,6 +3593,7 @@ int main(int argc, char** argv) {
     try {
         sha256_vectors();
         config_source_precedence();
+        min_release_check();
         Fixture t;
         detection(t);
         detection_limits(t);

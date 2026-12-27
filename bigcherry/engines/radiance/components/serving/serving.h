@@ -1,4 +1,5 @@
 #pragma once
+#include "calibration.h"
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -104,7 +105,7 @@ struct InspectedConfig {
 struct Options {
     std::filesystem::path sys_root = "/";
     std::filesystem::path site, profile;
-    // Directories holding NAME.yaml configs (--configs); empty: BIGCHERRY_CONFIGS, else the installed bundle's configs/.
+    // Directories holding NAME.yaml configs (--configs); empty: BIGCHERRY_CONFIGS. A release carries none (RSC52).
     std::vector<std::filesystem::path> configs;
     // The root a config's relative model path is under (--model-root); bc-serve reads no environment for it.
     std::filesystem::path model_root;
@@ -133,7 +134,11 @@ struct Resolved {
     Config typed;
     Json values, provenance, facts, manifest;
     std::string hash;
+    Json layout_calibration = Json::array();   // x-bigcherry.calibration of the layout read
 };
+
+// The release's seeds, the layout's own values (x-bigcherry.calibration) and the host's refits, for a resolved layout.
+Calibration calibration_of(const Resolved& r, const std::filesystem::path& cache);
 
 // handoff.live_moves: whether a serving start may apply a saved live-placement record (off by default, RUM57).
 inline bool live_moves_on(const Resolved& r) {

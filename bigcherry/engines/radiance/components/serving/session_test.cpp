@@ -1916,6 +1916,27 @@ void native_config_inspector_before_admission() {
     assert(inspector_recorded);
 }
 
+// A layout for a newer release holds options and keys this one does not know: the version is what the user is told. The
+// engine path does not exist, so reaching the inspector would fail differently.
+void min_release_refused_before_the_inspector() {
+    const fs::path root = fs::current_path() / "bc-min-release";
+    fs::remove_all(root);
+    const fs::path home = root / "releases/bc-radiance-2121.2.0/radiance_home";
+    fs::create_directories(home);
+    const fs::path authored = root / "newer.yaml";
+    std::ofstream(authored) << "cards: [0]\nmodels:\n  tiny: {model: tiny.rad, option-of-a-newer-engine: 1}\n"
+                               "x-bigcherry:\n  min-release: 2122.0.0\n  key-of-a-newer-release: 1\n";
+    const auto snapshot = bc::serving::NativeConfigSnapshot::read(authored, root);
+    std::string refusal;
+    try {
+        (void)ss::inspect_config_snapshot(root / "no-engine", snapshot, "newer", authored, home, "/", {}, {}, nullptr);
+    } catch (const ss::PlanFailed& error) {
+        refusal = error.what();
+    }
+    fs::remove_all(root);
+    assert(refusal == "layout newer needs release 2122.0.0 or newer; this is 2121.2.0");
+}
+
 void native_config_inspector_invalid_report_refused() {
     for (const auto& [mode, expected_error] :
          std::array<std::pair<const char*, const char*>, 2>{{
@@ -3142,7 +3163,7 @@ int test_main(int argc, char** argv) {
          recorder_normal_stop_and_concurrent_validation, recorder_partial_and_missing_provider,
          recorder_early_exit_no_fake_totals, recorder_timeout_and_write_failure,
          recorder_owner_death_stays_incomplete,
-         native_config_inspector_invalid_report_refused, callback_nonstandard_regression, spawn_and_environment, engine_fails_to_start, engine_refuses_host_room, engine_dies_while_serving, signal_stops, start_detached_runs_and_stops, descendant_outliving_the_engine, inherited_descriptor_not_passed, owner_killed_fails_closed},
+         native_config_inspector_invalid_report_refused, min_release_refused_before_the_inspector, callback_nonstandard_regression, spawn_and_environment, engine_fails_to_start, engine_refuses_host_room, engine_dies_while_serving, signal_stops, start_detached_runs_and_stops, descendant_outliving_the_engine, inherited_descriptor_not_passed, owner_killed_fails_closed},
     };
     size_t first = 0, last = groups.size();
     if (!group.empty()) {

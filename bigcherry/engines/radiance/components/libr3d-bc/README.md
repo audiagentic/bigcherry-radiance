@@ -21,7 +21,7 @@ stored weight scale. An earlier own launcher over libr3d's kernel divided it out
 
 Also registered (RCS29):
 `gemm_i8a8_*_bc` / `gemm_iq8r_*_bc` rows over libr4d's `r4d_gemm_i8a8` unit with libr4d's own layout hooks
-(`i8a8_rows.cpp`, `i8a8.hip` generated in the build). That unit is built from a copy of libr4d made by
+(`dense/i8a8_rows.cpp`, `i8a8.hip` generated in the build). That unit is built from a copy of libr4d made by
 `engines/radiance/rewrite/r3_rewrite.py` with the block rules in `native/` (12 statement-level blocks in the unit, 2 in the
 prefill header it includes) through the standalone shim `bc_gfx11_compat.h` + `bc_gfx11_i8.h`; its device code is
 byte-identical to libr3's. The same rules still sit in libr3, which keeps serving the shipped configs until the cutover;

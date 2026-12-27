@@ -156,7 +156,7 @@ Residence residence_of(v2::Residence r) {
 }
 
 Json calibration_entries(const Resolved& r, const fs::path& cache, bool report = false) {
-    const Calibration cal = Calibration::standard(cache);
+    const Calibration cal = calibration_of(r, cache);
     // The cache only refits the release's seeds: a start never refuses on it, it says what it left out.
     if (report)
         for (const std::string& problem : cal.problems())

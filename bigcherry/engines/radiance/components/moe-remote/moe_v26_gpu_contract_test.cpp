@@ -176,7 +176,7 @@ static bool live_contract(const std::string& hip, const std::string& host) {
     return true;
 }
 static void live_contract_mutation_guards() {
-    const std::string hip = source("moe_mailbox_ops.hip");
+    const std::string hip = source("../libr3moe/moe_mailbox_ops.hip");
     const std::string host = source("moe_remote_hook.cpp");
     check(live_contract(hip, host), "real live v26 HIP/host paths are counted");
     auto change = [&](const std::string& src, const char* from, const char* to) {

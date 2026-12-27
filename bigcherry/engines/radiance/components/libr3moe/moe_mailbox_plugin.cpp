@@ -1,6 +1,6 @@
-// libr3moe kernel table: the remote-MoE mailbox rows (publish, merge, inject, observe and optional diagnostics) and the hook that
-// owns the shared segment. A plugin of its own, built for gfx1100 and gfx1201, so the same hand-off runs
-// beside libr3 on the XTX ranks and beside libr4d on an R9700 engine (RAD02).
+// The mailbox kernel table, one library per engine card (BC_MAILBOX_NAME, BC_MAILBOX_CARD): the remote-MoE mailbox rows (publish, merge, inject, observe and optional diagnostics) and the hook that
+// owns the shared segment. A plugin of its own, so the same hand-off runs beside libr3 on the XTX ranks and
+// beside libr4d on an R9700 engine (RAD02).
 #include "rad_abi.h"
 #include "rad_abi_layout.h"
 
@@ -27,8 +27,8 @@ extern "C" uint32_t rad_plugin_abi_version(void) { return RAD_ABI_VERSION; }
 RAD_PLUGIN_ABI_LAYOUT_EXPORT  /* the loader refuses a plugin whose struct layout differs from the engine's */
 extern "C" const RadPluginInfo* rad_plugin_info(void) {
     static const RadPluginInfo info = {
-        RAD_PLUGIN_KERNEL, "libr3moe", "0.0.1",
-        "remote-MoE mailbox: GPU publish/merge rows for an out-of-process expert helper", R3MOE_TARGETS,
+        RAD_PLUGIN_KERNEL, BC_MAILBOX_NAME, "0.0.1",
+        "remote-MoE mailbox: GPU publish/merge rows for an out-of-process expert helper", BC_MAILBOX_CARD,
     };
     return &info;
 }

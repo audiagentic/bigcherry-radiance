@@ -91,10 +91,10 @@ void run(const std::string& dir, const char* arch, const std::vector<std::string
 int main(int argc, char** argv) {
     if (argc != 2) { std::fprintf(stderr, "usage: native_helper_iqr_declare_test <kernels directory>\n"); return 2; }
     const std::string dir = argv[1];
-    run(dir, "gfx1201", {"libr4d.so", "libr3moe.so", "libref.so"}, "moe_gemm_iqr");
-    run(dir, "gfx1100", {"libr3d-bc.so", "libr4d.so", "libr3moe.so", "libref.so"}, "moe_gemm_iqr_bc");
+    run(dir, "gfx1201", {"libr4d.so", "libref.so"}, "moe_gemm_iqr");
+    run(dir, "gfx1100", {"libr3d-bc.so", "libr4d.so", "libref.so"}, "moe_gemm_iqr_bc");
     // The same question on RDNA2: libr2d-bc is listed first and its int8 row has to refuse the trellis planes (KSR12).
-    run(dir, "gfx1030", {"libr2d-bc.so", "libr2d.so", "libr3moe.so", "libref.so"}, "r2d_moe_gemm_q_iqr");
+    run(dir, "gfx1030", {"libr2d-bc.so", "libr2d.so", "libref.so"}, "r2d_moe_gemm_q_iqr");
     if (failures) return 1;
     std::puts("r3_native_helper_iqr_declare_test: ok");
     return 0;

@@ -107,7 +107,7 @@ std::optional<DerivedLivePolicy> derive_manifest_live_policy(
                                       in.resolved.values.at("service").at("objective").get<std::string>()};
         const Json now = policy_measurement_conditions(spec);
         auto derived = derive_live_policy(at_heat_period(*record, now.at("histogram_period_s").get<int64_t>()),
-                                          Calibration::standard(in.calibration_cache), match, stride, budgets);
+                                          calibration_of(in.resolved, in.calibration_cache), match, stride, budgets);
         const auto conditions = [](const Json& c) {
             return "layout=" + c.value("layout", std::string("?")) + " objective=" + c.value("objective", std::string("?")) +
                    " power=" + c.value("power_profile", std::string("?"));
@@ -148,7 +148,7 @@ std::optional<Json> derive_manifest_live_calibration(const ManifestInputs& in, c
         if (record && live_policy_record_complete(*record)) return std::nullopt;   // derive_manifest_live_policy owns this case
         const CalibrationMatch match{"", in.resolved.values.at("layout").at("name").get<std::string>(),
                                      in.resolved.values.at("service").at("objective").get<std::string>()};
-        const Calibration cal = Calibration::standard(in.calibration_cache);
+        const Calibration cal = calibration_of(in.resolved, in.calibration_cache);
         const int64_t windows = cal.integer("calibration.live_policy.transaction_effect_windows", match);
         const int64_t false_rate = cal.integer("calibration.live_policy.false_revert_rate_ppm", match);
         const int64_t missed = cal.integer("calibration.live_policy.calibration_missed_heat_writes", match);

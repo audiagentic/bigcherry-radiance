@@ -165,7 +165,7 @@ const std::vector<Field>& schema_fields() {
         add("engine.port", "integer", 36080, "launcher PORT=36080", "policy",
             "startup-only", 1, 65535);
         add("engine.kernels", "string", nullptr,
-            "launcher engine plugin + libr3moe + libref; layout engine card", "discovered",
+            "launcher engine plugin + mailbox library + libref; layout engine card", "discovered",
             "startup-only", 0, 0, {}, true);
         add("engine.placement", "string", "expert_tiered",
             "launcher --placement expert_tiered", "policy", "startup-only",
@@ -426,6 +426,7 @@ Json parse_set(const std::string& key, const std::string& raw) {
 struct ArchInfo {
     std::vector<std::string> plugins;     // kernels/<plugin> in selection order, e.g. libr4d-bc.so then libr4d.so; the last is the card's own
     std::vector<std::string> formats;
+    std::string mailbox;                  // kernels/<mailbox>: loaded by an engine of this card when there are helpers
     uint64_t reserve_mib = 0;
     std::vector<std::string> roles;
 };
@@ -461,6 +462,7 @@ ArchInfo arch_info(const std::string& arch) {
     ArchInfo info;
     info.plugins = a.at("plugins").get<std::vector<std::string>>();
     info.formats = a.at("formats").get<std::vector<std::string>>();
+    info.mailbox = a.value("mailbox", std::string());
     info.reserve_mib = a.at("reserve-mib").get<uint64_t>();
     info.roles = a.at("roles").get<std::vector<std::string>>();
     return info;
@@ -473,7 +475,7 @@ ArchInfo arch_info(const std::string& arch) {
 Json load_layouts(const Options& options) {
     if (!options.inspected)
         throw std::runtime_error("layout: no config was read: a config is its native YAML, which the caller inspects "
-                                 "first (bc-serve reads NAME.yaml from the bundle or --configs)");
+                                 "first (bc-serve reads NAME.yaml from --configs or BIGCHERRY_CONFIGS)");
     Json out = {{"layout", Json::object()}, {"source", Json::object()}, {"kind", Json::object()}};
     const InspectedConfig& c = *options.inspected;
     out["layout"][c.name] = inspected_as_layout(c, options.model_root);
@@ -1074,6 +1076,13 @@ bool helper_experts_are_native_w4(const std::string& model) {
     return false;
 }
 
+Calibration calibration_of(const Resolved& r, const std::filesystem::path& cache) {
+    Calibration c = Calibration::standard(cache);
+    if (!r.layout_calibration.empty())
+        c.add_layout(r.values.at("layout").at("name").get<std::string>(), r.layout_calibration);
+    return c;
+}
+
 Resolved resolve(const Options& options, const Json& facts, const NativeEngineSettings* native) {
     Json values = Json::object(), provenance = Json::object();
     for (const auto& f : schema_fields())
@@ -1099,6 +1108,12 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
         throw std::runtime_error("layout.name is required: name a layout in the site or profile, or --set layout.name=NAME "
                                  "(no default layout)");
     const auto layout = recipe_for(name, options);
+    const Json layout_calibration = options.inspected ? options.inspected->x.calibration : Json::array();
+    const auto calibration_here = [&] {
+        Calibration c = Calibration::standard(options.calibration_cache);
+        if (!layout_calibration.empty()) c.add_layout(name, layout_calibration);
+        return c;
+    };
     std::set<std::string> used;
     Json engine = Json::array();
     for (const auto& [arch, count] : layout.engine_groups)
@@ -1202,7 +1217,7 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
     if (!exists(values, "helper.combine_threads")) {
         // Not set by any layer: the calibrated ceiling, held to the CPUs this host has (the worker clamps to the same
         // count), so a smaller host resolves instead of refusing a literal it never chose.
-        const Calibration calibration = Calibration::standard(options.calibration_cache);
+        const Calibration calibration = calibration_here();
         const Calibrated ceiling = calibration.get("calibration.combine_threads.max",
             CalibrationMatch{"", name, value_at(values, "service.objective").get<std::string>()});
         if (!ceiling.value.is_number_integer() || ceiling.value.get<int64_t>() < 1)
@@ -1274,7 +1289,7 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
                     if (group_of[j].get<size_t>() + 1 != layout.groups.size() &&
                         std::find(head_archs.begin(), head_archs.end(), selected[j].at("arch").get<std::string>()) == head_archs.end())
                         head_archs.push_back(selected[j].at("arch").get<std::string>());
-                const Calibration calibration = Calibration::standard(options.calibration_cache);
+                const Calibration calibration = calibration_here();
                 const CalibrationMatch at{"", name, value_at(values, "service.objective").get<std::string>()};
                 if (const auto share = tail_share(calibration, at, selected[i].at("arch").get<std::string>(), head_archs)) {
                     derived_budgets[i] = scale_budget_mib(budget, share->ppm);
@@ -1301,7 +1316,7 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
     }
     {
         // The host RAM reserve: calibrated rule parameters for this layout and objective, then the site's floor.
-        const Calibration calibration = Calibration::standard(options.calibration_cache);
+        const Calibration calibration = calibration_here();
         const CalibrationMatch at{"", name, value_at(values, "service.objective").get<std::string>()};
         const Calibrated floor = calibration.get("calibration.host_reserve.floor_mib", at);
         const Calibrated fraction = calibration.get("calibration.host_reserve.total_fraction_ppm", at);
@@ -1440,19 +1455,25 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
           "RSC01 memory/host KV projection", "memory.host_kv_mib");
     alias("engine.host_headroom_mib", value_at(values, "memory.host_reserve_mib"),
           "RSC03 memory/reserve projection: one reserve for the plan and the engine", "memory.host_reserve_mib");
-    // The engine architecture's plugin (archs.yaml), the mailbox plugin when helpers exist, then ref.
+    // The engine architecture's plugin (archs.yaml), each engine card's mailbox library when helpers exist, then ref.
     {
         // every engine group's plugins, in rank order and once each (a mixed world loads each architecture's libraries)
-        std::string stems, archs;
+        std::string stems, archs, mailboxes;
         std::set<std::string> have;
         for (const auto& [arch, count] : layout.engine_groups) {
             archs += (archs.empty() ? "" : "+") + arch;
-            for (const std::string& plugin : arch_info(arch).plugins) {
+            const ArchInfo info = arch_info(arch);
+            for (const std::string& plugin : info.plugins) {
                 const std::string stem = plugin.substr(0, plugin.rfind(".so"));
                 if (have.insert(stem).second) stems += (stems.empty() ? "" : ",") + stem;
             }
+            if (engine_only) continue;
+            if (info.mailbox.empty())
+                throw std::runtime_error("archs.yaml: " + arch + " has no mailbox library");
+            const std::string mailbox = info.mailbox.substr(0, info.mailbox.rfind(".so"));
+            if (have.insert(mailbox).second) mailboxes += "," + mailbox;
         }
-        const std::string required = stems + (engine_only ? "" : ",libr3moe") + ",libref";
+        const std::string required = stems + mailboxes + ",libref";
         if (native) {
             std::istringstream tokens(required);
             for (std::string kernel; std::getline(tokens, kernel, ',');)
@@ -1539,6 +1560,7 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
         check_caps(values, baseline_values, site.at("hard_caps"), facts, options.site.string());
 
     Resolved r;
+    r.layout_calibration = layout_calibration;
     r.host_kv_request = host_kv_request;
     // A site cap holds the default where it is: auto could ask for more than the cap allows, and the start would refuse.
     r.host_kv_unstated = provenance.at("memory.host_kv_mib").at("origin") == "schema-default" &&

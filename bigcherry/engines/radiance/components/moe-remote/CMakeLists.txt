@@ -1,6 +1,6 @@
 # moe-remote: the remote-MoE hand-off. The helper process (r3_moe_worker) computes routed experts for an engine on
-# another card family, and the libr3moe plugin is the engine-side mailbox (RAD02, RCS04). Arch-neutral in its
-# protocol; the cards it runs on are the card types in engines/radiance/archs.yaml (RAD23): the helper and the mailbox plugin are
+# another card family, and the libr3moe plugins (components/libr3moe) are the engine-side mailbox (RAD02, RCS04). Arch-neutral in its
+# protocol; the cards it runs on are the card types in engines/radiance/archs.yaml (RAD23): the helper is
 # built for every one of them, so a new card type is a stanza there and not an edit here.
 #
 # Registered in the matched engine graph by native_build.cmake.
@@ -18,7 +18,7 @@ endforeach()
 if(NOT arch_targets)
   message(FATAL_ERROR "moe-remote: no card type under arch: in engines/radiance/archs.yaml")
 endif()
-set(R3MOE_TARGETS "${arch_targets}" CACHE STRING "GPU targets the remote-MoE helper and mailbox plugin are compiled for (default: every card type in archs.yaml)")
+set(R3MOE_TARGETS "${arch_targets}" CACHE STRING "GPU targets the remote-MoE helper is compiled for (default: every card type in archs.yaml)")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/../../archs.yaml)
 
 if(NOT EXISTS "${RADIANCE_SRC}/abi")
@@ -83,33 +83,10 @@ target_include_directories(bc_moe_host PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${RADIA
 target_include_directories(bc_moe_host SYSTEM PRIVATE ${r3moe_sdk}/include)
 target_link_libraries(bc_moe_host PRIVATE radiance::abi ${RAD_HIP_RUNTIME} Threads::Threads ${CMAKE_DL_LIBS})
 
-# Remote-MoE mailbox: its own plugin, for both card families, so the hand-off runs beside libr3 on the XTX ranks
-# and beside libr4d on an R9700 engine. Engine patch rad0002 declares the device ops and opens one generation per engine
-# through the factory this plugin exports (bc_moe_remote_plugin_open, found with dlsym on the plugin's own handle), so
-# schema/selftest loaders keep no dependency on the engine core and loading the library starts nothing.
-rad_add_plugin(libr3moe kernels
-  SOURCES     ${CMAKE_CURRENT_LIST_DIR}/moe_mailbox_plugin.cpp
-  # BU01: inverse-map device kernel is isolated so edits do not rebuild the
-  # substantially larger mailbox publish/merge/route-mark device-code unit.
-  HIP_SOURCES ${CMAKE_CURRENT_LIST_DIR}/moe_mailbox_ops.hip
-              ${CMAKE_CURRENT_LIST_DIR}/mailbox_inverse_kernel.hip
-  GPU_TARGETS ${R3MOE_TARGETS}
-  INCLUDES    ${CMAKE_CURRENT_LIST_DIR})
-string(REPLACE ";" "," r3moe_targets_csv "${R3MOE_TARGETS}")
-target_compile_definitions(libr3moe PRIVATE R3MOE_TARGETS="${r3moe_targets_csv}")
-# The diagnostic recipe defines this for C++ callers. HIP needs the same
-# opt-in so the mailbox registers exactly the operations the engine declares.
-separate_arguments(mailbox_cxx_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
-if("-DBC_MOE_REMOTE_DIAG" IN_LIST mailbox_cxx_flags)
-  target_compile_definitions(libr3moe PRIVATE $<$<COMPILE_LANGUAGE:HIP>:BC_MOE_REMOTE_DIAG>)
-endif()
-target_include_directories(libr3moe PRIVATE ${RADIANCE_SRC}/abi)
-set_target_properties(libr3moe PROPERTIES HIP_STANDARD 17 HIP_STANDARD_REQUIRED ON)
-target_link_libraries(libr3moe PRIVATE bc_moe_host ${CMAKE_DL_LIBS})
-set_target_properties(libr3moe PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "$ORIGIN/../helpers;${r3moe_sdk_lib}")
-add_dependencies(libr3moe r3_moe_worker)
-
+# The mailbox libraries (KSR08), before the worker's tests are collected: theirs carry their own component label.
 include(CTest)
+include("${CMAKE_CURRENT_LIST_DIR}/../libr3moe/CMakeLists.txt")
+
 get_property(_bc_worker_prior_tests DIRECTORY PROPERTY TESTS)
 if(BUILD_TESTING)
   foreach(t lane_reload_test:r3_lane_reload_test lane_in_use_test:r3_lane_in_use_test f3_route_contract_test:r3_f3_route_contract_test f3_cancel_contract_test:r3_f3_cancel_contract_test f3_ticket_contract_test:r3_f3_ticket_contract_test f3_completion_contract_test:r3_f3_completion_contract_test moe_remote_topology_v26_test:r3_topology_v26_test moe_v26_gpu_contract_test:r3_v26_gpu_contract_test worker_topology_v26_test:r3_worker_topology_v26_test mailbox_trace_test:r3_mailbox_trace_test moe_remote_shm_test:r3_moe_shm_test moe_backend_test:r3_moe_backend_test worker_share_test:r3_worker_share_test worker_heat_test:r3_worker_heat_test worker_heat_source_test:r3_heat_source_test worker_policy_input_test:r3_policy_input_test worker_policy_live_test:r3_policy_live_test worker_policy_config_test:r3_policy_config_test worker_policy_driver_test:r3_policy_driver_test worker_policy_effect_test:r3_policy_effect_test worker_service_stats_test:r3_service_stats_test worker_policy_measure_test:r3_policy_measure_test worker_policy_calibration_test:r3_policy_calibration_test worker_policy_derive_test:r3_policy_derive_test worker_policy_probe_test:r3_policy_probe_test worker_policy_replay_test:r3_policy_replay_test worker_slot_pool_test:r3_worker_slot_pool_test worker_stop_cause_test:r3_worker_stop_cause_test lane_stall_test:r3_lane_stall_test replay_memory_test:r3_replay_memory_test replay_bootstrap_test:r3_replay_bootstrap_test moe_remote_epoch_test:r3_moe_epoch_test combine_f16_test:r3_combine_f16_test combine_pool_test:r3_combine_pool_test combine_epoch_test:r3_combine_epoch_test forced_move_test:r3_forced_move_test segment_version_test:r3_segment_version_test tp_exactly_once_test:r3_tp_exactly_once_test worker_footprint_test:r3_worker_footprint_test weight_footprint_test:r3_weight_footprint_test worker_credited_heat_source_test:r3_credited_heat_source_test worker_credited_heat_ring_test:r3_credited_heat_ring_test expert_reader_test:r3_expert_reader_test)
@@ -127,15 +104,6 @@ if(BUILD_TESTING)
   target_include_directories(r3_native_prequeue_contract_test PRIVATE ${CMAKE_CURRENT_LIST_DIR})
   set_target_properties(r3_native_prequeue_contract_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
   add_test(NAME r3_native_prequeue_contract_test COMMAND r3_native_prequeue_contract_test)
-  # Registry enumerates kernel rows before Engine group/helper binding.
-  # Rows remain fixed while runtime eligibility is bound per generation.
-  add_executable(r3_moe_mailbox_lifetime_test EXCLUDE_FROM_ALL
-    ${CMAKE_CURRENT_LIST_DIR}/moe_mailbox_lifetime_test.cpp ${CMAKE_CURRENT_LIST_DIR}/moe_mailbox_plugin.cpp)
-  target_include_directories(r3_moe_mailbox_lifetime_test PRIVATE ${RADIANCE_SRC}/abi)
-  target_compile_definitions(r3_moe_mailbox_lifetime_test PRIVATE
-    R3MOE_TARGETS="${r3moe_targets_csv}")
-  set_target_properties(r3_moe_mailbox_lifetime_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
-  add_test(NAME r3_moe_mailbox_lifetime_test COMMAND r3_moe_mailbox_lifetime_test)
   # The bounded layer-map consumption wait (alive-but-never-consuming helper; sticky fault; teardown not blocked).
   add_executable(r3_layer_map_wait_test EXCLUDE_FROM_ALL ${CMAKE_CURRENT_LIST_DIR}/layer_map_wait_test.cpp)
   target_include_directories(r3_layer_map_wait_test PRIVATE ${CMAKE_CURRENT_LIST_DIR})
@@ -177,16 +145,6 @@ if(BUILD_TESTING)
   target_include_directories(r3_rank_launch_test PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${RADIANCE_SRC}/abi)
   set_target_properties(r3_rank_launch_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
   add_test(NAME r3_rank_launch_test COMMAND r3_rank_launch_test)
-  # The explicit factory bind against the real libr3moe, through the engine's own generation code (rad0002). Host-only.
-  if(EXISTS "${RADIANCE_SRC}/core/place/bc_moe_remote.cpp")
-    add_executable(r3_moe_factory_bind_test EXCLUDE_FROM_ALL
-      ${CMAKE_CURRENT_LIST_DIR}/moe_factory_bind_test.cpp ${RADIANCE_SRC}/core/place/bc_moe_remote.cpp)
-    target_include_directories(r3_moe_factory_bind_test PRIVATE ${RADIANCE_SRC}/abi)
-    target_link_libraries(r3_moe_factory_bind_test PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
-    set_target_properties(r3_moe_factory_bind_test PROPERTIES ENABLE_EXPORTS ON CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
-    add_dependencies(r3_moe_factory_bind_test libr3moe)
-    add_test(NAME r3_moe_factory_bind_test COMMAND r3_moe_factory_bind_test $<TARGET_FILE:libr3moe>)
-  endif()
   # The native helper's expert form for IQR (int8 pair, rotation) against the engine's expert block, host only.
   add_executable(r3_native_helper_executor_iqr_test EXCLUDE_FROM_ALL ${CMAKE_CURRENT_LIST_DIR}/native_helper_executor_iqr_test.cpp)
   target_include_directories(r3_native_helper_executor_iqr_test PRIVATE ${CMAKE_CURRENT_LIST_DIR})
@@ -222,7 +180,7 @@ if(BUILD_TESTING)
   target_link_libraries(r3_native_helper_mx_declare_test PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,rad_core>" radiance::abi bc_experts ${CMAKE_DL_LIBS} Threads::Threads)
   set_property(TARGET r3_native_helper_mx_declare_test PROPERTY BC_WHOLE_RAD_CORE ON)
   set_target_properties(r3_native_helper_mx_declare_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON ENABLE_EXPORTS ON)
-  foreach(plugin libr4d libr3moe libref)
+  foreach(plugin libr4d libref)
     if(TARGET ${plugin})
       add_dependencies(r3_native_helper_mx_declare_test ${plugin})
     endif()

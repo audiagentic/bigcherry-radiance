@@ -25,6 +25,7 @@ struct Preset {
     nlohmann::json service = nlohmann::json::object(), memory = nlohmann::json::object(),
                    handoff = nlohmann::json::object(), helper = nlohmann::json::object(),
                    kernels = nlohmann::json::object();
+    nlohmann::json calibration = nlohmann::json::array();
     // The YAML's native model options as resolver --set settings (service.max_context=..., tuning.tp_ownership=...).
     std::vector<std::string> sets;
 };
@@ -60,6 +61,7 @@ inline InspectedConfig inspected(const Preset& p, const std::filesystem::path& c
     c.x.handoff = p.handoff;
     c.x.helper = p.helper;
     c.x.kernels = p.kernels;
+    c.x.calibration = p.calibration;
     return c;
 }
 

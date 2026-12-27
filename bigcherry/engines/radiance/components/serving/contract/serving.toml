@@ -2443,6 +2443,16 @@ min_length = 1
 doc = "Explicit whole routed-expert counts in rank order (native --expert-split). The architecture validates the list and its support against the loaded model."
 
 [[field]]
+path = "/spec/processes/engine/tuning/kv_cache_priority"
+optional = true
+radiance_option = "--kv-cache-priority"
+radiance_config = "Config.kv_cache_priority"
+kind = "enum"
+values = ["experts-first", "kv-first"]
+cpp_type = "KvCachePriority"
+doc = "Routed models with no stated cache size (`--kv-cache-priority`): `experts-first` (the engine's default) keeps every expert on its card and the cache takes the rest; `kv-first` gives the cache what the experts' floor leaves."
+
+[[field]]
 path = "/spec/processes/engine/tuning/tp_ownership"
 optional = true
 radiance_option = "--tp-ownership"

@@ -221,7 +221,7 @@ std::string live_policy_migrate_command(const std::filesystem::path& store, cons
                                         const std::filesystem::path& layouts) {
     return "bc-serve calibration-migrate --store " + store.string() + " --model-root " +
            (model_root.empty() ? std::string("<model directory>") : model_root.string()) + " --layouts-from " +
-           (layouts.empty() ? std::string("<the release's configs directory>") : layouts.string());
+           (layouts.empty() ? std::string("<layouts folder>") : layouts.string());
 }
 
 const std::vector<std::string>& live_policy_required_measurements() {

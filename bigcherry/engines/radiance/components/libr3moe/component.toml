@@ -1,0 +1,25 @@
+# libr3moe: the engine-side mailbox of the remote-MoE hand-off, one kernel library per engine card (KSR08). The host side
+# it links to and the helper process are components/moe-remote; engine patch rad0002 declares the ops these rows fill.
+schema = 1
+name = "libr3moe"
+engine = "radiance"
+targets = ["gfx1100", "gfx1201"]
+built-against = "fdf733d9307ee462d1ac270973b7b7c18fde8609"
+outputs = ["kernels/libr3moe.so", "kernels/libr3moe_gfx11.so"]
+
+# Built in the engine graph, included by moe-remote/CMakeLists.txt.
+[build]
+engine-targets = ["libr3moe", "libr3moe_gfx11"]
+
+[test]
+targets = ["r3_moe_mailbox_lifetime_test", "r3_moe_factory_bind_test"]
+
+[coupling]
+upstream-headers = ["rad_abi.h", "rad_abi_layout.h"]
+upstream-files = ["abi/rad_abi.h", "abi/rad_abi_layout.h"]
+upstream-source-globs = []
+patch-provided-files = []
+protocol-flags = []
+owned-flags = []
+runtime-env = []
+abi-version = 53

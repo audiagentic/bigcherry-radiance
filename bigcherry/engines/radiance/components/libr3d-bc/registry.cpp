@@ -12,7 +12,7 @@
 #endif
 #include "bc_schema_ops.inc"  // generated: the ops of libr4d's row table
 
-// i8a8_rows.cpp: the libr4d int8 GEMM rows (RCS29 S06).
+// dense/i8a8_rows.cpp: the libr4d int8 GEMM rows (RCS29 S06).
 int bc_i8a8_row_count();
 const RadKernelInfo* bc_i8a8_row_at(int);
 int bc_i8a8_chain(const RadKernelInfo*);
@@ -54,17 +54,17 @@ int bc_moe_bf16_row_count();
 const RadKernelInfo* bc_moe_bf16_row_at(int);
 int bc_moe_bf16_owns(const RadKernelInfo*);
 int bc_moe_bf16_chain(const RadKernelInfo*);
-// fused_quant_rows.cpp: libr4d's fused gate / norm quantiser rows (RCS29 S10).
+// dense/fused_quant_rows.cpp: libr4d's fused gate / norm quantiser rows (RCS29 S10).
 int bc_fused_quant_row_count();
 const RadKernelInfo* bc_fused_quant_row_at(int);
 int bc_fused_quant_owns(const RadKernelInfo*);
 int bc_fused_quant_chain(const RadKernelInfo*);
-// dense_gdn_rows.cpp: libr4d's dense bf16 / w2a8 GEMM rows, gdn rows, qsa_score and prefetch (RCS29 S09).
+// dense/dense_gdn_rows.cpp: libr4d's dense bf16 / w2a8 GEMM rows, gdn rows, qsa_score and prefetch (RCS29 S09).
 int bc_dense_gdn_row_count();
 const RadKernelInfo* bc_dense_gdn_row_at(int);
 int bc_dense_gdn_owns(const RadKernelInfo*);
 int bc_dense_gdn_chain(const RadKernelInfo*);
-// hc_rows.cpp: libr4d's gated-residual rows from a plain-shim copy of the unit (RCS29 S12).
+// residual/hc_rows.cpp: libr4d's gated-residual rows from a plain-shim copy of the unit (RCS29 S12).
 int bc_hc_row_count();
 const RadKernelInfo* bc_hc_row_at(int);
 int bc_hc_owns(const RadKernelInfo*);
@@ -172,7 +172,7 @@ extern "C" const RadKernelInfo* rad_kernel_at(int i) {
     return i < 0 ? nullptr : moved_row_at(i - kOwnRows); }
 // Concurrent: 1 for the rows that replace libr3's rows of the same job and carry their answer (the libr4d rule: a row that touches only its
 // operands and its scratch): the moved rows. The two E4M3 hc rows answer 1 and chain 1, as libr3d's rows of the same names do (measured served,
-// docs/evidence/2026-12-26-rsc46-v2-hc). hc_read_bf16 answers 0. Chain: only the rows whose launch emits chained kernel forms (i8a8_rows.cpp and the
+// docs/evidence/2026-12-26-rsc46-v2-hc). hc_read_bf16 answers 0. Chain: only the rows whose launch emits chained kernel forms (dense/i8a8_rows.cpp and the
 // other tables). Which shipped configurations reach a row is not written in comments: tools/tests/release/test_libr3d_bc_own_rows.py derives it from
 // the served graphs.
 extern "C" int rad_kernel_concurrent(int i) {

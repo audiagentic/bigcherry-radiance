@@ -136,7 +136,7 @@ Keys: `expert-split`. Works with bc-serve or plain radiance.
 
 ```yaml
 models:
-  nemochonk: {expert-split: '164,164,184'}
+  nemochonk: {expert-split: '214,214,84'}
 ```
 
 ## Paired expert down projection

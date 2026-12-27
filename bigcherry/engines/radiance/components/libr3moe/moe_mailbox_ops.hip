@@ -1,6 +1,6 @@
 #include <atomic>
 #include <cstdio>
-#include "moe_remote_hook.h"
+#include "mailbox_device.h"
 #include "step_ticket_kernel.h"
 #include "mailbox_completion.h"
 #include "mailbox_inverse_kernel.h"

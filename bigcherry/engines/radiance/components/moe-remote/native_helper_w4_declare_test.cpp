@@ -131,9 +131,9 @@ int main(int argc, char** argv) {
         run(dir, "gfx1030", {"libr2d-bc.so", "libr2d.so"}, "moe_gemm_w4a8_rows_bc");
     } else {
         // The component build does not include the separately built libr3d.
-        run(dir, "gfx1201", {"libr4d-bc.so", "libr4d.so", "libr3moe.so", "libref.so"}, "moe_gemm_w4a8_gemv_bc");
-        run(dir, "gfx1100", {"libr3d-bc.so", "libr4d.so", "libr3moe.so", "libref.so"}, "moe_gemm_w4a8_gemv_bc");
-        run(dir, "gfx1030", {"libr2d-bc.so", "libr2d.so", "libr4d.so", "libr3moe.so", "libref.so"}, "moe_gemm_w4a8_rows_bc");
+        run(dir, "gfx1201", {"libr4d-bc.so", "libr4d.so", "libref.so"}, "moe_gemm_w4a8_gemv_bc");
+        run(dir, "gfx1100", {"libr3d-bc.so", "libr4d.so", "libref.so"}, "moe_gemm_w4a8_gemv_bc");
+        run(dir, "gfx1030", {"libr2d-bc.so", "libr2d.so", "libr4d.so", "libref.so"}, "moe_gemm_w4a8_rows_bc");
     }
     if (failures) return 1;
     std::puts("r3_native_helper_w4_declare_test: ok");

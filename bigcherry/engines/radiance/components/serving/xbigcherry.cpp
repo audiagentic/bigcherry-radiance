@@ -3,6 +3,7 @@
 #include "session_limits.h"
 
 #include <map>
+#include <regex>
 #include <set>
 #include <stdexcept>
 
@@ -117,7 +118,7 @@ XBigcherry decode_x_bigcherry(const Json& source) {
     require_object(source, "x-bigcherry");
     closed(source, "x-bigcherry",
            {"schema", "description", "variant-of", "recommended", "differs", "ranks", "helpers", "power", "service", "memory",
-            "handoff", "helper", "kernels", "tuning", "diagnostics", "limits"});
+            "handoff", "helper", "kernels", "tuning", "diagnostics", "limits", "min-release", "calibration"});
     for (const char* required : {"schema", "description", "ranks"})
         if (!source.contains(required)) refuse(std::string("x-bigcherry.") + required, "is required");
     if (whole(source.at("schema"), "x-bigcherry.schema", 0) != 1)
@@ -128,6 +129,17 @@ XBigcherry decode_x_bigcherry(const Json& source) {
     if (source.contains("recommended")) {
         if (!source.at("recommended").is_boolean()) refuse("x-bigcherry.recommended", "must be true or false");
         out.recommended = source.at("recommended").get<bool>();
+    }
+    if (source.contains("min-release")) {
+        out.min_release = name(source.at("min-release"), "x-bigcherry.min-release");
+        static const std::regex version(R"([0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9})");
+        if (!std::regex_match(*out.min_release, version))
+            refuse("x-bigcherry.min-release", "must be a release version, MAJOR.MINOR.PATCH: " + *out.min_release);
+    }
+    if (source.contains("calibration")) {
+        out.calibration = source.at("calibration");
+        if (!out.calibration.is_array() || out.calibration.empty())
+            refuse("x-bigcherry.calibration", "must be a nonempty list of calibration entries");
     }
     if (source.contains("differs")) {
         const Json& list = source.at("differs");

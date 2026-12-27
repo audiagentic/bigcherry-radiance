@@ -1,17 +1,19 @@
 # moe-remote: the remote-MoE hand-off (RAD02, RCS04). The helper process r3_moe_worker computes routed experts for an engine
-# on another card family; libr3moe is the engine-side mailbox plugin (engine patch rad0002 declares the ops it fills). The
+# on another card family; components/libr3moe is the engine-side mailbox (engine patch rad0002 declares the ops it fills). The
 # card types it runs on are engines/radiance/archs.yaml. Split from libr3.
 # Serving engine and handoff switches use typed manifest settings, not environment variables.
 schema = 1
 name = "moe-remote"
 engine = "radiance"
-# the cards the ENGINE itself serves (the build configures the engine for the union of the components targets); the helper and the mailbox plugin are built for
+# the cards the ENGINE itself serves (the build configures the engine for the union of the components targets); the helper is built for
 # every card type in engines/radiance/archs.yaml (CMakeLists.txt)
 targets = ["gfx1100", "gfx1201"]
 built-against = "fdf733d9307ee462d1ac270973b7b7c18fde8609"
-outputs = ["kernels/libr3moe.so", "helpers/libbc_moe_host.so", "helpers/r3_moe_worker"]
+outputs = ["helpers/libbc_moe_host.so", "helpers/r3_moe_worker"]
 
 # Built in the engine graph by native_build.cmake; no standalone ABI-only build.
+[build]
+engine-targets = ["r3_moe_worker", "bc_moe_host"]
 
 # Offline tests the bump gate builds and runs with ctest in the component's build tree.
 # Card-free tests, run by the pin-bump gate and PR CI (bigcherry component-tests). The GPU tests r3_route_compact_test
@@ -19,7 +21,7 @@ outputs = ["kernels/libr3moe.so", "helpers/libbc_moe_host.so", "helpers/r3_moe_w
 # need a GPU, which the CI runner does not have, and run only under an explicit gpu lease. Any other registered test must
 # be declared here, or component-tests fails.
 [test]
-targets = ["r3_native_prequeue_contract_test", "r3_rank_launch_test", "r3_moe_mailbox_lifetime_test", "r3_moe_factory_bind_test", "r3_hook_identity_test", "r3_layer_map_wait_test", "r3_bootstrap_timing_test", "r3_helper_registration_test", "r3_hook_retire_test", "r3_generation_close_test", "r3_mailbox_trace_test", "r3_topology_v26_test", "r3_worker_topology_v26_test", "r3_v26_gpu_contract_test", "r3_moe_shm_test", "r3_moe_backend_test", "r3_worker_share_test", "r3_worker_heat_test", "r3_heat_source_test", "r3_policy_input_test", "r3_policy_live_test", "r3_policy_config_test", "r3_policy_driver_test", "r3_policy_effect_test", "r3_service_stats_test", "r3_policy_measure_test", "r3_policy_replay_test",
+targets = ["r3_native_prequeue_contract_test", "r3_rank_launch_test", "r3_hook_identity_test", "r3_layer_map_wait_test", "r3_bootstrap_timing_test", "r3_helper_registration_test", "r3_hook_retire_test", "r3_generation_close_test", "r3_mailbox_trace_test", "r3_topology_v26_test", "r3_worker_topology_v26_test", "r3_v26_gpu_contract_test", "r3_moe_shm_test", "r3_moe_backend_test", "r3_worker_share_test", "r3_worker_heat_test", "r3_heat_source_test", "r3_policy_input_test", "r3_policy_live_test", "r3_policy_config_test", "r3_policy_driver_test", "r3_policy_effect_test", "r3_service_stats_test", "r3_policy_measure_test", "r3_policy_replay_test",
            "r3_moe_epoch_test", "r3_combine_f16_test", "r3_combine_pool_test",
            "r3_admission_ledger_test", "r3_mailbox_completion_test", "r3_owner_generation_test",
            "r3_f3_route_contract_test", "r3_f3_completion_contract_test", "r3_f3_ticket_contract_test", "r3_f3_cancel_contract_test",

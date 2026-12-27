@@ -42,7 +42,7 @@ static bool check_graph(const char* dir, const std::vector<std::string>& libs, i
 
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
-    std::vector<std::string> libs{"libr4d.so", "libr3moe.so", "libref.so"};
+    std::vector<std::string> libs{"libr4d.so", "libref.so"};
     if (argc > 2) libs.assign(argv + 2, argv + argc);
     for (int rows : {1, 4, 16, 2048})
         if (!check_graph(argv[1], libs, rows)) return 1;

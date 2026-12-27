@@ -54,18 +54,30 @@ using bc::serving::Json;
 using bc::serving::Options;
 namespace fs = std::filesystem;
 
+// A release carries no layout (RSC52): the host names the folders.
+constexpr const char* kNoLayouts = "no layouts folder: set BIGCHERRY_CONFIGS or pass --configs";
+// Why NAME.yaml was not found: no folder named at all, or the folders that were searched.
+std::string no_layout(const std::string& name, const std::vector<fs::path>& given) {
+    std::string searched;
+    for (const fs::path& dir : given) searched += (searched.empty() ? "" : ":") + dir.string();
+    if (given.empty())
+        if (const char* env = std::getenv("BIGCHERRY_CONFIGS")) searched = env;
+    if (searched.empty()) return std::string(kNoLayouts);
+    return "no " + name + ".yaml in " + searched;
+}
+
 void usage() {
     std::cout
         << "bc-serve (RSC01 read-only)\n"
            "  --detect [--json] [--sys-root DIR]\n"
            "  init [MODEL] --work-root DIR [--model-root DIR] [--configs DIR] [--name NAME] [--list]\n"
-           "                     write an editable config for this host's cards from the release's shipped configs\n"
+           "                     write an editable config for this host's cards from the layouts folder's configs\n"
            "  --schema\n"
            "  --validate <site.toml> [profile.toml] [--set key=value]\n"
            "  --explain [--json] [--site FILE] [--profile FILE] [--set key=value]\n"
            "  explain CONFIG [--json] [--configs DIR] [--site FILE] [--set key=value]\n"
-           "  --configs DIR       directories of NAME.yaml configs (repeatable; default BIGCHERRY_CONFIGS, else the\n"
-           "                     installed bundle's configs/): a config is one native Radiance YAML with an x-bigcherry\n"
+           "  --configs DIR       directories of NAME.yaml configs (repeatable; default BIGCHERRY_CONFIGS; a release\n"
+           "                     carries none): a config is one native Radiance YAML with an x-bigcherry\n"
            "                     section; its name selects as layout.name\n"
            "  --model-root DIR    the directory a config's relative model path is under (none by default)\n"
            "  --calibration FILE  calibration cache over seeds, including RHP16 per-plan measurement records\n"
@@ -101,7 +113,7 @@ void usage() {
            "with\n"
            "         positional CONFIG selects the RSC12 named config. Exit 0 stopped, "
            "96 canary, 97 plan, 98 busy\n"
-           "         v3 reads NAME.yaml from the verified bundle, else from --configs DIR; --native-config YAML names another file.\n"
+           "         v3 reads NAME.yaml from --configs DIR, else BIGCHERRY_CONFIGS; --native-config YAML names another file.\n"
            "  --work-root DIR     the platform's work root: holds the named-config store, so a start reuses the\n"
            "                     last measured plan of its config; without it every start measures\n"
            "  explain CONFIG --native-config YAML --model-root DIR [--engine-binary PATH]\n"
@@ -460,9 +472,8 @@ int session_command(const std::string& cmd, int argc, char** argv) {
     }
     if (native_config.empty() &&
         !config_name.empty() && (cmd == "serve" || cmd == "start" || cmd == "calibrate")) {
-        // A config is its YAML: NAME.yaml of --configs (else BIGCHERRY_CONFIGS), else of the verified bundle.
-        if (const fs::path found = bc::serving::config_yaml_for(config_name, opts.configs,
-                                                                prefix ? *prefix / "configs" : fs::path{});
+        // A config is its YAML: NAME.yaml of --configs, else of BIGCHERRY_CONFIGS. A release carries none (RSC52).
+        if (const fs::path found = bc::serving::config_yaml_for(config_name, opts.configs);
             !found.empty())
             native_config = found;
     }
@@ -472,7 +483,7 @@ int session_command(const std::string& cmd, int argc, char** argv) {
         if (!fs::is_regular_file(native_config) || !fs::is_directory(opts.model_root))
             throw std::runtime_error("--native-config and --model-root must name an existing file and directory");
     } else if (cmd == "serve" || cmd == "start" || cmd == "calibrate") {
-        throw std::runtime_error("serving needs " + config_name + ".yaml in the bundle or --configs DIR (or --native-config YAML) for a fresh start");
+        throw std::runtime_error(no_layout(config_name, opts.configs));
     }
     if (quality && step_phase_trace)
         throw std::runtime_error("--step-phase-trace is a serving-only diagnostic");
@@ -486,22 +497,13 @@ int session_command(const std::string& cmd, int argc, char** argv) {
         if (scoring) quality->output = fs::absolute(quality->output);
         if (record_requested) quality->corpus = fs::canonical(quality->corpus);
     }
-    if (!config_name.empty() && opts.configs.empty()) {
-        const char* env = std::getenv("BIGCHERRY_CONFIGS");
-        if (!env || !*env) {
-            if (!prefix)
-                throw std::runtime_error(
-                    "serve: no --configs or BIGCHERRY_CONFIGS and executable is not a verified release prefix");
-            opts.configs.push_back(*prefix / "configs");
-        }
-    }
     // A store from before the identity form is not read: say so once, with the command, and serve.
     if (!opts.calibration_cache.empty())
         if (const auto old = bc::serving::read_live_policy_rows(opts.calibration_cache, Json()).old_form_rows)
             std::cerr << "bc-serve: WARNING calibration store " << opts.calibration_cache.string() << " holds " << old
                       << " row(s) in an old form; they are not used and live policy starts uncalibrated. Run: "
                       << bc::serving::live_policy_migrate_command(opts.calibration_cache, opts.model_root,
-                             prefix ? *prefix / "configs" : opts.configs.empty() ? fs::path() : opts.configs.front())
+                             native_config.parent_path())
                       << std::endl;
     if (cmd == "start") {
         std::vector<std::string> child = {self.string(), "serve"};
@@ -707,16 +709,10 @@ int explain_command(int argc, char** argv) {
                         [](const std::string& s) { return s.starts_with("engine.radiance_home="); }))
             throw std::runtime_error("installed release refusal: runtime home is bound to verified prefix");
         opts.sets.push_back("engine.radiance_home=" + Json((*prefix / "radiance_home").string()).dump());
-        // As a start does: NAME.yaml of --configs, else BIGCHERRY_CONFIGS, else the verified bundle's configs/.
-        const char* env = std::getenv("BIGCHERRY_CONFIGS");
-        if (opts.configs.empty() && (!env || !*env)) opts.configs.push_back(*prefix / "configs");
     }
     if (rekey) {
         if (native_config.empty())
-            native_config = bc::serving::config_yaml_for(name, opts.configs,
-                                                         bc::serving::installed_prefix(self)
-                                                             ? *bc::serving::installed_prefix(self) / "configs"
-                                                             : fs::path{});
+            native_config = bc::serving::config_yaml_for(name, opts.configs);
         if (native_config.empty() || work_root.empty())
             throw std::runtime_error("records-rekey: needs the config's YAML, --model-root and --work-root");
     }
@@ -804,7 +800,7 @@ const std::string cache_note = work_root.empty()
 } // namespace
 
 // `bc-serve init [MODEL] --work-root DIR [--model-root DIR] [--configs DIR] [--name NAME] [--list] [--sys-root DIR]`:
-// write an editable config for this host's cards from the release's shipped configs (RSC24 gate B).
+// write an editable config for this host's cards from the layouts folder's configs (RSC24 gate B).
 int init_command(int argc, char** argv) {
     namespace ci = bc::serving::config_init;
     std::string model, name;
@@ -827,11 +823,14 @@ int init_command(int argc, char** argv) {
         else if (!arg.empty() && arg.front() != '-' && model.empty()) model = arg;
         else throw std::runtime_error("init: unknown or repeated option " + arg);
     }
-    if (configs.empty()) {
-        const fs::path self = fs::read_symlink("/proc/self/exe");
-        if (const auto prefix = bc::serving::installed_prefix(self)) configs.push_back(*prefix / "configs");
-        else throw std::runtime_error("init: not an installed release: name the shipped configs with --configs DIR");
-    }
+    if (configs.empty())
+        if (const char* env = std::getenv("BIGCHERRY_CONFIGS"))
+            for (std::stringstream parts(env); parts.good();) {
+                std::string part;
+                std::getline(parts, part, ':');
+                if (!part.empty()) configs.emplace_back(part);
+            }
+    if (configs.empty()) throw std::runtime_error("init: " + std::string(kNoLayouts));
     const auto cards = ci::cards_by_arch(bc::serving::detect(sys_root));
     auto found = ci::candidates(configs, model, cards);
     // A model file missing under --model-root takes a config out of the choice (it is still listed, with the reason).

@@ -6,6 +6,8 @@
 #   plugins       the kernel libraries under radiance_home/kernels/ the helper loads on this card, in selection order: the first
 #                 library with a matching row supplies it, so an override library (libr4d-bc) is listed ahead of the card's own
 #                 library, which is last (the helper takes its shared-kernel sibling and its private exports from it)
+#   mailbox       the library under radiance_home/kernels/ an engine of this card loads when the layout has helpers; a card type
+#                 with the engine role names one
 #   formats       the expert weight formats its backend runs: w4nl64, iq8r, iq2_xxs, iqr, mxfp4_up
 #   reserve-mib   VRAM left unused when a layout gives this card a budget (working buffers, code objects); a budget above
 #                 vram-mib - reserve-mib is refused
@@ -16,12 +18,14 @@ arch:
   gfx1201:
     description: "RDNA4 (Radeon AI PRO R9700)"
     plugins: ["libr4d-bc.so", "libr4d.so"]
+    mailbox: "libr3moe.so"
     formats: ["w4nl64", "iq8r", "iq2_xxs", "iqr", "mxfp4_up"]
     reserve-mib: 2048
     roles: ["engine", "helper"]
   gfx1100:
     description: "RDNA3 (Radeon RX 7900 XTX)"
     plugins: ["libr3d-bc.so", "libr3d.so"]
+    mailbox: "libr3moe_gfx11.so"
     formats: ["w4nl64", "iq8r", "iq2_xxs", "iqr", "mxfp4_up"]
     reserve-mib: 1024
     roles: ["engine", "helper"]

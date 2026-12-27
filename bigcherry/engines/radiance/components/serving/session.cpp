@@ -5,6 +5,7 @@
 #include "power_transaction.h"
 
 #include "config_loader.h"
+#include "yaml_reader.h"
 #include "native_tuning_fields.h"
 #include "feature_state.h"
 #include "helper_memory.h"
@@ -3178,6 +3179,27 @@ InspectedConfig inspect_config_snapshot(const fs::path& engine, const NativeConf
                                         const fs::path& radiance_home, const fs::path& sys_root, const Hooks& hooks,
                                         const Env& runtime_overrides, NativeConfigInspection* report_out) {
     const fs::path home = fs::canonical(radiance_home);
+    // Before the engine reads the file: a layout for a newer release normally holds an option or key this one does not
+    // know, and the engine's refusal would hide the reason. parse_yaml refuses some YAML (anchors, merge keys); such a
+    // file is checked after the inspector instead, from what the engine read.
+    nlohmann::json need;
+    bool read_early = false;
+    try {
+        const auto document = parse_yaml(snapshot.yaml_utf8(), yaml_path.string());
+        if (document.is_object() && document.contains("x-bigcherry") && document.at("x-bigcherry").is_object())
+            need = document.at("x-bigcherry").value("min-release", nlohmann::json());
+        read_early = true;
+    } catch (const std::runtime_error&) {
+    }
+    const auto check_release = [&](const std::optional<std::string>& minimum) {
+        try {
+            if (const std::string note = check_min_release(name, minimum, home); !note.empty())
+                std::cerr << "bc-serve: " << note << std::endl;
+        } catch (const std::runtime_error& error) {
+            throw PlanFailed(error.what());
+        }
+    };
+    if (need.is_string()) check_release(need.get<std::string>());
     const auto launch = prepare_native_launch(snapshot.resolution_root(), home,
                                               {{"ROCR_VISIBLE_DEVICES", "-1"}, {"HIP_VISIBLE_DEVICES", "-1"}},
                                               runtime_overrides, sys_root);
@@ -3192,6 +3214,7 @@ InspectedConfig inspect_config_snapshot(const fs::path& engine, const NativeConf
     out.model = report.model;
     out.tp_wire = report.tp_wire;
     out.x = report.x_bigcherry;
+    if (!read_early) check_release(out.x.min_release);
     if (report_out)
         *report_out = report;
     return out;
@@ -3860,7 +3883,7 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         attach_inspected_config(in.options, in.named_config, admission.authored_yaml, in.self, in.engine_binary,
                                 hooks, admission.resolution_root, admission.runtime_overrides, &sealed_snapshot);
     if (!in.options.inspected)
-        throw PlanFailed("serve: no config was read: name a CONFIG (NAME.yaml in the bundle or --configs)");
+        throw PlanFailed("serve: no config was read: name a CONFIG (NAME.yaml from --configs or BIGCHERRY_CONFIGS)");
     in.options.configs.clear();   // the sealed YAML is the one source: no file is read again
 
     const Json facts = detect(in.options.sys_root);

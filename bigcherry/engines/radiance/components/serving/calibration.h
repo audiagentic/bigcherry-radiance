@@ -36,6 +36,10 @@ public:
     static Calibration load(const nlohmann::json& seed, const std::filesystem::path& cache = {});
     // The release's seeds (data/calibration.yaml) plus `cache`.
     static Calibration standard(const std::filesystem::path& cache = {});
+    // Adds the values a layout file states for itself (x-bigcherry.calibration, RSC52). Each applies to `layout` only, so it
+    // names no layout of its own. It ranks above the release's seed and below the host's refit of equal specificity, and
+    // its source reads "seed": it is a seed, kept with the layout.
+    void add_layout(const std::string& layout, const nlohmann::json& entries);
     // The selected entry, or nothing when none matches (a parameter an objective does not use, e.g. no KV backing floor
     // for throughput). Ambiguous entries are an error.
     std::optional<Calibrated> find(const std::string& key, const CalibrationMatch& at) const;
@@ -51,6 +55,7 @@ private:
     struct Entry {
         std::string key, seeded, evidence, source;
         nlohmann::json match, value;
+        int rank = 0;   // at equal specificity: 0 release seed, 1 the layout file's own, 2 the host's refit
     };
     std::vector<Entry> entries_;
     std::vector<std::string> problems_;

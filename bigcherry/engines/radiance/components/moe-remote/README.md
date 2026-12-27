@@ -1,8 +1,8 @@
-# moe-remote: remote-MoE hand-off helper and mailbox plugin
+# moe-remote: remote-MoE hand-off helper and host library
 
 ## Summary
 
-A separate `r3_moe_worker` process per helper card owns routed experts and computes their rows over a pinned-host mailbox with GPU-side signals. `libr3moe` is the engine-side plugin for the production `rad0002_moe_remote_handoff` hooks; `libr3` still owns the engine's kernel overrides.
+A separate `r3_moe_worker` process per helper card owns routed experts and computes their rows over a pinned-host mailbox with GPU-side signals. `libbc_moe_host.so` is the engine's host side of the production `rad0002_moe_remote_handoff` hooks; the kernel libraries that fill their operations are the `libr3moe` component's.
 
 ## Outcome
 

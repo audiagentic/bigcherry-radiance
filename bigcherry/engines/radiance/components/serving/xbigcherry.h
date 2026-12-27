@@ -28,6 +28,10 @@ struct XBigcherry {
     std::optional<std::string> variant_of;
     // The config `bc-serve init` prefers for its model among those using the same number of cards.
     bool recommended = false;
+    // The oldest release this layout works with, as MAJOR.MINOR.PATCH; absent: any.
+    std::optional<std::string> min_release;
+    // Calibration values measured on this layout (calibration.yaml's entry form, without match.layout).
+    nlohmann::json calibration = nlohmann::json::array();
     std::vector<std::string> differs;
     std::vector<XRank> ranks;
     std::vector<XHelperGroup> helpers;

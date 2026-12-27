@@ -11,7 +11,7 @@ the owned int8 tile `r2_i8_tile.h`), and the owned W4 row `moe_gemm_w4a8_rows_bc
 
 [GLM11 gated comparison](../../../../docs/evidence/2026-12-23-glm11-gfx1030-gated/README.md) measured the native gated kernel against 2120.6.0 on RX 6900 XT. All 216 cases matched and median launch times fell 3.9–29.1%.
 
-Built. The one gfx1030 comparison against libr2 (RUM32 D2-3 window 2) covered `moe_gemm_i8a8` (identical output, time ratio 0.976); that comparison did not cover the W4 rows, gather or gated quantiser (`docs/planning/active/patching-radiance-upstream/RUM32.md`). The libr2 rows not carried over (IQ2 ggml, activation and kv-store rows, mod4 and E4M3 GEMM) are not selected by any shipped gfx1030 configuration; restore point: the commit before D2-4.
+Built. The one gfx1030 comparison against libr2 (RUM32 D2-3 window 2) covered `moe_gemm_i8a8` (identical output, time ratio 0.976); that comparison did not cover the W4 rows, gather or gated quantiser (`docs/planning/completed/patching-radiance-upstream/RUM32.md`). The libr2 rows not carried over (IQ2 ggml, activation and kv-store rows, mod4 and E4M3 GEMM) are not selected by any shipped gfx1030 configuration; restore point: the commit before D2-4.
 
 ## Detail
 
