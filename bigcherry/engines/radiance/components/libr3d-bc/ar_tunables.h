@@ -19,6 +19,8 @@ const int64_t kArAcq[]      = { 0, 1 };
 const int64_t kArTsMin[]    = { 0, 16384, 32768, 65536, 131072, 262144 };
 
 const int64_t kArTsPieces[] = { 1, 2, 4, 8, 16 };
+const int64_t kArTsPiecesLow[] = { 1, 2, 4 };
+const int64_t kArTsPiecesLowMin[] = { 0, 24576, 32768, 40960, 45056, 49152, 53248, 61440, 73728, 98304 };
 
 const int64_t kArTsDuplex[] = { 0, 1 };
 
@@ -29,6 +31,8 @@ const RadTunable tAr[] = {
   /* BC_VTP36_TS3O_AXIS_AR (rad0033) */
   { "ts_once", kArTsDuplex, (int)(sizeof(kArTsDuplex) / sizeof(kArTsDuplex[0])), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, (int)(sizeof(kArTsPieces) / sizeof(kArTsPieces[0])), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
+  { "ts_pieces_low", kArTsPiecesLow, (int)(sizeof(kArTsPiecesLow) / sizeof(kArTsPiecesLow[0])), 1, "three-rank exact two-shot: pieces per block below the piece floor" },
+  { "ts_pieces_low_min", kArTsPiecesLowMin, (int)(sizeof(kArTsPiecesLowMin) / sizeof(kArTsPiecesLowMin[0])), 0, "three-rank exact two-shot: elements from which ts_pieces_low applies; smaller messages run in one piece" },
   { "ts_pieces_min", kArTsPiecesMin, (int)(sizeof(kArTsPiecesMin) / sizeof(kArTsPiecesMin[0])), 0, "three-rank exact two-shot: elements from which ts_pieces applies; 0 = the instance piece floor" },
   { "ts_fuse", kArTsDuplex, (int)(sizeof(kArTsDuplex) / sizeof(kArTsDuplex[0])), 0, "three-rank exact two-shot in pieces: 1 = a step sends the next piece and assembles the previous one in one loop, so both link directions carry bytes at once" },
   { "ts_duplex", kArTsDuplex, (int)(sizeof(kArTsDuplex) / sizeof(kArTsDuplex[0])), 0, "three-rank exact two-shot: 1 = the duplex link weights where the settled ones apply" },
@@ -44,6 +48,8 @@ const RadTunable tArLane[] = {
   /* BC_VTP36_TS3O_AXIS_LANE (rad0033) */
   { "ts_once", kArTsDuplex, (int)(sizeof(kArTsDuplex) / sizeof(kArTsDuplex[0])), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, (int)(sizeof(kArTsPieces) / sizeof(kArTsPieces[0])), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
+  { "ts_pieces_low", kArTsPiecesLow, (int)(sizeof(kArTsPiecesLow) / sizeof(kArTsPiecesLow[0])), 1, "three-rank exact two-shot: pieces per block below the piece floor" },
+  { "ts_pieces_low_min", kArTsPiecesLowMin, (int)(sizeof(kArTsPiecesLowMin) / sizeof(kArTsPiecesLowMin[0])), 0, "three-rank exact two-shot: elements from which ts_pieces_low applies; smaller messages run in one piece" },
   { "ts_pieces_min", kArTsPiecesMin, (int)(sizeof(kArTsPiecesMin) / sizeof(kArTsPiecesMin[0])), 0, "three-rank exact two-shot: elements from which ts_pieces applies; 0 = the instance piece floor" },
   { "ts_fuse", kArTsDuplex, (int)(sizeof(kArTsDuplex) / sizeof(kArTsDuplex[0])), 0, "three-rank exact two-shot in pieces: 1 = a step sends the next piece and assembles the previous one in one loop, so both link directions carry bytes at once" },
   { "ts_duplex", kArTsDuplex, (int)(sizeof(kArTsDuplex) / sizeof(kArTsDuplex[0])), 0, "three-rank exact two-shot: 1 = the duplex link weights where the settled ones apply" },

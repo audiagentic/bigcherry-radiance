@@ -1,0 +1,6 @@
+# GLM15: apply softmax scaling after the dot product, including the one-wave decode.
+@@ find 1
+#define G8_D_OPT    3429947
+@@ replace
+#define G8_D_OPT    (3429947 & ~O_FOLDQ)
+@@ end

@@ -2550,6 +2550,16 @@ TEST(museglimmer_declares_the_packed_cache_at_head_dim_128_only) {
         RadBuilder b;   /* the fixture's gqa is 2: no attention row would serve it */
         CHECK_EQ(stderr_of_rc([&] { return museglimmer::declare(&b, &wide, &ctx); }), RAD_E_UNSUPPORTED);
     }
+    wide.n_head = 8;
+    {
+        RadBuilder four;
+        CHECK_EQ(stderr_of_rc([&] { return museglimmer::declare(&four, &wide, &ctx); }), RAD_E_UNSUPPORTED);
+    }
+    wide.n_head = 16;
+    {
+        RadBuilder eight;
+        REQUIRE_EQ(museglimmer::declare(&eight, &wide, &ctx), RAD_OK);
+    }
     wide.n_head = 32;
     RadArchProbe probe{};
     CHECK_OK(museglimmer::probe(&wide, &probe));

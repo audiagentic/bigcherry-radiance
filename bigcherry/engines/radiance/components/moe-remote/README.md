@@ -18,6 +18,13 @@ The helper receives its whole configuration as typed `HelperSettings` (`serving/
 
 Startup timing: each helper logs one `r3_moe_worker: bootstrap_stage_timing {json}` line when its bootstrap ends, before the `ready shm` line (`worker_bootstrap_timing.h`). Stages `map_wait` (waiting for the engine's layer map), `read` (buffered source-plane pread), `relayout` (CPU W4 relayout), `h2d` (synchronous per-plane copy), `table` (pointer tables), `layer_load` (the whole per-layer load, containing the four before it) and `seal`, each as `[bytes, calls, total_ns, max_ns]`, in `totals` and per layer. The engine logs one `libr3: layer_map_wait {json}` line (calls, total_ns, max_ns, per layer) with its first rank attach after the seal: its wait for helpers to consume the maps it publishes while declaring layers. Both are startup-only; nothing is timed on the decode path.
 
+## Expert read ahead at start (RSC63)
+
+While one expert layer uploads, `expert_reader.h` reads the next one: the planes of the experts the runtime map keeps,
+in file order, eight direct reads in flight, into one of two ordinary-memory buffers of at most 1 GiB each. What is
+not in a buffer (over the cap, a failed read) is read as before. The buffers are not counted in the start's host-memory
+check: both are freed before the engine pins its n-gram table, which is the start's peak.
+
 ## W4 expert rows
 
 The helper has no GEMM or GEMV kernel of its own for W4NL64 experts: every call goes through the card library's `moe_gemm_q` row. Each card's library carries

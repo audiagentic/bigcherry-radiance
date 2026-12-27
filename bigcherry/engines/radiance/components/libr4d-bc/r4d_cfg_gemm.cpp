@@ -16,3 +16,10 @@ extern "C" void r4d_cfg_gemm(const RadArgs* a, R4dGemmCfg* out) {
     out->npw = key("npw", 1);
     out->nt = key("nt", 1);
 }
+
+// The packed attention launcher reads the same splits override as libr4d's tAttnSplit.
+// Zero selects the shape-dependent split count.
+extern "C" void r4d_cfg_split(const RadArgs* a, R4dSplitCfg* out) {
+    long long v = 0;
+    out->splits = (int)(rad_args_geti(a, "splits", &v) ? v : 0);
+}

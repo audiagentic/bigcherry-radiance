@@ -359,8 +359,8 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     /* ---- two KV groups (spec §7.2): the sliding layers' pool recycles blocks below the window,
      * the full layers' does not. A group with no bound layers is a declare error. */
     const bool packed = ctx->kv_layout != RAD_KVQ_NONE;   /* BC_GLM09 */
-    if (packed && (ctx->kv_layout != RAD_KVQ_B16I8 || g.head_dim != 128 || g.gqa() != 16)) {   /* only gqa-16 rows exist */
-        fprintf(stderr, "radiance: museglimmer: the packed cache is bf16_i8 at head_dim 128 with 16 queries a KV head on each rank\n");
+    if (packed && (ctx->kv_layout != RAD_KVQ_B16I8 || g.head_dim != 128 || (g.gqa() != 8 && g.gqa() != 16))) {
+        fprintf(stderr, "radiance: museglimmer: the packed cache is bf16_i8 at head_dim 128 with 8 or 16 queries a KV head on each rank\n");
         return RAD_E_UNSUPPORTED;
     }
     const uint32_t kvdt = rad_kv_cache_dtype(ctx, RAD_BF16);

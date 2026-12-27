@@ -1928,8 +1928,16 @@ static int ts3_exact(const RadArgs* a, RadStream s, bool any_size) {
     /* BC_VTP36_TS3P_PIECES (rad0032): `ts_pieces` from `ts_pieces_min` elements, by default the instance's
      * piece floor, as the eight-rank row. */
     const long ts_floor = RAD_AR_FN(cfg_ar_ts_pieces_min)(a) > 0 ? RAD_AR_FN(cfg_ar_ts_pieces_min)(a) : (long)in->pieces_min;
-    const long ts_pieces = c.numel >= ts_floor ? (long)RAD_AR_FN(cfg_ar_ts_pieces)(a) : 1L;
+    /* below the floor `ts_pieces_low` pieces from `ts_pieces_low_min` elements, one piece under that */
+    const long ts_low = c.numel >= (long)RAD_AR_FN(cfg_ar_ts_pieces_low_min)(a) ? (long)RAD_AR_FN(cfg_ar_ts_pieces_low)(a) : 1L;
+    const long ts_pieces = c.numel >= ts_floor ? (long)RAD_AR_FN(cfg_ar_ts_pieces)(a) : ts_low;
     if (ts_pieces < 1 || ts_pieces > R4D_AR_TS_MAX_PIECES) return RAD_E_INVAL;
+    static std::once_flag said_floor;
+    std::call_once(said_floor, [&] {
+        std::fprintf(stderr, "[" RAD_AR_TAG "] 3-rank two-shot pieces: %d from %ld elements, below it %d from %ld, else 1\n",
+                     (int)RAD_AR_FN(cfg_ar_ts_pieces)(a), ts_floor,
+                     (int)RAD_AR_FN(cfg_ar_ts_pieces_low)(a), (long)RAD_AR_FN(cfg_ar_ts_pieces_low_min)(a));
+    });
     /* `ts_fuse` needs a step that both sends and assembles: three pieces or more. */
     const long ts_fuse = (ts_pieces > 2 && RAD_AR_FN(cfg_ar_ts_fuse)(a) != 0) ? 1L : 0L;
     /* BC_VTP36_TS3O_ENTRY (rad0033): through the host mailbox every card maps every rank's scratch, so the

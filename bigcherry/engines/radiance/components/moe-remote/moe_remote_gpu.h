@@ -13,6 +13,7 @@
 #include "worker_move_slots.h"
 #include "worker_generation_tables.h"
 #include "worker_bootstrap_timing.h"
+#include "expert_reader.h"
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -563,6 +564,40 @@ public:
      * cleared after; null, so untimed, for live moves. The timer outlives every call made while it is set. */
     void set_bootstrap_timer(r3::bootstrap_timing::Timer* t) { boot_timer_ = t; }
 
+    /* RSC63: start reading the planes of this helper's experts of `layer` into the buffer the last started layer does
+     * not use, unless one already holds it. end_read_ahead() frees both after the bootstrap. */
+    void read_ahead(uint32_t layer, const std::vector<std::pair<uint32_t, uint32_t>>& owned) {
+        for (const auto& b : ahead_) if (b && b->holds(layer)) return;
+        std::vector<r3::expert_reader::Range> planes;
+        for (auto [l, e] : owned) {
+            if (l != layer) continue;
+            for (int side = 0; side < 2; ++side) {
+                const RadFileEntry* w = model_.weight(l, e, side);
+                WeightPlan p;
+                if (!w || !plan_weight(w, side == 0, &p)) continue;   /* upload_weight says why */
+                auto take = [&](int sel) {
+                    if (sel < 0 || uint32_t(sel) >= w->n_planes) return;
+                    const RadFilePlane* fp = model_.plane(w, sel);
+                    planes.push_back({fp->offset, fp->bytes});
+                };
+                if (weight_format_ == MOE_FMT_IQ2_XXS) {
+                    for (size_t i = 0; i < p.native_planes.size(); ++i) take(int(i));
+                } else if (weight_format_ == MOE_FMT_IQR) {
+                    for (int sel : p.native_sel) take(sel);
+                    for (int sel : p.native_scale_sel) take(sel);
+                } else {
+                    const int n = weight_format_ == MOE_FMT_IQ8R || weight_format_ == MOE_FMT_MXFP4_UP ? 1 : 2;
+                    for (int i = 0; i < n; ++i) { take(p.code_sel[i]); take(p.scale_sel[i]); }
+                }
+            }
+        }
+        last_ahead_ ^= 1;
+        auto& b = ahead_[last_ahead_];
+        if (!b) b = std::make_unique<r3::expert_reader::LayerBuffer>();
+        b->start(model_.fd, layer, std::move(planes));
+    }
+    void end_read_ahead() { for (auto& b : ahead_) b.reset(); }
+
     bool load_layer(uint32_t layer,
                     const std::vector<std::pair<uint32_t, uint32_t>>& owned,
                     const int32_t* slot_of_expert) {
@@ -571,6 +606,11 @@ public:
         if (layer_loaded_[layer]) return true;
         if (boot_timer_) boot_timer_->set_layer(layer);
         r3::bootstrap_timing::Scope layer_span(boot_timer_, r3::bootstrap_timing::Stage::LayerLoad);
+        for (auto& b : ahead_)
+            if (b && b->holds(layer)) {
+                r3::bootstrap_timing::Scope wait_span(boot_timer_, r3::bootstrap_timing::Stage::Read, 0);
+                b->wait();
+            }
 
         std::vector<uint8_t> seen(experts(), 0);
         uint32_t nreg = 0;
@@ -1435,6 +1475,8 @@ private:
     uint64_t loading_size_ = 0, loading_used_ = 0;
 
     HostBounce load_bounce_;
+    std::unique_ptr<r3::expert_reader::LayerBuffer> ahead_[2];   /* RSC63: the bootstrap's read ahead */
+    int last_ahead_ = 0;
     Buffer d_layer_tables_, d_expert_slot_;
     std::array<uint32_t, r3::moe_shm::kSmallClasses> class_rows_{};   /* enabled small-lane (pre-queued) step sizes */
     uint32_t class_count_ = 0;
@@ -1684,6 +1726,12 @@ private:
         const RadFilePlane* fp = model_.plane(e, sel);
         out->resize((size_t)fp->bytes);
         r3::bootstrap_timing::Scope read_span(boot_timer_, r3::bootstrap_timing::Stage::Read, fp->bytes);
+        for (const auto& b : ahead_)
+            if (const uint8_t* got = b ? b->find(fp->offset, fp->bytes) : nullptr) {
+                std::memcpy(out->data(), got, out->size());
+                t->data = out->data();
+                return true;
+            }
         size_t done = 0;
         while (done < out->size()) {
             const size_t n = std::min(load_bounce_.bytes, out->size() - done);

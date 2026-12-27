@@ -60,10 +60,14 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${packed_rules} $
 execute_process(COMMAND ${Python3_EXECUTABLE} -B ${packed_dir}/generate.py ${RADIANCE_SRC} ${CMAKE_CURRENT_BINARY_DIR} qkv
     COMMAND_ERROR_IS_FATAL ANY)
 set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/packed_qkv.hip PROPERTIES INCLUDE_DIRECTORIES "${RADIANCE_SRC}/libgeneric;${RADIANCE_SRC}/kernelcommon")
+set_source_files_properties(packed_global.hip PROPERTIES INCLUDE_DIRECTORIES "${r4d_rw}")
+set(window_unit ${CMAKE_CURRENT_BINARY_DIR}/units/packed_window.hip)
+file(GENERATE OUTPUT ${window_unit} CONTENT "#define BC_PACKED_WINDOW_ONLY 1\n#include \"../r4d-src/r4d_attn_paged_window.hip\"\nextern \"C\" int bc_rad_attn_window_h128_gqa16_b16i8(const RadArgs* a, RadStream s) { return r4d_win::launch_attn<128, 16, 3>(a, s); }\n")
 rad_add_plugin(libr4d-bc kernels
   SOURCES     "${CMAKE_CURRENT_SOURCE_DIR}/../kernel-shared/host/registry.cpp" "${r4d}/r4d_shapes.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/extra_rows.cpp"
               ${r4d}/r4d_iqr_layout.cpp ${r4d}/r4d_layout.cpp ${r4d}/r4d_fp8_layout.cpp ${r4d}/r4d_fuse.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../libr2d-bc/r2_w4_rows_contract.cpp ${CMAKE_CURRENT_SOURCE_DIR}/r4d_cfg_gemm.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../../shim/bc_helper_config.cpp ${r4d}/r4d_hsimd.cpp ${r4d_simd_objects}
-  HIP_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/had_quant_act_fp8.hip" ${moe_unit} "${CMAKE_CURRENT_SOURCE_DIR}/w4_gemv_row.hip"
+  HIP_SOURCES packed_global.hip ${window_unit}
+              "${CMAKE_CURRENT_SOURCE_DIR}/had_quant_act_fp8.hip" ${moe_unit} "${CMAKE_CURRENT_SOURCE_DIR}/w4_gemv_row.hip"
               ${r4d}/r4d_keyed.hip ${r4d_rw}/r4d_gemm_i8a8.hip ${CMAKE_CURRENT_BINARY_DIR}/packed_qkv.hip
   GPU_TARGETS gfx1201
   INCLUDES    ${CMAKE_CURRENT_SOURCE_DIR} ${r4d} ${RADIANCE_SRC}/libquant ${RADIANCE_SRC}/kernelcommon ${CMAKE_CURRENT_SOURCE_DIR}/../../shim)   # the gfx11 instruction stand-ins (bc_gfx11_i8.h)
@@ -76,7 +80,9 @@ target_compile_definitions(libr4d-bc PRIVATE BC_PLUGIN_NAME="libr4d-bc" BC_PLUGI
 target_link_libraries(libr4d-bc PRIVATE ${CMAKE_DL_LIBS} ${RAD_HIP_RUNTIME})
 # The compiled upstream units define many symbols of their own (r4d_shape_*, r4d_fuse_*, r4d_hsimd_*, the included quantiser's r4d_* entry points): the plugin exports
 # only the plugin ABI and what the IQR overlay exported before them (exports.map).
-target_link_options(libr4d-bc PRIVATE "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
+target_link_options(libr4d-bc PRIVATE
+  "LINKER:--no-undefined"
+  "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
 set_property(TARGET libr4d-bc APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
 
 # The built-plugin test: the row table and hook contract of the BUILT libr4d-bc.so (a declared component test, component.toml [test] targets). The lane's component-tests

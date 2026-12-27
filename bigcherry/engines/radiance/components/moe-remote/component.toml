@@ -23,7 +23,7 @@ targets = ["r3_native_prequeue_contract_test", "r3_rank_launch_test", "r3_moe_ma
            "r3_moe_epoch_test", "r3_combine_f16_test", "r3_combine_pool_test",
            "r3_admission_ledger_test", "r3_mailbox_completion_test", "r3_owner_generation_test",
            "r3_f3_route_contract_test", "r3_f3_completion_contract_test", "r3_f3_ticket_contract_test", "r3_f3_cancel_contract_test",
-           "r3_worker_slot_pool_test", "r3_worker_stop_cause_test", "r3_lane_stall_test", "r3_lane_reload_test", "r3_lane_in_use_test", "r3_replay_bootstrap_test", "r3_combine_epoch_test",
+           "r3_expert_reader_test", "r3_worker_slot_pool_test", "r3_worker_stop_cause_test", "r3_lane_stall_test", "r3_lane_reload_test", "r3_lane_in_use_test", "r3_replay_bootstrap_test", "r3_combine_epoch_test",
            "r3_forced_move_test", "r3_segment_version_test", "r3_helper_settings_test", "r3_helper_plugin_config_test", "r3_helper_plugin_set_test", "r3_policy_calibration_test", "r3_policy_derive_test", "r3_policy_probe_test", "r3_replay_memory_test", "r3_tp_exactly_once_test", "r3_worker_footprint_test", "r3_credited_heat_source_test", "r3_credited_heat_ring_test", "r3_native_helper_executor_iqr_test", "r3_native_helper_iqr_select_test", "r3_native_helper_iqr_declare_test", "r3_native_helper_mx_declare_test", "r3_native_helper_w4_declare_test", "r3_weight_footprint_test"]
 
 # Only active helper-side environment readers remain here. Engine-side

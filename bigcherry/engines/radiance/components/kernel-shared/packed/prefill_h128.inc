@@ -19,3 +19,12 @@ extern "C" int bc_rad_attn_prefill_h128_gqa16_b16i8(const RadArgs* a, RadStream 
 extern "C" int bc_rad_attn_prefill_h128_gqa16w_b16i8(const RadArgs* a, RadStream s) {
     return packed_prefill_h128<16, 1>(a, s);
 }
+extern "C" int64_t bc_rad_attn_prefill_h128_gqa8_b16i8_scratch(const RadArgs* a) {
+    return r3dh_prefill_scratch<G8_P_NWARPS, G8_P_TILE, 128, 8>(a, 392);
+}
+extern "C" int bc_rad_attn_prefill_h128_gqa8_b16i8(const RadArgs* a, RadStream s) {
+    return packed_prefill_h128<8, 0>(a, s);
+}
+extern "C" int bc_rad_attn_prefill_h128_gqa8w_b16i8(const RadArgs* a, RadStream s) {
+    return packed_prefill_h128<8, 1>(a, s);
+}

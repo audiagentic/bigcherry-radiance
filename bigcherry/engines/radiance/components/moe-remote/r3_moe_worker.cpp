@@ -467,6 +467,20 @@ int main(int argc, char** argv) {
             raise_fault(h);
             return 1;
         }
+        /* RSC63: this layer's experts and, when its map is in, the next expert layer's are read while this one uploads. */
+        if (gpu && load(&h->layer_map_ready[layer])) {
+            /* Only what the runtime map keeps: the engine's map drops some statically owned experts. */
+            auto read = [&](uint32_t l) {
+                std::vector<std::pair<uint32_t, uint32_t>> kept;
+                for (auto [ol, oe] : owned.expert)
+                    if (ol == l && layer_slot(map, ol, oe) >= 0) kept.emplace_back(ol, oe);
+                gpu->read_ahead(l, kept);
+            };
+            read(layer);
+            uint32_t next = layer + 1;
+            while (next < model.layers && !model.has_expert_data(next)) ++next;
+            if (next < model.layers && load(&h->layer_map_ready[next])) read(next);
+        }
         const char* layer_error = nullptr;
         if (!r3::epoch::bootstrap_runtime_layer(
                 map, owned, helper_index, layer,
@@ -479,7 +493,10 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    if (gpu) gpu->set_bootstrap_timer(nullptr);
+    if (gpu) {
+        gpu->set_bootstrap_timer(nullptr);
+        gpu->end_read_ahead();
+    }
     Owned runtime_owned;
     for (auto [l, e] : owned.expert) {
         if (!load(&h->layer_map_ready[l]) || layer_slot(map, l, e) < 0) continue;

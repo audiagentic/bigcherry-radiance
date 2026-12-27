@@ -169,7 +169,7 @@ The specification is `docs/design/serving-manifest-v2/spec.md`; every value belo
 | `/spec/processes/engine/limits/host` | string, length ≥ 1 |  | policy | `--host` / Config.host | Engine flag `--host` (amendment 13). Value text as the flag takes it (ADDR). |
 | `/spec/processes/engine/limits/http_threads` | `uint` |  | policy | `--http-threads` / native option | Engine flag `--http-threads` (amendment 13). |
 | `/spec/processes/engine/limits/keep_alive_timeout` | string, length ≥ 1 |  | policy | `--keep-alive-timeout` / native option | Engine flag `--keep-alive-timeout` (amendment 13). Value text as the flag takes it (S). |
-| `/spec/processes/engine/limits/max_body_mib` | `uint` |  | policy | `--max-body-mib` / Config.cors | Engine flag `--max-body-mib` (amendment 13). |
+| `/spec/processes/engine/limits/max_body_mib` | `uint` |  | policy | `--max-body-mib` / Config.http_max_body_mib | Engine flag `--max-body-mib` (amendment 13). |
 | `/spec/processes/engine/limits/max_queued_requests` | `uint` |  | policy | `--max-queued-requests` / native option | Engine flag `--max-queued-requests` (amendment 13). |
 | `/spec/processes/engine/limits/max_stop_bytes` | `uint` |  | policy | `--max-stop-bytes` / native option | Engine flag `--max-stop-bytes` (amendment 13). |
 | `/spec/processes/engine/limits/max_stop_strings` | `uint` |  | policy | `--max-stop-strings` / native option | Engine flag `--max-stop-strings` (amendment 13). |
@@ -184,7 +184,7 @@ The specification is `docs/design/serving-manifest-v2/spec.md`; every value belo
 | `/spec/processes/engine/chat/reasoning_effort` | string, length ≥ 1 |  | policy | `--reasoning-effort` / Config.reasoning_effort | Engine flag `--reasoning-effort` (amendment 13). Value text as the flag takes it (S). |
 | `/spec/processes/engine/chat/reasoning_effort_map` | string, length ≥ 1 |  | policy | `--reasoning-effort-map` / native option | Engine flag `--reasoning-effort-map` (amendment 13). Value text as the flag takes it (MAP). |
 | `/spec/processes/engine/chat/reasoning_format` | string, length ≥ 1 |  | policy | `--reasoning-format` / Config.reasoning_format | Engine flag `--reasoning-format` (amendment 13). Value text as the flag takes it (MODE). |
-| `/spec/processes/engine/chat/thinking_token_budget` | `uint` |  | policy | `--thinking-token-budget` / Config.generation_config | Engine flag `--thinking-token-budget` (amendment 13). |
+| `/spec/processes/engine/chat/thinking_token_budget` | `uint` |  | policy | `--thinking-token-budget` / Config.thinking_token_budget | Engine flag `--thinking-token-budget` (amendment 13). |
 | `/spec/processes/engine/lora` | object `EngineLora` |  | policy |  | LoRA adapters and control vectors (amendment 13). Every member is optional and binds to one engine flag; an absent member leaves the engine's own default. |
 | `/spec/processes/engine/lora/control_vector` | string, length ≥ 1 |  | policy | `--control-vector` / Config.control_vector | Engine flag `--control-vector` (amendment 13). Value text as the flag takes it (MODE). |
 | `/spec/processes/engine/lora/lora_dir` | string, length ≥ 1 |  | policy | `--lora-dir` / Config.lora.dir | Engine flag `--lora-dir` (amendment 13). Value text as the flag takes it (DIR). |
@@ -198,8 +198,8 @@ The specification is `docs/design/serving-manifest-v2/spec.md`; every value belo
 | `/spec/processes/engine/vision/max_source_pixels` | `uint` |  | policy | `--max-source-pixels` / native option | Engine flag `--max-source-pixels` (amendment 13). |
 | `/spec/processes/engine/vision/mm_max_patches` | `uint` |  | policy | `--mm-max-patches` / Config.mm_max_patches | Engine flag `--mm-max-patches` (amendment 13). |
 | `/spec/processes/engine/vision/video_fps` | string, length ≥ 1 |  | policy | `--video-fps` / Config.video_fps | Engine flag `--video-fps` (amendment 13). Value text as the flag takes it (F). |
-| `/spec/processes/engine/vision/video_max_frame_tokens` | `uint` |  | policy | `--video-max-frame-tokens` / Config.kld_record | Engine flag `--video-max-frame-tokens` (amendment 13). |
-| `/spec/processes/engine/vision/video_max_frames` | `uint` |  | policy | `--video-max-frames` / Config.kld_record | Engine flag `--video-max-frames` (amendment 13). |
+| `/spec/processes/engine/vision/video_max_frame_tokens` | `uint` |  | policy | `--video-max-frame-tokens` / Config.video_max_frame_tokens | Engine flag `--video-max-frame-tokens` (amendment 13). |
+| `/spec/processes/engine/vision/video_max_frames` | `uint` |  | policy | `--video-max-frames` / Config.video_max_frames | Engine flag `--video-max-frames` (amendment 13). |
 | `/spec/processes/engine/vision/video_max_pixels` | `uint` |  | policy | `--video-max-pixels` / native option | Engine flag `--video-max-pixels` (amendment 13). |
 | `/spec/processes/engine/vision/video_min_frames` | `uint` |  | policy | `--video-min-frames` / native option | Engine flag `--video-min-frames` (amendment 13). |
 | `/spec/processes/engine/vision/video_min_pixels` | `uint` |  | policy | `--video-min-pixels` / native option | Engine flag `--video-min-pixels` (amendment 13). |
@@ -222,11 +222,11 @@ The specification is `docs/design/serving-manifest-v2/spec.md`; every value belo
 | `/spec/processes/engine/tuning/p2p` | string, length ≥ 1 |  | policy | `--p2p` / Config.p2p | Engine flag `--p2p` (amendment 13). Value text as the flag takes it (MODE). |
 | `/spec/processes/engine/tuning/prefill_governor` | string, length ≥ 1 |  | policy | `--prefill-governor` / Config.prefill_governor | Prefill admission and order policy, `kind=arrival\|cap\|budget;key=value;...` (rad0036, VTP42). `cap`: `max_seqs` prefills with more than `long_tokens` left at once; `budget`: prompt left in flight within `factor` x the largest request; common `order=arrival\|remaining` and `age_ms`. Unset is arrival, the engine's own order; the engine rejects an invalid spec at start. |
 | `/spec/processes/engine/tuning/prefill_interleave` | `uint` |  | policy | `--prefill-interleave` / native option | Engine flag `--prefill-interleave` (amendment 13). |
-| `/spec/processes/engine/tuning/prefill_span` | `uint` |  | policy | `--prefill-span` / Config.checkpoint_slots | Engine flag `--prefill-span` (amendment 13). |
-| `/spec/processes/engine/tuning/prefix_cache_ttl` | string, length ≥ 1 |  | policy | `--prefix-cache-ttl` / Config.lora.dir | Engine flag `--prefix-cache-ttl` (amendment 13). Value text as the flag takes it (S). |
+| `/spec/processes/engine/tuning/prefill_span` | `uint` |  | policy | `--prefill-span` / Config.prefill_span | Engine flag `--prefill-span` (amendment 13). |
+| `/spec/processes/engine/tuning/prefix_cache_ttl` | string, length ≥ 1 |  | policy | `--prefix-cache-ttl` / Config.prefix_cache_ttl | Engine flag `--prefix-cache-ttl` (amendment 13). Value text as the flag takes it (S). |
 | `/spec/processes/engine/tuning/state_cache_dtype` | string, length ≥ 1 |  | policy | `--state-cache-dtype` / Config.state_cache_dtype | Engine flag `--state-cache-dtype` (amendment 13). Value text as the flag takes it (T). |
 | `/spec/processes/engine/tuning/tp_attn_split` | string, length ≥ 1 |  | policy | `--tp-attn-split` / Config.tp_attn_rows | Engine flag `--tp-attn-split` (amendment 13). Value text as the flag takes it (MODE). |
-| `/spec/processes/engine/tuning/tp_wire_min_kb` | `uint` |  | policy | `--tp-wire-min-kb` / Config.busy_prefill_chunk | Engine flag `--tp-wire-min-kb` (amendment 13). |
+| `/spec/processes/engine/tuning/tp_wire_min_kb` | `uint` |  | policy | `--tp-wire-min-kb` / Config.tp_wire_min_kb | Engine flag `--tp-wire-min-kb` (amendment 13). |
 | `/spec/processes/engine/tuning/weight_prefetch` | string, length ≥ 1 |  | policy | `--weight-prefetch` / Config.weight_prefetch | Engine flag `--weight-prefetch` (amendment 13). Value text as the flag takes it (MODE). |
 | `/spec/processes/engine/tuning/weights_disk_tier` | one of `"on"` |  | policy | `--weights-disk-tier` / Config.weights_disk_tier | Engine flag `--weights-disk-tier` (amendment 13). Present means the flag is given. |
 | `/spec/processes/engine/tuning/expert_split` | string, length ≥ 1 |  | policy | `--expert-split` / Config.expert_split | Explicit whole routed-expert counts in rank order (native --expert-split). The architecture validates the list and its support against the loaded model. |

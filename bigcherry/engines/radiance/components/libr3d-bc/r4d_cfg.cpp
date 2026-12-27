@@ -58,6 +58,8 @@ extern "C" void r4d_cfg_ar(const RadArgs* a, R4dArCfg* out) {
 }
 extern "C" long r4d_cfg_ar_ts_min(const RadArgs* a) { return (long)ar_tune_i(a, "ts_min"); }
 extern "C" int r4d_cfg_ar_ts_pieces(const RadArgs* a) { return (int)ar_tune_i(a, "ts_pieces"); }
+extern "C" int r4d_cfg_ar_ts_pieces_low(const RadArgs* a) { return (int)ar_tune_i(a, "ts_pieces_low"); }
+extern "C" long r4d_cfg_ar_ts_pieces_low_min(const RadArgs* a) { return (long)ar_tune_i(a, "ts_pieces_low_min"); }
 extern "C" long r4d_cfg_ar_ts_pieces_min(const RadArgs* a) { return (long)ar_tune_i(a, "ts_pieces_min"); }
 extern "C" int r4d_cfg_ar_ts_fuse(const RadArgs* a) { return (int)ar_tune_i(a, "ts_fuse"); }
 extern "C" int r4d_cfg_ar_ts_duplex(const RadArgs* a) { return (int)ar_tune_i(a, "ts_duplex"); }

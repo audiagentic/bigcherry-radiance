@@ -1,7 +1,7 @@
 {
-  "bundle_name": "bigcherryrad-c144ee4888da2c5779e437f863739f7c.tar.gz",
-  "bundle_sha256": "f54b651c328dceb531cd21c88640f5b0176bc340e646f058b1f691adedb13480",
-  "commit": "610c0923ba9b9836b669981faad37d66584d5397",
+  "bundle_name": "bigcherryrad-26f10777babb22254f6f6689bb605eb6.tar.gz",
+  "bundle_sha256": "57bb2607b532e29ce4392eb29c590a5f1f29f2403abee752928ec7ee9e59f463",
+  "commit": "3d0d63e6e6254427d5f697285f47fbd20e8c6d6a",
   "patches": [
     {
       "digest": "3c7622a92d5dbc1dc0baf45a119ecb7d8fdcb0bbf2c703953cf95c802648d996",
@@ -56,7 +56,7 @@
       "id": "rad0030_int8_pipelined_prefill"
     },
     {
-      "digest": "17d31118796a41edf4baa48706a73a907831be0184f2181a1a6cf64d4a50dab3",
+      "digest": "83b15d4b1135c467dc5f1cd7e909d905d18548c317fc8bd819df88e49cf752e6",
       "id": "rad0032_ts3_duplex"
     },
     {
@@ -72,7 +72,7 @@
       "id": "rad0048_abi44_kv_contract"
     },
     {
-      "digest": "631b5a998bf10df6c2dcaadf0bbd9a9066ed2de7ad07529ea7b09a407e269ff8",
+      "digest": "8c764217f4365623f6d190960ecf9709929ba66effece33c1d213b76b701c705",
       "id": "rad0056_b16i8_kv"
     },
     {
@@ -226,10 +226,14 @@
     {
       "digest": "c21d373fa995629b71306456b8c103eab9d29038e53ae8287db2947b709010a8",
       "id": "rad0144_rsc53_experts_first"
+    },
+    {
+      "digest": "30b6e341de5953507c123232acb7b9ad52a48fb77e41faa3d8bf2a8ddc70c167",
+      "id": "rad0146_rsc63_table_direct"
     }
   ],
-  "release": "bc-radiance-2130.4.0",
-  "source_tree_oid": "fdc3e037be7ce51b8e1b0c1c866a2ca8330afbf6",
+  "release": "bc-radiance-2130.5.0",
+  "source_tree_oid": "37b1d2406d41af8e7d485fcd4f4d18a59b28bec3",
   "upstream": "v2.13.0",
   "upstream_commit": "fdf733d9307ee462d1ac270973b7b7c18fde8609"
 }

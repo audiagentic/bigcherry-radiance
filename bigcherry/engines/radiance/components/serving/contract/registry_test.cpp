@@ -11,6 +11,8 @@
 #include <rad_builder.h>
 #include <sstream>
 #include <string>
+#include <vector>
+#include <utility>
 
 #ifndef BC_CONTRACT_SOURCE_DIR
 #error "BC_CONTRACT_SOURCE_DIR must name engines/radiance/components/serving"
@@ -414,6 +416,52 @@ void kv_cache_dtype_parser_guard(const bc::contract::Registry& reg) {
     std::printf("kv_cache_dtype guard: managed {%s}, parser {%s}, documented omissions {%s}\n", join_names(managed).c_str(),
                 join_names(parser).c_str(), join_names(omitted).c_str());
 }
+// ---- every radiance_config names the member its option writes ---------------------------------------------------------
+//
+// A field's radiance_config is either "Config.<member>" or a "native ..." note. Where it names a member, the option's
+// entry in core/config.cpp's table (from its opt_* or ConfigOpt start to the next one) must write or read that member.
+void config_binding_guard(const bc::contract::Registry& reg) {
+    std::string why;
+    const std::string code = code_text(read_engine_file(std::string(BC_CONTRACT_RADIANCE_SRC) + "/core/config.cpp", &why));
+    check(!code.empty(), "core/config.cpp is readable: " + why);
+    std::vector<std::pair<std::string, std::string>> entries;  // option name, entry text
+    const std::regex start(R"rx((?:\bopt_[a-z_]+\s*\(|\bConfigOpt\s*\{)\s*"(--[a-z0-9-]+)")rx");
+    std::vector<std::pair<std::string, size_t>> starts;
+    for (std::sregex_iterator it(code.begin(), code.end(), start), end; it != end; ++it)
+        starts.emplace_back((*it)[1], static_cast<size_t>(it->position()));
+    for (size_t i = 0; i < starts.size(); ++i)
+        entries.emplace_back(starts[i].first,
+                             code.substr(starts[i].second, i + 1 < starts.size() ? starts[i + 1].second - starts[i].second : 2000));
+    check(entries.size() > 150, "the option table is recognised: " + std::to_string(entries.size()) + " entries");
+
+    // Options a BigCherry patch outside the composed tree adds; each is checked whenever its entry is present.
+    const std::set<std::string> kPatchOptions = {"--allow-mixed-arch", "--expert-route-record", "--expert-route-replay"};
+
+    size_t checked = 0;
+    for (const auto& node : reg.nodes) {
+        if (node.radiance_option.empty()) continue;
+        const std::string where = node.path + " (" + node.radiance_option + ", " + node.radiance_config + ")";
+        if (node.radiance_config.rfind("native ", 0) == 0) continue;
+        const bool named = node.radiance_config.rfind("Config.", 0) == 0;
+        check(named, where + ": radiance_config is Config.<member> or a native note");
+        if (!named) continue;
+        const std::string* entry = nullptr;
+        for (const auto& [name, text] : entries)
+            if (name == node.radiance_option) { entry = &text; break; }
+        if (!entry)  // an alias: the quoted name alone inside another option's entry
+            for (const auto& [name, text] : entries)
+                if (text.find("\"" + node.radiance_option + "\"") != std::string::npos) { entry = &text; break; }
+        if (!entry) {
+            check(kPatchOptions.count(node.radiance_option), where + ": the option table has no such option");
+            continue;
+        }
+        const std::string member = std::regex_replace(node.radiance_config.substr(7), std::regex(R"(\.)"), R"(\.)");
+        const std::regex use(R"((&Config::|\bc\.|\bc->))" + member + R"((?![A-Za-z0-9_]))");
+        check(std::regex_search(*entry, use), where + ": the option's entry does not use that member");
+        ++checked;
+    }
+    check(checked > 50, "bindings were compared: " + std::to_string(checked));
+}
 }  // namespace
 
 int main() {
@@ -687,6 +735,7 @@ doc = "Owner-requested target."
     check(bc::contract::load_registry(text.str(), "serving.toml", &real, &why), "the v2 registry loads: " + why);
     if (failures) return 1;
     kv_cache_dtype_parser_guard(real);
+    config_binding_guard(real);
     if (failures) return 1;
     check(bc::contract::generate_all(real).size() == 5, "five generated files");
     if (failures) return 1;

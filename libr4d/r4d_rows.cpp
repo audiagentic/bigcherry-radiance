@@ -2721,6 +2721,8 @@ static const int64_t kArAcq[]      = { 0, 1 };
 static const int64_t kArTsMin[]    = { 0, 16384, 32768, 65536, 131072, 262144 };
 /* BC_VTP36_TS3P_VALUES (rad0032): the three-rank exact two-shot's piece count and weight rule. */
 static const int64_t kArTsPieces[] = { 1, 2, 4, 8, 16 };
+static const int64_t kArTsPiecesLow[] = { 1, 2, 4 };
+static const int64_t kArTsPiecesLowMin[] = { 0, 24576, 32768, 40960, 45056, 49152, 53248, 61440, 73728, 98304 };
 static const int64_t kArTsDuplex[] = { 0, 1 };
 static const int64_t kArTsPiecesMin[] = { 0, 524288, 1048576, 2097152, 4194304, 8388608 };
 static const RadTunable tAr[] = {
@@ -2728,6 +2730,8 @@ static const RadTunable tAr[] = {
   /* BC_VTP36_TS3O_AXIS_AR (rad0033) */
   { "ts_once", kArTsDuplex, NELEM(kArTsDuplex), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, NELEM(kArTsPieces), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
+  { "ts_pieces_low", kArTsPiecesLow, NELEM(kArTsPiecesLow), 1, "three-rank exact two-shot: pieces per block below the piece floor" },
+  { "ts_pieces_low_min", kArTsPiecesLowMin, NELEM(kArTsPiecesLowMin), 0, "three-rank exact two-shot: elements from which ts_pieces_low applies; smaller messages run in one piece" },
   { "ts_pieces_min", kArTsPiecesMin, NELEM(kArTsPiecesMin), 0, "three-rank exact two-shot: elements from which ts_pieces applies; 0 = the instance piece floor" },
   { "ts_fuse", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot in pieces: 1 = a step sends the next piece and assembles the previous one in one loop, so both link directions carry bytes at once" },
   { "ts_duplex", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot: 1 = the duplex link weights where the settled ones apply" },
@@ -2763,6 +2767,8 @@ static const RadTunable tArTs4Lane[] = {
   /* BC_VTP36_TS3O_AXIS_TS4LANE (rad0033) */
   { "ts_once", kArTsDuplex, NELEM(kArTsDuplex), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, NELEM(kArTsPieces), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
+  { "ts_pieces_low", kArTsPiecesLow, NELEM(kArTsPiecesLow), 1, "three-rank exact two-shot: pieces per block below the piece floor" },
+  { "ts_pieces_low_min", kArTsPiecesLowMin, NELEM(kArTsPiecesLowMin), 0, "three-rank exact two-shot: elements from which ts_pieces_low applies; smaller messages run in one piece" },
   { "ts_pieces_min", kArTsPiecesMin, NELEM(kArTsPiecesMin), 0, "three-rank exact two-shot: elements from which ts_pieces applies; 0 = the instance piece floor" },
   { "ts_fuse", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot in pieces: 1 = a step sends the next piece and assembles the previous one in one loop, so both link directions carry bytes at once" },
   { "ts_duplex", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot: 1 = the duplex link weights where the settled ones apply" },
@@ -2782,6 +2788,8 @@ static const RadTunable tArLane[] = {
   /* BC_VTP36_TS3O_AXIS_LANE (rad0033) */
   { "ts_once", kArTsDuplex, NELEM(kArTsDuplex), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, NELEM(kArTsPieces), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
+  { "ts_pieces_low", kArTsPiecesLow, NELEM(kArTsPiecesLow), 1, "three-rank exact two-shot: pieces per block below the piece floor" },
+  { "ts_pieces_low_min", kArTsPiecesLowMin, NELEM(kArTsPiecesLowMin), 0, "three-rank exact two-shot: elements from which ts_pieces_low applies; smaller messages run in one piece" },
   { "ts_pieces_min", kArTsPiecesMin, NELEM(kArTsPiecesMin), 0, "three-rank exact two-shot: elements from which ts_pieces applies; 0 = the instance piece floor" },
   { "ts_fuse", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot in pieces: 1 = a step sends the next piece and assembles the previous one in one loop, so both link directions carry bytes at once" },
   { "ts_duplex", kArTsDuplex, NELEM(kArTsDuplex), 0, "three-rank exact two-shot: 1 = the duplex link weights where the settled ones apply" },
@@ -7251,6 +7259,12 @@ extern "C" long r4d_cfg_ar_ts_min(const RadArgs* a) {
 /* BC_VTP36_TS3P_CFG (rad0032) */
 extern "C" int r4d_cfg_ar_ts_pieces(const RadArgs* a) {
     return TUNE(a, tAr, "ts_pieces");
+}
+extern "C" int r4d_cfg_ar_ts_pieces_low(const RadArgs* a) {
+    return TUNE(a, tAr, "ts_pieces_low");
+}
+extern "C" long r4d_cfg_ar_ts_pieces_low_min(const RadArgs* a) {
+    return (long)tune_i(a, tAr, NELEM(tAr), "ts_pieces_low_min");
 }
 extern "C" long r4d_cfg_ar_ts_pieces_min(const RadArgs* a) {
     return (long)tune_i(a, tAr, NELEM(tAr), "ts_pieces_min");
