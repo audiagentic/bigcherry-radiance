@@ -714,6 +714,7 @@ const std::map<std::string, std::vector<std::string>>& legal_values() {
         { "--preempt-wait-ms", { "5000" } },
         { "--sched-max-wait-ms", { "120000" } },
         { "--max-num-seqs", { "4" } },
+        { "--kv-cache-tokens", { "8192" } },
         { "--max-model-len", { "4096" } }, { "--rope-scaling", { "yarn:4" } },
         { "--gpu-memory-mib", { "16384" } }, { "--gpu-headroom-mib", { "128" } },
         { "--kv-cache-dtype", { "i8" } },
