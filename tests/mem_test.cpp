@@ -5813,6 +5813,7 @@ struct TierFixture {
     }
 };
 
+#include "tests/host_tokens_mem_test.inc"
 TEST(dropping_a_clean_entry_gives_its_vram_back_and_keeps_it_restorable) {
     TierFixture x(false);
     const auto prompt = tok_run(7600, 336);
@@ -10233,6 +10234,7 @@ TEST(a_restore_gives_up_other_clean_copies_to_bring_the_whole_chain_back) {
 
 /* With recurrent state the hit resumes at the deepest snapshot the restored prefix reaches; with
  * the whole chain back, that is the tip, not a snapshot down the retention ladder. */
+#include "tests/restore_cap_mem_test.inc"
 TEST(a_restored_hybrid_conversation_resumes_at_its_tip_snapshot) {
     TierFixture x(/*with_linear=*/true, /*ckpt_slots=*/32);
     x.f.pc.set_policy(std::make_unique<GeometricBackoff>(64));
