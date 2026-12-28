@@ -551,6 +551,12 @@ inline int Dflash2::declare(RadBuilder* b, Names& nm, const Geom& geom, const Co
         RAD_ARCH_TRY(dhead.declare_weights(b, dhn, nm.f("dflash.draft_head.scale"),
                                            head_rows(g), g.n_embd, dh_split, grp_model(),
                                            true, false));
+        /* BC_VTP14_N2F_DFLASH_HEAD_SPAN: BF16 has no scale plane. */
+        if (dh_shard && g.tp_owned) {
+            RAD_ARCH_TRY(rad_weight_shard_span(b, dhead.w_dh, g.vocab_off, g.vocab_off + g.n_vocab));
+            if (dhead.w_dhs)
+                RAD_ARCH_TRY(rad_weight_shard_span(b, dhead.w_dhs, g.vocab_off, g.vocab_off + g.n_vocab));
+        }
     }
 
     /* ---------------------------------------------------------------- per-layer weights */
@@ -614,6 +620,16 @@ inline int Dflash2::declare(RadBuilder* b, Names& nm, const Geom& geom, const Co
         RAD_ARCH_TRY(w_dn[i].declare(b, nm, nm.f("dflash.blk.%d.ffn_down", i), g.n_embd, g.n_ff,
                                      RAD_ACCESS_PER_TOKEN, scol, grp_layer(first_layer + i),
                                      { nm.ckpt("%s.layers.%d.mlp.down_proj.weight", ck, i) }));
+        /* BC_VTP14_N2F_DFLASH_SPANS: --tp-ownership (drafter_geom set this rank's first heads). */
+        if (g.tp_owned) {
+            const int64_t ql = g.own_q_lo * g.head_dim, kl = g.own_kv_lo * g.head_dim;
+            RAD_ARCH_TRY(w_q[i].span(b, RAD_SHARD_ROW, ql, ql + qd));
+            RAD_ARCH_TRY(w_k[i].span(b, RAD_SHARD_ROW, kl, kl + kvd));
+            RAD_ARCH_TRY(w_v[i].span(b, RAD_SHARD_ROW, kl, kl + kvd));
+            RAD_ARCH_TRY(w_o[i].span(b, RAD_SHARD_COL, ql, ql + qd));
+            RAD_ARCH_TRY(w_gu[i].span(b, RAD_SHARD_ROW, g.own_ff_lo, g.own_ff_lo + g.n_ff));
+            RAD_ARCH_TRY(w_dn[i].span(b, RAD_SHARD_COL, g.own_ff_lo, g.own_ff_lo + g.n_ff));
+        }
         if (cfg.ff_hi > 0) RAD_ARCH_TRY(w_dn[i].col_span(b, cfg.ff_lo, cfg.ff_hi));
         w_acp[i]   = decl_w(b, nm.f("dflash.blk.%d.attn_conv_proj.weight", i), RAD_BF16,
                             {CD, g.n_embd}, RAD_ACCESS_PER_TOKEN, RAD_SHARD_NONE,
