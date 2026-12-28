@@ -594,6 +594,7 @@ bool module_load(Module* m, int ord, const void* co, size_t size, std::string* w
 /* Kernel objects by name, for the queue dump: a stalled queue is read by what it is stuck on. */
 std::mutex g_names_mu;
 std::unordered_map<uint64_t, std::string> g_names;
+std::atomic<bool> g_code_preloaded[kMaxDevices];
 
 KernelRec* resolve(Func* fn, int ord) {
     if (KernelRec* k = fn->rec[ord].load(std::memory_order_acquire)) return k;
@@ -610,6 +611,8 @@ KernelRec* resolve(Func* fn, int ord) {
     const void* co = nullptr;
     size_t co_size = 0;
     KernelMeta meta;
+    if (g_code_preloaded[ord].load(std::memory_order_acquire) && !m->loaded[ord])
+        RAD_WARN("device %d: code of %s is loaded after the program loaded its own ahead of use", ord, fn->name.c_str());
     if (!module_meta(m, d.isas, &co, &co_size, &meta, sym, &why) ||
         !module_load(m, ord, co, co_size, &why)) {
         fn->err[ord] = why;
@@ -6698,6 +6701,27 @@ void __hipUnregisterFatBinary(void** modules) {
     /* Unregistration cannot prove that launches have drained. Only idle-card cleanup can
      * release executables and kernel records. Never forward a synthetic handle to HIP. */
     if (!is_synthetic_handle(modules) && real().unreg_fat) real().unreg_fat(modules);
+}
+
+int rad_code_preload(int ord, const void* caller) {
+    std::vector<Func*> own;
+    {
+        Registry& r = reg();
+        std::lock_guard<std::mutex> lk(r.mu);
+        Dl_info self{}, from{};
+        if (!dladdr(reinterpret_cast<const void*>(&rad_code_preload), &self)) return 0;
+        if (!caller || !dladdr(caller, &from)) from = self;
+        for (const auto& [stub, fn] : r.by_stub) {
+            Dl_info di{};
+            if (dladdr(stub, &di) && (di.dli_fbase == self.dli_fbase || di.dli_fbase == from.dli_fbase)) own.push_back(fn);
+        }
+    }
+    int n = 0;
+    for (Func* fn : own)
+        if (resolve(fn, ord)) ++n;
+    RAD_INFO("device %d: %d of %zu of this program's kernels loaded ahead of use", ord, n, own.size());
+    g_code_preloaded[ord].store(true, std::memory_order_release);
+    return n;
 }
 
 hipError_t hipLaunchKernel(const void* f, dim3 g, dim3 b, void** args, size_t shm, hipStream_t st) {
