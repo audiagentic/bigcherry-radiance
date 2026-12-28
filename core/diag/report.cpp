@@ -300,6 +300,20 @@ std::string to_json(const std::vector<ConfigRow>& config, const std::vector<Deci
     run["pinned_mbind_errno"] = r.pinned_mbind_errno;
     run["pinned_numa_bind"] = r.pinned_numa_bind;
     run["host_weight_bytes"] = r.host_weight_bytes;
+    run["ranks"] = J::array();
+    for (const auto& m : r.rank_memory)
+        run["ranks"].push_back({{"card", m.card}, {"experts_owned", m.experts_owned},
+            {"experts_resident", m.experts_resident}, {"host_weight_bytes", m.host_weight_bytes},
+            {"spill_bytes", m.spill_bytes}, {"spills", m.spills()}, {"host_pool_bytes", m.host_pool_bytes}, {"kv_bytes", m.kv_bytes},
+            {"claimable_bytes", m.claimable}, {"all_weights_bytes", m.all_weights},
+            {"session_kv_bytes", m.session_kv}, {"requested_kv_bytes", m.requested_kv}});
+    run["kv_cache_tokens"] = r.kv_cache_tokens;
+    run["max_model_len"] = r.max_model_len;
+    run["checkpoint_slots"] = r.checkpoint_slots;
+    run["host_kv_mib"] = r.host_kv_mib;
+    run["stated_tokens"] = r.stated_tokens;
+    run["avoidable_spill"] = r.avoidable_spill;
+    run["stated_cache_spill"] = r.stated_cache_spill;
     run["file_weight_bytes"] = r.file_weight_bytes;
     o["hardware"] = { { "host", std::move(host) }, { "cards", std::move(cards) }, { "run", std::move(run) } };
     J fs = J::array();
