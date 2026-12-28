@@ -6650,6 +6650,10 @@ struct TransferCase {
     bool replicated = false;
     bool alike = false;
     bool verify = false;
+    /* BC_RSC26_TIER_VERIFY_CASE: one rank's part of one entry's host slot is changed between the copy out
+     * and the restore (rank `corrupt_rank`, -1 none), under --kv-tier-verify every `verify_every`. */
+    int  corrupt_rank = -1;
+    int  verify_every = 1;
     /* The key cache at 8-token blocks: an entry is one attention block and two key blocks, and
      * the slot, the staging entry and the jobs all go by the entry's blocks. */
     bool mixed = false;
@@ -6658,8 +6662,7 @@ struct TransferCase {
 static void run_transfer(const TransferCase& tc) {
     const int world = tc.world;
     const bool fragment = tc.fragment, zero_last = tc.zero_last;
-    if (tc.verify) setenv("RADIANCE_DEBUG_TIER_VERIFY", "1", 1);
-    else unsetenv("RADIANCE_DEBUG_TIER_VERIFY");
+    /* BC_RSC26_TIER_VERIFY_NO_ENV: --kv-tier-verify is set on each rank's TierExec below. */
     /* Host backend only: the stand-in kernels copy rows on the CPU, where host-backend "device"
      * memory lives; on a card the staging buffer is VRAM and production kernels apply. */
     if (!device_is_host())
@@ -6741,6 +6744,7 @@ static void run_transfer(const TransferCase& tc) {
                                        /*max_copy=*/64, /*max_chain=*/64, /*leader=*/r == 0,
                                        /*device=*/0, /*slot_off=*/win_off[(size_t)r],
                                        /*shared=*/nullptr, /*code_rank, BC_RSC21_TIER_RANK_TEST=*/r), RAD_OK);
+        x.back()->set_verify(tc.verify ? tc.verify_every : 0);   /* BC_RSC26_TIER_VERIFY_SET */
     }
 
     RadStream shared = nullptr;
@@ -6825,11 +6829,41 @@ static void run_transfer(const TransferCase& tc) {
         REQUIRE(x[0]->plan_promote(k, &j));
         up.push_back(j);
     }
+    /* BC_RSC26_TIER_VERIFY_CORRUPT: one byte of the chosen rank's part of the sixth entry's slot. */
+    const size_t bad_at = 5;
+    if (tc.corrupt_rank >= 0) {
+        char* host = (char*)t.arena().at(up[bad_at].host_slot);
+        REQUIRE(host != nullptr);
+        host[win_off[(size_t)tc.corrupt_rank]] ^= 0x5a;
+    }
     std::vector<char> ok(up.size(), 1);
     for (int r = 0; r < world; ++r) {
         std::vector<char> mine;
         CHECK_OK(x[(size_t)r]->issue_restore(up, compute[(size_t)r], &mine));
         for (size_t i = 0; i < ok.size(); ++i) ok[i] = ok[i] && i < mine.size() && mine[i];
+    }
+    if (tc.verify) {
+        int64_t wanted = 0, all_checked = 0;
+        for (const TierJob& j : up) wanted += j.host_slot % tc.verify_every == 0;
+        for (int r = 0; r < world; ++r) {
+            CHECK_EQ(x[(size_t)r]->stats().verify_checked, x[(size_t)r]->entry_bytes() ? wanted : 0);
+            all_checked += x[(size_t)r]->stats().verify_checked;
+        }
+        const bool seen = tc.corrupt_rank >= 0 && up[bad_at].host_slot % tc.verify_every == 0;
+        CHECK_EQ(t.stats().verify_checked, all_checked);
+        CHECK_EQ(t.stats().verify_failed, seen ? 1ll : 0ll);
+        if (seen) {
+            for (size_t i = 0; i < ok.size(); ++i) CHECK_EQ((int)ok[i], i == bad_at ? 0 : 1);
+            /* The engine's order: the failed entry is dropped with what hangs from it, never rebound. */
+            x[0]->report_pass(up, ok, 0);
+            CHECK_EQ(t.stats().failures, 1);
+            for (int r = 0; r < world; ++r) CHECK_OK(rad_stream_sync(compute[(size_t)r]));
+            CHECK_EQ(f.pc.restorable_from(prompt, {}).size(), 0u);
+            for (auto& xp : x) xp->close();
+            for (RadStream s : compute) rad_stream_destroy(s);
+            f.pc.set_tiers(nullptr);
+            return;
+        }
     }
     for (char c : ok) CHECK(c);
     x[0]->report_pass(up, ok, 0);
@@ -6843,8 +6877,8 @@ static void run_transfer(const TransferCase& tc) {
     int64_t moved = 0;
     for (size_t k = 0; k < was[0].size(); ++k) moved += was[0][k] != now[0][k];
     CHECK(moved > 0);
-    for (int r = 0; r < world; ++r)
-        CHECK_EQ(same_bytes(*fx[(size_t)r], r, was, now), 20);
+    for (int r = 0; r < world; ++r)   /* an unsampled changed slot comes back as it now is */
+        CHECK_EQ(same_bytes(*fx[(size_t)r], r, was, now), r == tc.corrupt_rank ? 19 : 20);
     /* The host copy stays, so the entries are clean on landing. */
     CHECK_EQ(t.arena().used_slots(), held_before + 20);
     for (const BlockHash& k : keys) CHECK(t.droppable(k));
@@ -6856,7 +6890,6 @@ static void run_transfer(const TransferCase& tc) {
     }
     for (RadStream s : compute) rad_stream_destroy(s);
     f.pc.set_tiers(nullptr);
-    unsetenv("RADIANCE_DEBUG_TIER_VERIFY");
 }
 
 TEST(host_prefix_reuse_survives_a_follower_with_only_zero_groups) {
@@ -12724,3 +12757,4 @@ TEST(tierexec_back_to_back_issue_copy_drains_and_restore_allows_null_compute) {
     te.close();
     rad_stream_destroy(compute);
 }
+#include "tests/tier_verify_mem_test.inc"
