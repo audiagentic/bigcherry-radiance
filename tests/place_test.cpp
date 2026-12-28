@@ -2297,6 +2297,170 @@ TEST(a_read_ahead_never_takes_a_pooled_unit_of_the_layer_about_to_run) {
     CHECK_EQ(r.fs.waits(), waits + 1);
 }
 
+/* BC_RSC61: a pooled expert counts as off the card; one another card computes does not. */
+TEST(mover_names_experts_off_the_card_for_the_prefetch) {
+    HeatFixture hf;
+    Mover m;
+    MoverConfig mc;
+    CHECK_OK(m.init(hf.f.prog, hf.plan, mc));
+    CHECK(m.expert_off_card(1, [](int, int) { return false; }));
+    CHECK(m.expert_off_card(1, [](int, int) { return false; }));
+    CHECK(!m.expert_off_card(2, [](int, int) { return true; }));
+    const MoveUnit& hot = hf.plan.units[(size_t)hf.unit_of_expert(4)];
+    CHECK(m.expert_off_card(3, [&](int, int expert) { return expert != hot.expert; }));
+}
+
+/* BC_RSC61: the prefetch's bookkeeping driven as xp_predict_run and xp_judge drive it. Each prediction copies one
+ * expert, of which `used` percent are used; `host` is what the last counter copy left in pinned memory. */
+struct XpSim {
+    rad::XpPayoff x;
+    int used = 0;                                /* percent */
+    uint32_t copied = 0, host_copied = 0;
+    int64_t made = 0, copies = 0;                /* predictions, counter copies */
+    std::vector<int64_t> rested_at;              /* the pass of each rest */
+    void judge() {
+        if (x.have_snap) {
+            uint32_t dc = 0, dr = 0;
+            if (x.judge_window(host_copied, (uint32_t)((uint64_t)host_copied * used / 100), &dc, &dr) !=
+                rad::XpVerdict::Keep)
+                rested_at.push_back(x.passes);
+        }
+        if (x.take_copy()) { host_copied = copied; ++copies; }
+        x.have_snap = true;
+    }
+    int pass(int layers) {
+        int here = 0;
+        for (int l = 0; l < layers; ++l) {
+            if (!x.gate(l, l <= x.last_layer, false)) {
+                if (x.passes >= x.rest_until && x.asked(false)) judge();
+                continue;
+            }
+            ++here, ++made, ++copied;
+            if (x.asked(true)) judge();
+        }
+        return here;
+    }
+};
+
+/* The rule before the gate: a window is kXpWindow predictions and every one is followed by a counter copy. */
+static std::vector<int64_t> xp_rests_without_a_gate(int used, int layers, int passes) {
+    rad::XpPayoff x;
+    uint32_t copied = 0, host = 0;
+    int64_t calls = 0;
+    std::vector<int64_t> at;
+    for (int p = 0; p < passes; ++p)
+        for (int l = 0; l < layers; ++l) {
+            if (!x.gate(l, l <= x.last_layer, false)) continue;
+            ++copied;
+            if (++calls % rad::kXpWindow) continue;
+            if (x.have_snap) {
+                uint32_t dc = 0, dr = 0;
+                if (x.judge_window(host, (uint32_t)((uint64_t)host * used / 100), &dc, &dr) != rad::XpVerdict::Keep)
+                    at.push_back(x.passes);
+            }
+            host = copied;
+            x.have_snap = true;
+        }
+    return at;
+}
+
+TEST(xp_open_gate_judges_and_rests_as_before) {
+    for (const int used : {0, 25, 50}) {
+        XpSim s;
+        s.used = used;
+        for (int p = 0; p < 20000; ++p) (void)s.pass(40);
+        CHECK(s.rested_at == xp_rests_without_a_gate(used, 40, 20000));
+        CHECK_EQ(s.rested_at.empty(), used == 50);
+    }
+}
+
+TEST(xp_all_on_the_card_rests_at_the_same_pass_without_a_copy) {
+    XpSim s;
+    s.x.any_off = false;
+    for (int p = 0; p < 1000; ++p) CHECK_EQ(s.pass(40), 0);
+    CHECK_EQ(s.copies, 0);
+    CHECK(s.rested_at == xp_rests_without_a_gate(0, 40, 1000));
+    REQUIRE_EQ((int)s.rested_at.size(), 1);
+}
+
+TEST(xp_expert_leaving_during_a_rest_waits_for_its_end) {
+    XpSim s;
+    s.x.any_off = false;
+    for (int p = 0; s.x.rests == 0 && p < 4000; ++p) (void)s.pass(40);
+    REQUIRE_EQ(s.x.rests, 1);
+    const int64_t until = s.x.rest_until;
+    s.x.any_off = true;
+    for (int p = 0; s.x.passes + 1 < until && p < 10000; ++p) CHECK_EQ(s.pass(40), 0);
+    CHECK_EQ(s.x.passes + 1, until);
+    CHECK_EQ(s.pass(40), 40);
+    for (int p = 0; s.x.rests == 1 && p < 4000; ++p) (void)s.pass(40);
+    REQUIRE_EQ(s.x.rests, 2);
+    CHECK(s.made > rad::kXpWindow);   /* two windows were judged on predictions */
+}
+
+TEST(xp_rest_ending_with_the_gate_closed_predicts_nothing) {
+    XpSim s;
+    s.x.any_off = false;
+    for (int p = 0; s.x.rests < 2 && p < 20000; ++p) CHECK_EQ(s.pass(40), 0);
+    REQUIRE_EQ(s.x.rests, 2);
+    CHECK_EQ(s.copies, 0);
+    CHECK(s.rested_at[1] - s.rested_at[0] <= rad::kXpRest + 2 * rad::kXpWindow / 40 + 2);
+}
+
+TEST(xp_a_window_of_few_predictions_is_judged_like_any_other) {
+    XpSim s;
+    s.used = 25;
+    for (int p = 0; p < 2; ++p) CHECK_EQ(s.pass(40), 40);
+    s.x.any_off = false;
+    for (int p = 0; s.x.rests == 0 && p < 4000; ++p) (void)s.pass(40);
+    REQUIRE_EQ(s.x.rests, 1);
+    CHECK_EQ(s.copies, 1);
+    CHECK_EQ(s.rested_at[0], xp_rests_without_a_gate(25, 40, 1000)[0]);
+}
+
+TEST(xp_rest_still_comes_when_the_gate_closes_every_other_pass) {
+    XpSim s;
+    for (int p = 0; s.x.rests == 0 && p < 4000; ++p) {
+        s.x.any_off = (p & 1) == 0;
+        (void)s.pass(40);
+    }
+    REQUIRE_EQ(s.x.rests, 1);
+    CHECK(s.rested_at[0] <= xp_rests_without_a_gate(0, 40, 1000)[0]);
+}
+
+TEST(xp_gate_follows_the_experts_off_the_card) {
+    XpSim s;
+    s.x.any_off = false;
+    CHECK_EQ(s.pass(8), 0);
+    CHECK_EQ(s.pass(8), 0);
+    s.x.any_off = true;
+    CHECK_EQ(s.pass(8), 8);
+    s.x.any_off = false;
+    CHECK_EQ(s.pass(8), 0);
+    CHECK_EQ(s.x.closings_after_predict, 1);
+    CHECK_EQ(s.x.checked, 0);
+    CHECK_EQ(s.pass(8), 0);
+    CHECK_EQ(s.x.checked, 1);
+    CHECK_EQ(s.x.pending_violations, 0);
+}
+
+/* Closing for one pass only never reaches the check, and work still pending on the second closed pass is counted. */
+TEST(xp_gate_counts_only_the_closings_it_could_check) {
+    rad::XpPayoff x;
+    for (int i = 0; i < 10; ++i) {   /* predict, then one closed pass with work still pending */
+        x.any_off = true;
+        if (x.gate(0, true, false)) (void)x.asked(true);
+        x.any_off = false;
+        CHECK(!x.gate(0, true, true));
+    }
+    CHECK_EQ(x.closings_after_predict, 10);
+    CHECK_EQ(x.checked, 0);
+    CHECK_EQ(x.pending_violations, 0);
+    CHECK(!x.gate(0, true, true));
+    CHECK_EQ(x.checked, 1);
+    CHECK_EQ(x.pending_violations, 1);
+}
+
 TEST(mover_promotes_and_demotes_through_the_shadow_slots) {
     HeatFixture hf;
     HeatEngine h;
@@ -2333,6 +2497,15 @@ TEST(mover_promotes_and_demotes_through_the_shadow_slots) {
      * many iterations later on a card. A loop that stops issuing early would never see a demotion
      * on a card, yet pass on the host backend where copies land within the dispatch; hence the
      * loop keeps issuing until both happen. */
+    /* BC_RSC61: the hot expert starts off the card; remember which experts start on it. */
+    const auto only = [&](int32_t unit) {
+        const int32_t e = hf.plan.units[(size_t)unit].expert;
+        return [e](int, int expert) { return expert != e; };
+    };
+    std::vector<int32_t> resident;
+    for (int32_t u = 0; u < (int32_t)hf.plan.units.size(); ++u)
+        if (hf.plan.units[(size_t)u].expert >= 0 && h.tier(u) == Tier::VRAM) resident.push_back(u);
+    CHECK(m.expert_off_card(10, only(hot)));
     ComputeWork work;
     const int32_t ids[4] = {4, 5, 6, 7};
     const int32_t counts[4] = {10, 10, 10, 10};
@@ -2361,6 +2534,14 @@ TEST(mover_promotes_and_demotes_through_the_shadow_slots) {
     CHECK(after->ptr != before);
     CHECK(after->generation > gen_before);
     CHECK(h.tier(hot) == Tier::VRAM);
+    CHECK(!m.expert_off_card(11, only(hot)));
+    int moved_off = 0;
+    for (const int32_t u : resident)
+        if (h.tier(u) != Tier::VRAM) {
+            CHECK(m.expert_off_card(100 + (uint64_t)u, only(u)));
+            ++moved_off;
+        }
+    CHECK(moved_off >= 1);
 
     /* Once the mover is quiescent nothing is left busy: every proposal was published or handed
      * back. A unit may still be busy when the loop above breaks (`busy` clears when the slot

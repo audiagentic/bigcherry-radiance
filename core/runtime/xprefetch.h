@@ -43,6 +43,86 @@ constexpr int kXpParts    = 4;    /* the weights one expert's unit is made of */
 constexpr int kXpTabs     = 2;    /* the weight tables one weight may be read through */
 constexpr int kXpEnts     = kXpParts * kXpTabs;   /* an expert's map entries, [part][table] */
 
+constexpr int64_t  kXpWindow    = 2048;
+constexpr double   kXpMinUse    = 0.30;
+constexpr uint32_t kXpMinJudged = 512;
+constexpr uint32_t kXpMinUsed   = 128;
+static_assert(kXpMinUsed <= (uint32_t)(kXpMinUse * kXpMinJudged), "would rest a window the share test passes");
+constexpr int64_t  kXpRest      = 8192;
+
+/* BC_RSC61: what decides whether a pass predicts, apart from the kernels, so a host test runs the code the
+ * engine runs: the pass count, the rest a poor payoff orders, and the gate for nothing to fetch. */
+enum class XpVerdict { Keep, LowShare, FewUsed };
+struct XpPayoff {
+    int      last_layer = -1;      /* the last layer asked for: a lower one starts a pass */
+    int64_t  passes = 0, rest_until = 0, rests = 0;
+    int64_t  calls = 0;            /* routed layers asked while not resting, predicted or not */
+    int64_t  made = 0;             /* predictions in this window */
+    uint32_t snap_copied = 0, snap_routed = 0;
+    bool     have_snap = false, judge = false;
+    bool     any_off = true;       /* an expert this rank computes is off the card */
+    /* What the card run must show: closings of the gate, those right after a pass that predicted, and passes
+     * from the second closed one on that still had a restore or a request pending (none expected). */
+    int      closed_run = 0;
+    bool     predicted = false, closed_after_predict = false;
+    int64_t  checked = 0;          /* second closed passes of a closing after a predicting pass: the check ran */
+    int64_t  closings = 0, closings_after_predict = 0, pending_violations = 0;
+
+    /* At each routed layer: whether to predict there. */
+    bool gate(int layer, bool new_pass, bool pending) {
+        if (new_pass) {
+            ++passes;
+            if (any_off) {
+                closed_run = 0;
+            } else if (++closed_run == 1) {
+                ++closings;
+                closed_after_predict = predicted;
+                if (predicted) ++closings_after_predict;
+            } else {
+                if (closed_run == 2 && closed_after_predict) ++checked;
+                if (pending) ++pending_violations;
+            }
+            predicted = false;
+        }
+        last_layer = layer;
+        return any_off && passes >= rest_until;
+    }
+    /* After gate(), at a layer of a prefetch that is not resting; `predict` = a prediction was made for it. A layer
+     * the gate closed counts as a prediction of which nothing was used, so the rest comes at the same pass. True
+     * when the window is full. */
+    bool asked(bool predict) {
+        if (predict) {
+            predicted = true;
+            ++made;
+        }
+        return ++calls % kXpWindow == 0;
+    }
+    /* At a full window: whether the counters can have moved since the last one, so they are worth a copy. */
+    bool take_copy() {
+        const bool copy = made > 0;
+        made = 0;
+        return copy;
+    }
+    /* The counters of one window ago. The first window after a rest is not judged (its counters predate the
+     * rest), so each rest is followed by one full fresh window. */
+    XpVerdict judge_window(uint32_t copied, uint32_t routed, uint32_t* dc, uint32_t* dr) {
+        *dc = copied - snap_copied;
+        *dr = routed - snap_routed;
+        snap_copied = copied;
+        snap_routed = routed;
+        const bool low_share = *dc >= kXpMinJudged && (double)*dr < kXpMinUse * (double)*dc;
+        const bool few_used = *dr < kXpMinUsed;
+        if (judge && (low_share || few_used)) {
+            rest_until = passes + kXpRest;
+            judge = false;
+            ++rests;
+            return low_share ? XpVerdict::LowShare : XpVerdict::FewUsed;
+        }
+        judge = true;
+        return XpVerdict::Keep;
+    }
+};
+
 /* One copied unit: its table entries, what they held and what they hold while patched, and where the
  * layer's routing counts say whether the step used it. */
 struct XpRec {
