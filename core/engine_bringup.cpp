@@ -3044,8 +3044,112 @@ int Engine::plan() {
             cfg_.tower_resolved == TablePlacement::Disk)
             for (size_t i = 0; i < facts.size(); ++i)
                 facts[i].statics -= tower_pin_bytes(wfs[i], cfg_.embedding_resolved);
+        /* BC_RSC53: a lending cache whose size nobody stated, in a start bc-serve makes (it refits the pools
+         * afterwards). The least cache is one batch a session, or a stated max-model-len. */
+        VramExpertsFirst bc_first;   /* unequal ranks: the pools the per-rank step below writes */
+        {
+            const bool routed = std::any_of(wfs.begin(), wfs.end(), [](const auto& w) { return w.experts > 0; });
+            if (cfg_.kv_cache_tokens > 0 || !routed)
+                RAD_INFO("kv-cache-priority %s: no effect, %s", cfg_.kv_cache_priority.c_str(),
+                         cfg_.kv_cache_tokens > 0 ? "kv-cache-tokens is stated" : "the model has no routed experts");
+            else if (cfg_.kv_cache_priority == "kv-first")
+                RAD_INFO("kv-cache-priority kv-first: the cache takes what the experts' floor leaves");
+        }
+        const char* excluded = cfg_.kv_cache_tokens > 0 ? "kv-cache-tokens stated" :
+            cfg_.kv_cache_priority == "kv-first" ? "kv-first" :
+            broker_ || cfg_.vram_claim > 0 || cfg_.gpu_memory_mib > 0 ? "fleet claim or memory limit" :
+            cfg_.vram_weights_mib > 0 || cfg_.vram_kv_mib > 0 ? "stated pools" :
+            cfg_.expert_helpers ? "helper cards" : cfg_.copyless_residents ? "copyless residents" :
+            cfg_.weights_disk_tier ? "disk tier" : cfg_.kv_streams ? "KV streams" :
+            cfg_.placement != "expert_tiered" ? "placement" : facts.empty() ? "no ranks" : nullptr;
+        int64_t total_owned = 0;
+        std::string declared;
+        if (!excluded && (wfs.size() != facts.size() || bc_kv_probes.size() != facts.size()))
+            excluded = "rank measurements unavailable";
+        for (size_t i = 0; !excluded && i < facts.size(); ++i) {
+            const auto& f = facts[i];
+            const int64_t n = wfs[i].owned_per_layer;
+            total_owned += n;
+            declared += (i ? "," : "") + std::to_string(n);
+            if (f.unified) excluded = "unified memory";
+            else if (!f.experts) excluded = "no routed experts";
+            else if (!f.lends) excluded = "no cache lending";
+            else if (n <= 0 || n % 2 || (f.expert_count && n != f.expert_count))
+                excluded = "rank ownership unavailable";
+        }
+        if (!excluded && total_owned != meta_.n_expert) excluded = "experts not partitioned by rank";
+        if (!cfg_.effective_expert_split.empty() && (excluded || declared != cfg_.effective_expert_split)) {
+            RAD_ERR("expert split refused: measured %s but declared %s (%s)", cfg_.effective_expert_split.c_str(),
+                    declared.c_str(), excluded ? excluded : "ownership mismatch");
+            return RAD_E_INVAL;
+        }
+        if (!excluded && cfg_.requested_expert_split.empty() && cfg_.effective_expert_split.empty())
+            cfg_.requested_expert_split = declared;
+        if ((bc_plan::mode() != bc_plan::Mode::none || !excluded) && !broker_ && cfg_.kv_cache_tokens <= 0 &&
+            cfg_.placement == "expert_tiered" && !facts.empty() && bc_kv_probes.size() == facts.size() &&
+            wfs.size() == facts.size()) {
+            const int64_t MiB = int64_t{1} << 20;
+            const int64_t stated = cfg_.ctx_derived ? 0 : (int64_t)cfg_.max_ctx;
+            const int64_t tokens = std::min<int64_t>(
+                std::max<int64_t>((int64_t)cfg_.max_seqs * cfg_.max_tok, stated), (int64_t)cfg_.max_seqs * ctx);
+            std::vector<int64_t> all, least;
+            bool applies = tokens > 0 && cfg_.kv_cache_priority != "kv-first";
+            for (size_t i = 0; i < facts.size(); ++i) {
+                applies = applies && facts[i].lends && wfs[i].experts > 0;
+                all.push_back(cfg_.draft_expert_placement == "host" ? expert_vram_floor_draft_hosted(wfs[i], 0)
+                                                                    : expert_vram_floor(wfs[i], 0));
+                const int64_t mib = bc_kv_probes[i]->pool_mib_for_tokens(tokens, facts[i].capacity / MiB);
+                least.push_back(mib < 0 ? -1 : std::max(mib * MiB, (facts[i].kv_fixed + MiB - 1) / MiB * MiB));
+            }
+            /* Where each rank may be sized alone: separate cards this engine splits itself. */
+            const bool per_rank = cfg_.vram_claim <= 0 && cfg_.gpu_memory_mib <= 0 && !cfg_.copyless_residents &&
+                                  !cfg_.weights_disk_tier && !cfg_.kv_streams;
+            if (applies) {
+                bc_first = vram_experts_first(
+                    cfg_, all, least, (int64_t)cfg_.max_seqs * ctx, per_rank,
+                    [&](size_t i, int64_t pool_mib) { return bc_kv_probes[i]->paged_tokens(pool_mib * MiB); },
+                    &facts);
+                if (!excluded && !bc_first.fit) {
+                    const int64_t need = std::max<int64_t>(cfg_.max_tok, stated);
+                    std::vector<int64_t> minimum;
+                    for (size_t i = 0; i < facts.size(); ++i) {
+                        const auto& f = facts[i];
+                        const int64_t mib = bc_kv_probes[i]->pool_mib_for_tokens(need, f.capacity / MiB);
+                        minimum.push_back(mib < 0 ? -1 : std::max(mib, (f.kv_fixed + MiB - 1) / MiB) * MiB);
+                    }
+                    for (size_t i = 0; i < facts.size(); ++i) facts[i].expert_count = wfs[i].owned_per_layer;
+                    const auto trial = [&](const std::vector<int64_t>& floor) {
+                        return vram_partial_fit(cfg_, all, floor, (int64_t)cfg_.max_seqs * ctx,
+                            [&](size_t i, int64_t mib) { return bc_kv_probes[i]->paged_tokens(mib * MiB); }, &facts);
+                    };
+                    // Reserve a chunk per session first. Only an unstated length may fall to one chunk.
+                    bc_first = trial(least);
+                    if (!stated && (bc_first.short_rank >= 0 || bc_first.tokens < tokens)) {
+                        bc_first = trial(minimum);
+                        bc_first.detail += " WARNING only one prompt chunk reserved";
+                    }
+                    if (bc_first.short_rank >= 0 || bc_first.tokens < need) {
+                        RAD_ERR("expert split refused: rank %lld needs %lld tokens (%s)",
+                                (long long)(bc_first.short_rank >= 0 ? bc_first.short_rank : bc_first.limiting_rank),
+                                (long long)need, bc_first.detail.c_str());
+                        return RAD_E_NOMEM;
+                    }
+                    if (!bc_first.proposal.empty()) {
+                        const auto why = rad_expert_split_kernel_refusal(meta_.n_expert, cfg_.tp, meta_.n_expert_used,
+                            2, bc_first.proposal.c_str(), kRadExpertLimitsGroupedGemm);
+                        if (why.empty()) bc_plan_memory_propose(bc_first.proposal, bc_first.detail);
+                        else bc_first.detail += " move refused: " + why;
+                    }
+                }
+                if (!bc_first.per_rank || !bc_first.fit) {
+                    kv_floor = 0;
+                    for (const VramFacts& f : facts) kv_floor = std::max(kv_floor, f.kv_one);
+                }
+            }
+        }
         VramBudget vb;
         RAD_TRY(vram_budget_resolve(cfg_, facts, &vb));
+        if (bc_first.per_rank) { vb.stage = 0; vb.stage_per_rank = bc_first.partial; }  /* NCK23: stage only actual spills */
         /* RSC42: what a derived length adds past the trained one comes only from VRAM nothing else wants. */
         if (cfg_.ctx_derived && cfg_.kv_cache_tokens <= 0 && cfg_.max_ctx > ctx && vb.unusable > 0) {
             int64_t ceiling = 0;
@@ -3345,6 +3449,23 @@ int Engine::plan() {
             };
             fit_mover_spares();
         }
+        /* BC_RSC53: the per-rank step. The rule's own pools and count, whatever the re-splits above chose. */
+        if (bc_first.per_rank) {
+            for (size_t i = 0; i < ranks_.size(); ++i) {
+                const int64_t kv = bc_kv_probes[i]->pool_mib_for_tokens(bc_first.tokens, bc_first.pool_mib[i]);
+                if (kv < 0) {
+                    RAD_ERR("experts first: rank %d does not page %lld tokens in %lld MiB beside all its experts",
+                            ranks_[i]->index, (long long)bc_first.tokens, (long long)bc_first.pool_mib[i]);
+                    return RAD_E_NOMEM;
+                }
+                rank_cfg_[i].vram_weights_mib = bc_first.weights_mib[i];
+                rank_cfg_[i].vram_kv_mib      = std::max<int64_t>(kv, 1);   /* 0 would read as unset */
+                RAD_INFO("experts first: rank %d: weights %lld MiB (%s experts, %s), KV %lld MiB, %lld tokens",
+                         ranks_[i]->index, (long long)bc_first.weights_mib[i], bc_first.partial ? "tiered" : "all", humanb(wfs[i].experts).c_str(),
+                         (long long)kv, (long long)bc_first.tokens);
+            }
+            kv_planned_tokens_ = bc_first.tokens;
+        }
         /* ---- uneven worlds: each rank's own prefill staging ring ------------------------------
          *
          * Not reached by a world whose lending cache pays for the common ring (vram_budget.cpp).
@@ -3458,6 +3579,17 @@ int Engine::plan() {
                 for (Config& c : rank_cfg_) c.kv_cache_tokens = cache.tokens;
                 bc::context::cap_pools(bc_kv_probes, rank_cfg_, cache.tokens);
                 RAD_WARN("setting lowered: %s", cache.why.c_str());
+            }
+            if (bc_plan::mode() != bc_plan::Mode::measure) {
+                const bool short_ctx = !excluded && cfg_.ctx_derived && pool < cfg_.ctx_wanted;
+                const auto& requested = cfg_.requested_expert_split;
+                RAD_INFO("expert split %s -> %s (%s): %s%s%s, cache %lld tokens, session %lld",
+                         requested.empty() ? "automatic" : requested.c_str(),
+                         excluded ? cfg_.expert_split.c_str() : declared.c_str(), cfg_.expert_split_fit.c_str(),
+                         excluded ? excluded : bc_first.partial ? "spilled" :
+                         cfg_.effective_expert_split.empty() ? "fits as stated" : "moved",
+                         (cfg_.expert_split_reason + bc_first.detail).c_str(), short_ctx ? " WARNING short context" : "",
+                         (long long)pool, (long long)(cfg_.ctx_derived ? cfg_.ctx_wanted : ctx));
             }
             /* The pools are final here: the rank receipt says what they cache (NCK27). */
             bc_plan_memory_note_cache(bc::context::pool_tokens(bc_kv_probes, rank_cfg_, KVManager::kUnboundedTokens));
@@ -3816,6 +3948,9 @@ int Engine::start() {
         return RAD_E_DEVICE;
     }
     pair_ranks_with_links(&devs);
+    // NCK23: pair on the requested ownership even on replay. Validate the new counts before declare().
+    cfg_.requested_expert_split = cfg_.expert_split;
+    if (!cfg_.effective_expert_split.empty()) cfg_.expert_split = cfg_.effective_expert_split;
     /* The machine before the model: a refusal here costs a second, after the load it costs the
      * load. */
     RAD_TRY(check_configuration(devs));
