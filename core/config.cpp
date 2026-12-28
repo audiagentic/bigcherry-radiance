@@ -1300,7 +1300,8 @@ const std::vector<ConfigOpt>& config_opts() {
                 "                                    slots of a model with linear state (no effect elsewhere), so\n"
                 "                                    a prefix hit restores it rather than re-prefilling for it.\n"
                 "                                    One drafter window more pinned host memory per slot (fewer\n"
-                "                                    auto slots). Needs the prefix cache",
+                "                                    auto slots). Needs the prefix cache. Not given, on\n"
+                "                                    where it can work",
                 &Config::checkpoint_draft_window),
         opt_flag("--prefix-cache-early-publish",
                 "while a prompt is still prefilling, index its whole entries\n"
