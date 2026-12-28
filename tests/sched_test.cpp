@@ -637,6 +637,8 @@ TEST(tip_only_window_prefill_writes_only_the_tail_snapshot) {
     CHECK_EQ(f.sch.metrics().checkpoints_written, 1ll);
 }
 
+#include "tests/early_publish_sched_test.inc"
+
 /* A hit that ends at a head other prompts share (CacheHit::branch_at) and resumes nothing there:
  * the request takes a snapshot at that point (Request::checkpoint_at), so the requests after it
  * skip the head. TranslateGemma's chunks: the same instructions, then a different text each. Not
