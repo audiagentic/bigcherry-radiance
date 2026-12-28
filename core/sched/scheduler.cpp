@@ -2849,10 +2849,8 @@ int Scheduler::admit_one(SchedReq& s, int64_t budget, int64_t reserve,
         return rc;
     }
 
-    /* Pre-reclaim the KV loan once at admission for a lone multi-chunk prefill so later chunks do
-     * not repeatedly drain the in-flight pipeline via mover.reclaim(). */
-    if (running_.empty() && r.n_computed + want < target && kv_->can_ever_fit(target))
-        (void)kv_->prereclaim(r.id, target);
+    /* BC_RUM76: a lone long prompt takes lent KV memory back chunk by chunk, as it grows. Taking it for the
+     * whole prompt here kept the lent experts off the card for the whole prefill (4 x the staged copies). */
 
     /* Counted once per admission, here, where it is known to have happened. */
     if (s.hit_owed) {
