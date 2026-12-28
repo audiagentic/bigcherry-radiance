@@ -236,7 +236,7 @@ TEST(the_draft_head_and_expert_split_fields_are_appended_past_the_old_end) {
     CHECK_EQ(offsetof(RadBuildCtx, kv_host_tokens), (size_t)224);
     CHECK_EQ(offsetof(RadBuildCtx, gen_max_frames), (size_t)240);   /* ABI 54 */
     CHECK_EQ(offsetof(RadBuildCtx, gen_max_steps), (size_t)248);    /* ABI 54 */
-    CHECK_EQ(sizeof(RadBuildCtx), (size_t)256);
+    CHECK_EQ(offsetof(RadBuildCtx, tp_ownership), (size_t)256);
 }
 
 /* ABI 43: a checkpoint inside the step. The probe's flag takes the tail padding behind gen_shape;
@@ -249,7 +249,7 @@ TEST(the_checkpoint_cut_fields_are_appended_past_the_old_ends) {
     CHECK_EQ(offsetof(RadArchProbe, control_vector_glp), (size_t)200);   /* after ABI 52 */
     CHECK_EQ(offsetof(RadArchProbe, gen_max_frames), (size_t)208);   /* ABI 54 */
     CHECK_EQ(offsetof(RadArchProbe, gen_max_steps), (size_t)216);    /* ABI 54 */
-    CHECK_EQ(sizeof(RadArchProbe), (size_t)224);
+    CHECK_EQ(offsetof(RadArchProbe, kv_layout_ok), (size_t)224);
     CHECK_EQ(offsetof(RadBatch, ckpt_cut), (size_t)480);
     CHECK_EQ(offsetof(RadBatch, ckpt_cu), (size_t)488);
     CHECK_EQ(offsetof(RadBatch, vl_mask), (size_t)496);
@@ -257,7 +257,7 @@ TEST(the_checkpoint_cut_fields_are_appended_past_the_old_ends) {
     CHECK_EQ(offsetof(RadBatch, mm_aux), (size_t)512);
     CHECK_EQ(offsetof(RadBatch, filt_b), (size_t)544);           /* ABI 49 */
     CHECK_EQ(offsetof(RadBatch, mm_cu), (size_t)552);            /* ABI 51 */
-    CHECK_EQ(sizeof(RadBatch), (size_t)560);
+    CHECK_EQ(offsetof(RadBatch, cu_seqlens_h), (size_t)560);
     CHECK_EQ(offsetof(RadEncoderDecl, n_aux), (size_t)64);
     CHECK_EQ(offsetof(RadEncoderDecl, aux_out), (size_t)72);
 }
