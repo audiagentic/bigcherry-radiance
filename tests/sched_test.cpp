@@ -14649,3 +14649,5 @@ TEST(exact_resume_splits_unaligned_budget_at_grid_boundary) {
 }
 #include "tests/cache_reuse_sched_test.inc"
 #include "tests/next_step_sched_test.inc"
+
+#include "tests/admission_wake.inc"
