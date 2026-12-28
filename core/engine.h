@@ -803,9 +803,9 @@ private:
     VramBroker*                   broker_ = nullptr;
     std::unique_lock<std::mutex>* bringup_lk_ = nullptr;   /* start()'s, while it runs */
     const int                     owner_;
-    long long (*ar_park_fn_)(long long) = nullptr;
-    long long (*ar_parked_bytes_fn_)(long long, int) = nullptr;
-    int       (*ar_restore_fn_)(long long) = nullptr;
+    std::function<long long(long long)> ar_park_fn_ = nullptr;
+    std::function<long long(long long, int)> ar_parked_bytes_fn_ = nullptr;
+    std::function<int(long long)> ar_restore_fn_ = nullptr;
     std::atomic<bool>             parked_{false};
     /* The step loop's rest for a park: the fleet sets hold_req_, the loop answers with hold_ack_
      * once it is idle with nothing in flight and waits there until hold_req_ clears. */
