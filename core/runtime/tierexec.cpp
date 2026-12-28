@@ -101,8 +101,7 @@ int TierExec::configure(Registry* reg, KVManager* kv, IdleTiers* tiers,
     }
     entry_bytes_ = off;
 
-    verify_ = std::getenv("RADIANCE_DEBUG_TIER_VERIFY") != nullptr;
-    verify_rep_ = verify_ && !leader_ && rep_bytes_ > 0;
+    verify_ = verify_rep_ = false;   /* BC_RSC26_TIER_VERIFY_INIT: set_verify() */
 
     /* Pre-allocate staging and index buffers at bring-up so VRAM is claimed before the card fills,
      * while leaving stream/event creation lazy in device_init() so no extra hardware queue slows
@@ -230,7 +229,9 @@ void TierExec::close() {
     entry_bytes_ = 0;
     rep_bytes_ = own_bytes_ = 0;
     verify_ = verify_rep_ = false;
-    out_sum_.clear();
+    slot_sum_.clear();   /* BC_RSC26_TIER_VERIFY_CLOSE */
+    verify_every_ = 0;
+    verify_seen_ = 0;
     rep_sum_.clear();
     enabled_ = false;
     leader_ = false;
@@ -365,27 +366,7 @@ int TierExec::run_rows(const Resolved& r, bool scatter, const GroupInfo& gi, int
 
 /* ------------------------------------------------------------------ RADIANCE_DEBUG_TIER_VERIFY */
 
-/* One sum over the entry as the slot holds it: the replicated window, then this rank's own. */
-uint64_t TierExec::entry_sum(const char* slot) const {
-    const uint64_t h = fnv1a64(slot, (size_t)rep_bytes_);
-    return fnv1a64(slot + slot_off_, (size_t)own_bytes_, h);
-}
-
-void TierExec::verify_note(const BlockHash& key, const char* slot) {
-    if (!verify_ || !leader_ || !slot) return;
-    out_sum_[key] = entry_sum(slot);
-}
-
-void TierExec::verify_check(const BlockHash& key, const char* slot) {
-    if (!verify_ || !leader_ || !slot) return;
-    auto it = out_sum_.find(key);
-    if (it == out_sum_.end()) return;               /* never went out through this process */
-    const uint64_t back = entry_sum(slot);
-    if (back == it->second) return;
-    RAD_ERR("kv tiers: the attention blocks for %s came back different (%016llx out, %016llx in); "
-            "the tier moved the wrong bytes",
-            key.str().c_str(), (unsigned long long)it->second, (unsigned long long)back);
-}
+#include "engine/tier_verify.inc"
 
 bool TierExec::take_replicated_sum(const BlockHash& key, uint64_t* sum) {
     auto it = rep_sum_.find(key);
@@ -656,9 +637,8 @@ int TierExec::copy_state() {
     if (q > 0 && verify_) {
         for (const VerifyNote& v : verify_pending_) {
             if (v.host_slot < 0) continue;
-            if (leader_)
-                verify_note(v.key, (const char*)tiers_->arena().at(v.host_slot));
-            else if (verify_rep_ && vrep_ && v.ord >= 0)
+            verify_note(v.key, v.host_slot);
+            if (!leader_ && verify_rep_ && vrep_ && v.ord >= 0)
                 rep_sum_[v.key] = fnv1a64(vrep_ + v.ord * rep_bytes_, (size_t)rep_bytes_);
         }
     }
@@ -774,9 +754,7 @@ int TierExec::issue_restore(std::vector<TierJob>& jobs, RadStream compute,
 
     order_.clear();
     for (size_t i = 0; i < m; ++i) order_.push_back(&jobs[i]);
-    if (!from && !p2p_in && arena)
-        for (size_t i = 0; i < m; ++i)
-            verify_check(jobs[i].key, (const char*)arena->at(jobs[i].host_slot));
+    const auto bad = check_restore(jobs, m, !from && !p2p_in && arena);
 
     /* Order restores on `stream_` after prior work on `compute` (e.g. a non-final prefill chunk
      * whose window/cancelled blocks were just recycled) so scatter writes cannot race in-flight
@@ -859,7 +837,7 @@ int TierExec::issue_restore(std::vector<TierJob>& jobs, RadStream compute,
         if (st == RAD_OK) done = s + (size_t)c;
     }
     if (st != RAD_OK) warn_once("the restore into the pool", st);
-    for (size_t i = 0; i < done; ++i) (*ok)[i] = 1;
+    finish_restore(bad, done, *ok);
     st_.bytes_in += (int64_t)done * entry_bytes_;
 
     /* The reading step waits on the device when a compute stream is provided; if recording or
