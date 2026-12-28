@@ -69,6 +69,7 @@
 #include "rad_block_glm_router.h"
 #include "rad_device.h"
 #include "bc_moe_remote_block.h"
+#include <rad_expert_split.h>
 
 #include <atomic>
 #include <cstdio>
@@ -76,6 +77,23 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+/* BC_ENG29_SPLIT: a stated `expert-split` gives each rank whole experts in every weight format.
+ * *given is false without a list, and the architecture keeps its own division. */
+inline int bc_whole_experts(const RadBuildCtx* ctx, const char* arch, int64_t n_all, int world,
+                            int rank, bool calib, int64_t* n, int64_t* base, bool* given) {
+    *given = ctx->expert_split && *ctx->expert_split;
+    if (!*given) return RAD_OK;
+    bool listed = false;
+    const char* why = world < 2 ? "it needs at least two ranks"
+        : calib ? "a calibration run divides the experts itself"
+        : rad_expert_split(n_all, world, rank, 2, ctx->expert_split, n, base, &listed) && listed
+            ? nullptr : "it is not one even count a rank summing to the model's experts";
+    if (!why) return RAD_OK;
+    fprintf(stderr, "radiance: %s: --expert-split '%s': %s (%lld experts, %d ranks)\n", arch,
+            ctx->expert_split, why, (long long)n_all, world);
+    return RAD_E_INVAL;
+}
 
 namespace rad {
 namespace arch {
