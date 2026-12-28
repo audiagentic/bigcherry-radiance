@@ -3278,6 +3278,53 @@ int Engine::plan() {
                      (long long)(rank_cfg_[i].vram_weights_mib + add), (long long)cap);
             rank_cfg_[i].vram_weights_mib += add;
         }
+        /* NCK06_SPARES */ // The payload ceiling excludes the mover spares. Spend only whole MiB
+        // of unused room, with the KV pool unchanged. A stated cache leaves
+        // this room fixed, so exact helper ownership can size its reservation
+        // from what fits beside the spares on the first measure.
+        const bool nano_world = ranks_.size() <= 2 &&
+            meta_.arch_id && std::string(meta_.arch_id) == "mistrallarge5";
+        const bool stated_helper_world = ranks_.size() == 1 && cfg_.kv_cache_tokens > 0 &&
+            bc_plan_memory_exact_helper_ownership();
+        if ((nano_world || stated_helper_world) && cfg_.placement == "expert_tiered" &&
+            !broker_ && cfg_.vram_claim <= 0 && cfg_.gpu_memory_mib <= 0 &&
+            !cfg_.copyless_residents && !cfg_.weights_disk_tier && !cfg_.kv_streams &&
+            vb.unusable >= 0) {
+            const auto fit_mover_spares = [&]() {
+                if (facts.size() != ranks_.size() || wfs.size() != ranks_.size() ||
+                    rank_cfg_.size() != ranks_.size()) return;
+                const int64_t available = (vb.weights + vb.kv + vb.unusable) / kMiB;
+                std::vector<int64_t> want;
+                for (size_t i = 0; i < ranks_.size(); ++i) {
+                    const auto& f = facts[i];
+                    const auto& rc = rank_cfg_[i];
+                    if (f.unified || !f.experts || f.experts != wfs[i].experts) return;
+                    // The helper planner reserves payload units. Limit that reservation to
+                    // what the rounded weights pool can hold beside mover spares, even
+                    // when the tentative map has already consumed the unused room.
+                    if (ranks_.size() == 1) {
+                        const int64_t spare = expert_vram_floor(wfs[i], 0) - f.experts;
+                        bc_plan_memory_helper_cap((available - rc.vram_kv_mib) * kMiB - f.statics - spare);
+                    }
+                    if (!vb.unusable) return;
+                    const int64_t need = (f.statics + expert_vram_floor(wfs[i], 0) + kMiB - 1) / kMiB;
+                    if (rc.vram_weights_mib >= need) {
+                        want.push_back(rc.vram_weights_mib);
+                        continue;
+                    }
+                    if (need > available - rc.vram_kv_mib) return;
+                    want.push_back(need);
+                }
+                for (size_t i = 0; i < want.size(); ++i) {
+                    auto& rc = rank_cfg_[i];
+                    if (want[i] == rc.vram_weights_mib) continue;
+                    RAD_INFO("expert spares: rank %zu weights %lld -> %lld MiB, KV unchanged", i,
+                             (long long)rc.vram_weights_mib, (long long)want[i]);
+                    rc.vram_weights_mib = want[i];
+                }
+            };
+            fit_mover_spares();
+        }
         /* ---- uneven worlds: each rank's own prefill staging ring ------------------------------
          *
          * Not reached by a world whose lending cache pays for the common ring (vram_budget.cpp).
