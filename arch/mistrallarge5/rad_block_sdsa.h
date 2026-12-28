@@ -96,7 +96,7 @@ struct Sdsa {
 
     struct Config {
         /* The 528-byte FP8 core row (§5.1) instead of bf16 [K | V]. */
-        bool fp8_kv = false;
+        /* NCK04_FLAG */ bool fp8_kv = false, b16i8 = false;
         /* Issue the all-reduce of wo's output here (world > 1). Off when the caller folds the
          * reduction into its residual update. */
         bool reduce_out = true;
@@ -265,11 +265,17 @@ struct Sdsa {
             if (!out_caches->core) {
                 RadKVGroupDecl d{};
                 d.kind = RAD_KV_FULL;
-                d.dtype = RAD_BF16;
+                /* NCK04_EMPTY */ d.dtype = cfg.b16i8 ? RAD_U8 : RAD_BF16;
+                if (cfg.b16i8) d.kv_layout = RAD_KVQ_B16I8;
                 d.n_head_kv = 1;
                 d.head_dim = kHeadDim;
                 out_caches->core = rad_decl_kv_group(b, nm.f("kv_sdsa_core"), &d);
-                RAD_ARCH_TRY(rad_kv_group_zero(b, out_caches->core));
+                /* NCK04_INDEX */ RAD_ARCH_TRY(rad_kv_group_zero(b, out_caches->core));
+            }
+            if (!out_caches->index) {
+                RadKVGroupDecl d{};
+                d.kind = RAD_KV_FULL;
+                d.n_head_kv = 1;
                 d.dtype = RAD_U8;
                 d.head_dim = kIdxBytes / 2;
                 out_caches->index = rad_decl_kv_group(b, nm.f("kv_sdsa_index"), &d);
@@ -343,7 +349,11 @@ struct Sdsa {
             RadKVGroupDecl d{};
             d.kind = RAD_KV_FULL;
             d.n_head_kv = 1;
-            if (cfg.fp8_kv) {
+            /* NCK04_LAYOUT */ if (cfg.b16i8) {
+                d.dtype = RAD_U8;
+                d.kv_layout = RAD_KVQ_B16I8;
+                d.head_dim = kHeadDim;
+            } else if (cfg.fp8_kv) {
                 d.dtype = RAD_U8;
                 d.head_dim = kFp8Row / 2;      /* 528 B row = 2 * 264 U8 */
             } else {
@@ -362,6 +372,7 @@ struct Sdsa {
          * block-granular kv_resolve's ids. */
         const bool stream_core =
             g.kv_resident > 0 && rad_op_declared(b, "kv_store_streamed") != 0;
+        /* NCK04_RESIDENT */ if (stream_core && cfg.b16i8) return RAD_E_UNSUPPORTED;
         core_bs = stream_core ? kCoreBlockStream : kKvBlock;
         op_kv_store = cfg.fp8_kv
             ? rw(b, RAD_OP(b, "kv_store_fp8ds",
@@ -372,7 +383,7 @@ struct Sdsa {
             : rw(b, RAD_OP(b, "kv_store",
                            RAD_PARAMS(RAD_RANGE("M", 1, T), RAD_INT("head_dim", kHeadDim),
                                       RAD_INT("n_head_kv", 1), RAD_INT("block_size", core_bs),
-                                      RAD_STR("kv_dtype", "bf16")),
+                                      /* NCK04_STORE */ RAD_STR("kv_dtype", cfg.b16i8 ? "bf16_i8" : "bf16")),
                            RAD_NOWEIGHTS),
                  { w.qkv }, {});
         if (!op_kv_store || rad_kv_block_size(b, out_caches->core) != core_bs) return RAD_E_INVAL;
@@ -593,8 +604,8 @@ struct Sdsa {
                                RAD_PARAMS(RAD_RANGE("M", 1, T), /* NCK06_HEADS_COUNT */ RAD_INT("heads", g.tp_owned ? heads_all : heads_all / g.world),
                                           RAD_INT("head_dim", kHeadDim),
                                           RAD_INT("block_size", core_bs), RAD_F64("scale", kScale),
-                                          RAD_STR("dtype", "bf16"),
-                                          RAD_STR("kv_dtype", cfg.fp8_kv ? "fp8_ds" : "bf16")),
+                                          /* NCK04_READ */ RAD_STR("dtype", "bf16"),
+                                          RAD_STR("kv_dtype", cfg.b16i8 ? "bf16_i8" : cfg.fp8_kv ? "fp8_ds" : "bf16")),
                                RAD_NOWEIGHTS),
                      { w.qkv, w.slots, w.length }, { w.attn.x });
         if (!op_attn) return RAD_E_INVAL;
