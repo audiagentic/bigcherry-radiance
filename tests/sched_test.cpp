@@ -14590,3 +14590,5 @@ TEST(exact_resume_splits_unaligned_budget_at_grid_boundary) {
     /* Prompts shorter than one grid chunk stay unsplit. */
     CHECK_EQ(f.sch.plan_chunk(0, 12, 19, &ckpt), 12ll);
 }
+#include "tests/cache_reuse_sched_test.inc"
+#include "tests/next_step_sched_test.inc"
