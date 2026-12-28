@@ -18692,3 +18692,5 @@ TEST(w3_nan_inf_subnormal_and_bounds_regressions) {
 }
 
 RAD_TEST_MAIN()
+
+#include "bc_rad0153_draft_vocab_ref_test.inc"
