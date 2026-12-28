@@ -2139,10 +2139,11 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
      * RAD_NULL_HANDLE, leaving no miss, when no device kernel takes the encoding or backend. */
     auto decl_q = [&](const char* op, const RadParam* p, int n,
                       const std::vector<rad_weight>& tab, bool optional = false,
-                      bool no_zero_tail = false) {
+                      /* NCK06_DOWN_PARAM */ bool no_zero_tail = false, bool down_mx = false) {
         std::vector<RadParam> ps(p, p + n);
         if (rad_deterministic_on()) ps.push_back(RAD_INT("dot_wide", 1));
-        if (no_zero_tail) ps.push_back(RAD_INT("no_zero_tail", 1));
+        /* NCK06_DOWN_TOTAL */ if (no_zero_tail) ps.push_back(RAD_INT("no_zero_tail", 1));
+        if (down_mx) ps.push_back(RAD_INT("experts_total", c.n_expert_all));
         return optional
             ? rad_decl_op_optional(b, op, ps.data(), (int)ps.size(), tab.data(), (int)tab.size())
             : rad_decl_op(b, op, ps.data(), (int)ps.size(), tab.data(), (int)tab.size());
@@ -2287,7 +2288,7 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
                                     RAD_INT("parts", 1), RAD_INT("a_group", gin_g),
                                     RAD_F64("limit", act_limit),
                                     RAD_INT("round", c.relu2_round ? 1 : 0),
-                                    RAD_INT("out_group", 32), RAD_INT("ue8m0", 1) };
+                                    /* NCK06_DOT_TOTAL */ RAD_INT("experts_total", c.n_expert_all), RAD_INT("out_group", 32), RAD_INT("ue8m0", 1) };
             rad_op hr = decl_q("moe_gemm_q_relu2_fp8", pr, (int)(sizeof pr / sizeof *pr), tab,
                                true, ep_no_tail || !is_last_co);
             if (hr) {
@@ -2337,7 +2338,9 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
             : ncls == 4
             ? decl_q("moe_gemm_q_mod4", p4, (int)(sizeof p4 / sizeof *p4) - cut, tab)
             : decl_q("moe_gemm_q", p2, (int)(sizeof p2 / sizeof *p2) - cut, tab, false,
-                     (ep_no_tail || !is_last_co) && co.s[1].f == 8);
+                     /* NCK06_DOWN_MX */ (ep_no_tail || !is_last_co) && co.s[1].f == 8,
+                     cohorts.size() == 1 && co.base == 0 && co.len == c.n_expert &&
+                     dtype && !std::strcmp(dtype, "mxfp4a8"));
         co.op[1] = rw(b, h, {down_eff.cq(), down_eff.cs(), w.sorted, w.eoff}, {w.edn});
         if (co.s[1].f == 11 && w0 < c.n_ff_exp && co.w_local > 0) {
             if (gu != 1) {
