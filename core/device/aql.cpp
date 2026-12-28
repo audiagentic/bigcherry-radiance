@@ -764,8 +764,8 @@ struct Stream {
     uint8_t         link_hold = 0;            /* rad_link_hold: 0=none, 1=owns card gate, 2=shared/secondary */
     /* Creation parity on the card (0 or 1): MES assigns consecutive compute queues across CP pipes
      * in order, and hsa_amd_queue_set_priority does not migrate an existing queue between pipes.
-     * Matching high_priority != 0 (lane 1) to parity 1 and normal streams (lane 0) to parity 0
-     * keeps dual-lane queues on separate CP pipes instead of colliding on one pipe. */
+     * Count active queues on each pipe, excluding spare queues. Lane priority
+     * is independent of placement and both lanes can use normal priority. */
     uint8_t         pipe_hint = 0;
     bool            agent_only = false;       /* rad_xp_stream_create: never a system-scope acquire */
     bool            high = false;             /* created or last reused at high priority */
@@ -2351,6 +2351,24 @@ void stream_close(Stream* s) {
     delete s;
 }
 
+/* Call with g_spare_mu held. Count a queue as claimed as soon as it
+ * leaves the spare list, even before its new owner finishes setup. */
+static void bc_pipe_load(int ord, size_t (&load)[2]) {
+    std::lock_guard<std::mutex> ls(G().streams_mu);
+    for (const Stream* s : G().streams)
+        if (s->ord == ord) ++load[s->pipe_hint];
+    for (const Stream* s : g_spare[ord]) --load[s->pipe_hint];
+}
+
+static size_t bc_spare_pick(int ord, const std::vector<Stream*>& v) {
+    size_t load[2] = {};
+    bc_pipe_load(ord, load);
+    size_t pick = 0;
+    for (size_t i = 1; i < v.size(); ++i)
+        if (load[v[i]->pipe_hint] < load[v[pick]->pipe_hint]) pick = i;
+    return pick;  // FIFO on a tie.
+}
+
 int a_stream_create(RadStream* out, int high_priority) {
     if (!out) return RAD_E_INVAL;
     int ord = 0;
@@ -2362,14 +2380,11 @@ int a_stream_create(RadStream* out, int high_priority) {
     if (ord < kMaxDevices) {
         Stream* r = nullptr;
         {
-            const uint8_t want_pipe = high_priority ? 1u : 0u;
+            // Same lock order as a_stream_trim: spares before the stream list.
             std::lock_guard<std::mutex> lk(g_spare_mu);
             auto& v = g_spare[ord];
             if (!v.empty()) {
-                size_t pick = 0;
-                for (size_t i = 0; i < v.size(); ++i) {
-                    if (v[i]->pipe_hint == want_pipe) { pick = i; break; }
-                }
+                const size_t pick = bc_spare_pick(ord, v);
                 r = v[pick];
                 v.erase(v.begin() + (long)pick);
             }
@@ -6368,6 +6383,20 @@ namespace aql {
  * namespace's stamp drain, which std::atexit also holds. (That worker stays anonymous: it
  * reads the stamp tables no other translation unit names.) */
 void stamps_at_exit() { stamps_close(); }
+
+void note_compute_queue(void* stream) {
+    Stream* s = ours(stream);
+    if (!s || s->ord < 0 || s->ord >= kMaxDevices) return;
+    static std::atomic<bool> noted[kMaxDevices]{};
+    if (noted[s->ord].exchange(true, std::memory_order_relaxed)) return;
+    size_t load[2] = {};
+    {
+        std::lock_guard<std::mutex> lk(g_spare_mu);
+        bc_pipe_load(s->ord, load);
+    }
+    RAD_INFO("device: card %d compute queue %llu, pipe parity %u, %zu other active queues on that parity",
+             s->ord, (unsigned long long)s->q->id, (unsigned)s->pipe_hint, load[s->pipe_hint] - 1);
+}
 
 bool ride_reusable(void* token) {
     Sig* g = static_cast<Sig*>(token);
