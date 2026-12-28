@@ -272,7 +272,7 @@ void weight_footprint(const Program& prog, WeightFootprint* out, TablePlacement 
 
     for (U& mu : units) mu.mapped = mapped_unit(mu.mapped, container && mu.direct, host_backend);
     bc_moe_remote_mark_footprint(bc_moe_remote_lookup(rad_build_slot(&prog.ctx)), prog.ctx.rank, units);
-    std::map<int32_t, int64_t> layer_experts;
+    std::map<int32_t, int64_t> layer_experts, owned_units;
     std::set<int64_t> expert_strides;
     std::set<int64_t> layer_strides;   /* the distinct dense layer-unit strides: the staging ring */
     bool ngram_host = true;
@@ -300,6 +300,8 @@ void weight_footprint(const Program& prog, WeightFootprint* out, TablePlacement 
             out->experts += b;
             if (!mu.file_ok) out->experts_no_file += b;
             layer_experts[mu.layer] += b;
+            if (mu.layer >= 0 && (prog.meta.n_layers <= 0 || mu.layer < prog.meta.n_layers))
+                ++owned_units[mu.layer];
             out->expert_unit_max = std::max(out->expert_unit_max, b);
             expert_strides.insert(b);
             /* A draft head's routed experts: layers at meta.n_layers and above, and only when the
@@ -340,6 +342,8 @@ void weight_footprint(const Program& prog, WeightFootprint* out, TablePlacement 
     for (const auto& le : layer_experts)
         out->expert_layer_max = std::max(out->expert_layer_max, le.second);
     out->ngram_host = out->ngram > 0 && ngram_host;
+    for (const auto& entry : owned_units)
+        out->owned_per_layer = !out->owned_per_layer || out->owned_per_layer == entry.second ? entry.second : -1;
     out->n_units = (int64_t)units.size();
 }
 std::string weight_class_key(const std::string& name) {
