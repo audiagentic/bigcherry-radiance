@@ -7,6 +7,7 @@
 #include "engine_priv.h"
 #include "place/bc_moe_remote_place.h"
 #include <dlfcn.h>
+#include "bc_exchange_park.h"
 #include "rad_internal.h"
 /* The expert-split grammar and the routed-expert kernels' contract on a per-rank count
  * (rad_expert_split_kernel_refusal): a split no kernel can serve is refused at startup, not at the
@@ -1294,18 +1295,20 @@ int Engine::load_plugins() {
     ar_park_fn_ = nullptr;
     ar_parked_bytes_fn_ = nullptr;
     ar_restore_fn_ = nullptr;
+    ExchangePark exchange_park;
     for (const Plugin& pl : reg_->plugins()) {
         if (!pl.handle) continue;
         void* fp = dlsym(pl.handle, "r4d_ar_park");
         void* fb = dlsym(pl.handle, "r4d_ar_parked_bytes");
         void* fr = dlsym(pl.handle, "r4d_ar_restore");
         if (fp && fb && fr) {
-            ar_park_fn_         = reinterpret_cast<long long (*)(long long)>(fp);
-            ar_parked_bytes_fn_ = reinterpret_cast<long long (*)(long long, int)>(fb);
-            ar_restore_fn_      = reinterpret_cast<int (*)(long long)>(fr);
-            break;
+            auto park = reinterpret_cast<long long (*)(long long)>(fp);
+            auto bytes = reinterpret_cast<long long (*)(long long, int)>(fb);
+            auto restore = reinterpret_cast<int (*)(long long)>(fr);
+            exchange_park.add(pl.handle, park, bytes, restore);
         }
     }
+    std::move(exchange_park).bind(ar_park_fn_, ar_parked_bytes_fn_, ar_restore_fn_);
     const Plugin* ap = reg_->plugin(plugins_.arch_plugin);
     arch_step_ = ap ? ap->arch_step : nullptr;
     arch_pass_key_ = ap ? ap->arch_pass_key : nullptr;
