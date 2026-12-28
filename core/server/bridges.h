@@ -287,6 +287,7 @@ public:
             o.prompt_tokens   = r.prompt_tokens;
             o.computed_tokens = r.computed_tokens;
             o.cached_tokens   = r.cached_tokens;
+            o.cached_host_tokens = r.cached_host_tokens;   /* BC_RSC26_HOST_TOKENS_ADAPTER_REQ */
             o.output_tokens   = r.output_tokens;
             o.max_tokens      = r.max_tokens;
             o.ctx_tokens      = r.ctx_tokens;
