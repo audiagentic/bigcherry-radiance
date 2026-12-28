@@ -776,6 +776,7 @@ int Mover::init(const Program& prog, const Plan& plan, const MoverConfig& cfg, P
      * record per slot the demotion could never be in flight beside its promotion, so the resident
      * set would only grow. The floor lets a one-shadow plan still hold a swap. */
     const int64_t n_records = std::max<int64_t>(2 * (total_shadow + total_turn), 4);
+    bc_shadow_slots_ = total_shadow;
     moves_.assign((size_t)n_records, Move{});
     for (Move& m : moves_)
         RAD_TRY(rad_event_create_as(&m.ev, RAD_EVENT_LOCAL | RAD_EVENT_ACQUIRE_SYSTEM));
