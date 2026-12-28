@@ -1,7 +1,7 @@
-# BigCherry's build of Radiance: bc-radiance-2.13.0-r7
+# BigCherry's build of Radiance: bc-radiance-2.13.0-r8
 
 BigCherry generates this branch from Radiance v2.13.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/c693c30835231c31a4f687c2bfe8a07bd09d3a39).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/c8b4d733d0187289b3087c51b7e85a35a860493c).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -16,7 +16,7 @@ export RADIANCE_HOME="$(realpath ../build/radiance_home)"
 
 The engine is in ../build/bin and bc-serve is in $RADIANCE_HOME/bin.
 Use CMAKE_BUILD_PARALLEL_LEVEL to limit parallel compilation. The build covers
-these GPU targets: `gfx1201`. `--targets` takes a shorter semicolon
+these GPU targets: `gfx1201;gfx12-generic;gfx11-generic;gfx1100;gfx1150;gfx1151;gfx1152;gfx10-3-generic;gfx1030;gfx906;gfx908`. `--targets` takes a shorter semicolon
 list and compiles much faster. Each BigCherry kernel library builds for the
 cards in its own declaration, whatever the list says. BigCherry's own release
 bundle and its tests cover gfx1201, gfx1100 and gfx1030; the other targets are
@@ -24,12 +24,12 @@ upstream's kernels, compiled here and not tested by BigCherry.
 
 [What each feature does and how to turn it on](docs/BIGCHERRY_FEATURES.md)
 
-[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2130.7.0)
+[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2130.8.0)
 
 Supply your own configurations and heat files. The serving integration tests
 use fixtures from the BigCherry checkout. Build here with BUILD_TESTING=OFF.
 
-bigcherryrad-2bac430f6bc6ee7dfba1828727af4eda.tar.gz SHA-256: 2287c5170799d24afa6188f3a1e1997939e53d741bce250798d6b47da8eee026
+bigcherryrad-19457b52b351967e971a0abd6a49b420.tar.gz SHA-256: 5b0d65d9a134ecc2e27ec1d01897115da2de96f5b3b00172196ef07324ba0019
 
 ## Licensing
 
@@ -126,14 +126,9 @@ Third-party code retains the licences listed here.
 - `core/server/metrics.cpp`
 - `core/server/metrics.h`
 - `docs/GUIDE.md`
-- `kernelcommon/rad_ar_entry.h`
 - `kernelcommon/rad_gpu_shapes.h`
 - `libgeneric/gen_rows.cpp`
 - `libr4d/r4d.h`
-- `libr4d/r4d_ar_entry.hip`
-- `libr4d/r4d_ar_oneshot_2rank_exact.hip`
-- `libr4d/r4d_ar_twoshot_Nrank_exact.hip`
-- `libr4d/r4d_args.h`
 - `libr4d/r4d_attn_decode_h256_gqa6.hip`
 - `libr4d/r4d_attn_mqa_sparse_h256.hip`
 - `libr4d/r4d_attn_paged_gqa8.hip`
@@ -180,7 +175,6 @@ Third-party code retains the licences listed here.
 - `core/plugin/bc_rank_engine.h`
 - `core/plugin/bc_shared_slot.cpp`
 - `core/plugin/bc_shared_slot.h`
-- `libr4d/bc_ar_share.h`
 - `libr4d/bc_b16_decode_impl.h`
 - `libr4d/bc_b16_prefill_impl.h`
 - `libr4d/bc_kv_rows.h`

@@ -143,6 +143,8 @@ int bc_serving_managed_bind(rad::fleet::FleetConfig* fleet) {
         if (rad::config_parse(static_cast<int>(flags.size()), argv.data(), &cfg) != RAD_OK)
             return refuse("this engine does not take --kv-tier-verify " + a.kv_tier_verify);
     }
+    // RSC38: the owner's kept file, only where the config names none.
+    if (!a.prefix_cache_save.empty() && cfg.prefix_cache_save.empty()) cfg.prefix_cache_save = a.prefix_cache_save;
     if (a.checkpoint_slots &&
         !bind_host("--checkpoint-slots", "checkpoint-slots", cfg.checkpoint_slots, *a.checkpoint_slots, true))
         return 2;

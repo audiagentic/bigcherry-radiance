@@ -11,7 +11,6 @@
 #include "worker_footprint.h"
 #include "sha256.h"
 #include "serving_types.h"
-#include "third_party/toml.hpp"
 #include "data_files.h"
 
 #include <cstdlib>
@@ -103,7 +102,7 @@ const std::vector<Field>& schema_fields() {
             "policy", "startup-only", 0, 0, {"off", "sample", "all"});
         add("memory.host_reserve_mib", "integer", nullptr,
             "calibrated: max(calibration.host_reserve.floor_mib, ceil(calibration.host_reserve.total_fraction_ppm x "
-            "MemTotal / 10^6)); a site hard_floors entry may only raise it", "derived", "startup-only",
+            "MemTotal / 10^6))", "derived", "startup-only",
             0, UINT32_MAX, {}, true);
         add("memory.helper_budgets_mib", "integer_array", nullptr,
             "layout per-helper budgets; derive RSC03", "derived", "step-boundary",
@@ -132,7 +131,7 @@ const std::vector<Field>& schema_fields() {
         add("handoff.learned_placement", "string", "off",
             "rank the helpers' experts by route counts kept from earlier sessions; the heat file orders only what was never seen",
             "policy", "startup-only", 0, 0, {"off", "on"});
-        add_optional("handoff.heat", "string", "required with helpers: config bundle seed or site override", 0, 0);
+        add_optional("handoff.heat", "string", "required with helpers: config bundle seed", 0, 0);
         add_optional("handoff.heat_form", "string", "required with helpers, declared with the heat file: hot-first (max minus route count; the shipped seeds) or counts (raw route counts)", 0, 0,
                      {"hot-first", "counts"});
         add_optional("handoff.histogram", "string", "required with helpers outside a session: run-dir/heat.live or off", 0, 0);
@@ -276,33 +275,6 @@ uint64_t read_uint(const fs::path& path) {
     return parse_uint_text(read_text(path), path.string());
 }
 
-Json toml_to_json(const toml::node& node) {
-    if (auto t = node.as_table()) {
-        Json j = Json::object();
-        for (const auto& [k, v] : *t) j[std::string(k.str())] = toml_to_json(v);
-        return j;
-    }
-    if (auto a = node.as_array()) {
-        Json j = Json::array();
-        for (const auto& item : *a) j.push_back(toml_to_json(item));
-        return j;
-    }
-    // A TOML boolean reads as an integer through value<int64_t>(), so the boolean is asked first.
-    if (auto b = node.as_boolean()) return b->get();
-    if (auto s = node.value<std::string>()) return *s;
-    if (auto n = node.value<int64_t>()) return *n;
-    if (auto d = node.value<double>()) return *d;
-    throw std::runtime_error("unsupported TOML value type (date/time is not a serving field)");
-}
-
-Json read_toml(const fs::path& file) {
-    if (file.empty()) return Json::object();
-    try { return toml_to_json(toml::parse_file(file.string())); }
-    catch (const toml::parse_error& e) {
-        throw std::runtime_error(file.string() + ": TOML parse error: " + e.what());
-    }
-}
-
 void flatten(const Json& node, const std::string& prefix,
              std::vector<std::pair<std::string, Json>>& out) {
     if (node.is_object()) {
@@ -381,11 +353,9 @@ bool exists(const Json& values, const std::string& name) {
            values.at(name.substr(0, dot)).contains(name.substr(dot + 1));
 }
 
-void layer(Json& values, Json& provenance, Json input,
+void layer(Json& values, Json& provenance, const Json& input,
            const std::string& origin, const std::string& path) {
-    if (!input.is_object()) throw std::runtime_error(path + ": expected TOML table");
-    input.erase("hard_caps");
-    input.erase("hard_floors");
+    if (!input.is_object()) throw std::runtime_error(path + ": expected settings object");
     std::vector<std::pair<std::string, Json>> entries;
     flatten(input, "", entries);
     for (const auto& [key, v] : entries) {
@@ -395,27 +365,6 @@ void layer(Json& values, Json& provenance, Json input,
         if (f->derived) throw std::runtime_error(path + ": " + key +
                                                   " is derived and cannot be overridden");
         put(values, provenance, *f, v, origin, path, Json::array({path + ":" + key}));
-    }
-}
-
-std::string quote_str(std::string s) {
-    // TOML string literals for --set; values are parsed as TOML, not as CLI flags.
-    return Json(s).dump();
-}
-
-Json parse_set(const std::string& key, const std::string& raw) {
-    const Field* f = field_for(key);
-    if (!f) throw std::runtime_error("--set: unknown key " + key +
-                                     " (nearest valid key: " + closest(key) + ")");
-    // Unquoted strings are convenient for paths and simple enums; arrays
-    // and numeric/bool values must still be valid TOML of the correct type.
-    const bool string_field = f->kind == "string" || (f->kind == "host_kv_setting" && !raw.empty() && (raw.find("x ") != std::string::npos || !std::isdigit(static_cast<unsigned char>(raw.front()))));
-    try {
-        auto parsed = toml::parse("v = " + (string_field && !raw.empty() &&
-                raw.front() != '"' && raw.front() != '\'' ? quote_str(raw) : raw));
-        return toml_to_json(*parsed.get("v"));
-    } catch (const toml::parse_error& e) {
-        throw std::runtime_error("--set " + key + ": invalid TOML value: " + e.what());
     }
 }
 
@@ -450,11 +399,6 @@ struct LayoutRecipe {
     bool tail = false;
     Json settings = Json::object();       // [layout.NAME.settings]: resolver keys, layered as a profile
 };
-
-Json embedded_toml(const char* text, const char* what) {
-    try { return toml_to_json(toml::parse(std::string(text))); }
-    catch (const toml::parse_error& e) { throw std::runtime_error(std::string(what) + ": TOML parse error: " + e.what()); }
-}
 
 ArchInfo arch_info(const std::string& arch) {
     const Json& archs = data_file("archs.yaml");
@@ -504,7 +448,7 @@ LayoutRecipe recipe_for(const std::string& name, const Options& options) {
         if (l.contains("model_unresolved"))
             throw std::runtime_error(where + "model " + l.at("model_unresolved").get<std::string>() +
                                      " is relative and no model root is given (--model-root)");
-    }   // e.g. "config qwen27b.toml"
+    }   // e.g. "config qwen27b.yaml"
     const Json& e = l.at("engine");
     const Json groups = e.is_array() ? e : Json::array({e});
     if (groups.empty()) throw std::runtime_error(where + "engine names no card group");
@@ -528,8 +472,7 @@ LayoutRecipe recipe_for(const std::string& name, const Options& options) {
     }
     r.engine_arch = r.engine_groups.front().first;
     if (l.contains("tp-wire")) r.tp_wire = l.at("tp-wire").get<std::string>();
-    // [layout.NAME.settings]: the layout's own settings as resolver keys (tuning.tp_ownership, helper.combine, ...), layered
-    // under the site and profile with a profile's checks.
+    // The inspector maps layout settings to resolver keys.
     if (l.contains("settings")) {
         if (!l.at("settings").is_object()) throw std::runtime_error(where + "settings is a table of resolver keys");
         r.settings = l.at("settings");
@@ -579,16 +522,6 @@ LayoutRecipe recipe_for(const std::string& name, const Options& options) {
     return r;
 }
 
-std::string selection_name(const Json& layer_data, const std::string& original) {
-    if (layer_data.contains("layout") && layer_data.at("layout").is_object() &&
-        layer_data.at("layout").contains("name")) {
-        auto n = layer_data.at("layout").at("name");
-        if (!n.is_string()) throw std::runtime_error("layout.name: expected string");
-        return n.get<std::string>();
-    }
-    return original;
-}
-
 constexpr size_t kEveryCard = std::numeric_limits<size_t>::max();
 Json choose(const Json& facts, const std::string& arch,
             std::set<std::string>& used, size_t count) {
@@ -633,6 +566,8 @@ uint64_t pval(const Json& j, const std::string& k, const fs::path& file) {
     if (!j.contains(k)) throw std::runtime_error(file.string() + ": missing " + k);
     return j.at(k).get<uint64_t>();
 }
+
+uint64_t reclaimable_host_mib = 0;   // set by ReclaimableHostMemory; the owner plans in one thread
 
 Json parse_meminfo(const fs::path& file) {
     Json data = Json::object();
@@ -777,54 +712,6 @@ Json amdgpu_pin_cap(const fs::path& root, uint64_t mem_total_kb) {
     return out;
 }
 
-void check_caps(Json& values, const Json& baseline, const Json& caps, const Json& facts,
-                const std::string& source) {
-    if (!caps.is_object()) throw std::runtime_error(source + ": hard_caps must be a table");
-    std::vector<std::pair<std::string, Json>> entries;
-    flatten(caps, "hard_caps", entries);
-    for (const auto& [key, cap] : entries) {
-        const std::string target = key.substr(std::string("hard_caps.").size());
-        if (target != "memory.host_pool_mib" && target != "memory.host_kv_mib" &&
-            target != "memory.helper_budgets_mib")
-            throw std::runtime_error(source + ": unknown cap " + key +
-                                     " (allowed: hard_caps.memory.*)");
-        const Field* field = field_for(target);
-        if (target == "memory.host_kv_mib" && !cap.is_number_integer())
-            throw std::runtime_error(source + ": " + key + ": hard cap must be integer MiB");
-        validate_value(*field, cap, source + ":hard cap");
-        auto actual = value_at(values, target);
-        if (cap.is_array()) {
-            if (cap.size() != actual.size())
-                throw std::runtime_error(source + ": " + key + " length mismatch");
-            for (size_t i = 0; i < cap.size(); ++i)
-                if (actual[i].get<uint64_t>() > cap[i].get<uint64_t>())
-                    throw std::runtime_error(source + ": hard cap refusal: " + target +
-                                             "[" + std::to_string(i) + "]");
-        } else if (actual.get<uint64_t>() > cap.get<uint64_t>()) {
-            throw std::runtime_error(source + ": hard cap refusal: " + target);
-        }
-        // A site's cap cannot be looser than detected physical capacity.
-        uint64_t physical = facts.at("host").at("mem_total_mib").get<uint64_t>();
-        if ((target == "memory.host_pool_mib" || target == "memory.host_kv_mib") &&
-            cap.get<uint64_t>() > physical)
-            throw std::runtime_error(source + ": " + key + " exceeds detected RAM");
-        const Json previous = value_at(baseline, target);
-        if (cap.is_array()) {
-            if (cap.size() != previous.size())
-                throw std::runtime_error(source + ": hard cap baseline length mismatch: " + target);
-            for (size_t i = 0; i < cap.size(); ++i)
-                if (cap[i].get<uint64_t>() > previous[i].get<uint64_t>())
-                    throw std::runtime_error(source + ": hard caps may only tighten: " + target);
-        } else if (previous.is_string() && target == "memory.host_kv_mib") {
-            // An expression has no numeric baseline until measured. Physical RAM bounds
-            // the authored cap here; the final numeric resolution rechecks the actual size.
-            (void)parse_host_kv_setting(previous);
-        } else if (cap.get<uint64_t>() > previous.get<uint64_t>()) {
-            throw std::runtime_error(source + ": hard caps may only tighten: " + target);
-        }
-    }
-}
-
 } // namespace
 
 const std::vector<OptionField>& engine_option_fields() {
@@ -922,6 +809,8 @@ Json detect(const fs::path& root) {
             {"max_link_speed", read_text(pci / "max_link_speed")},
             {"max_link_width", read_uint(pci / "max_link_width")}
         };
+        // A node with CPU cores of its own shares memory with the CPU. Stated only then, so other facts stay as they were.
+        if (props.count("cpu_cores_count") && pval(props, "cpu_cores_count", path) > 0) gpu["shares_host_memory"] = true;
         const auto numa_s = read_text(pci / "numa_node");
         int numa = -1;
         try { numa = std::stoi(numa_s); }
@@ -940,6 +829,13 @@ Json detect(const fs::path& root) {
         gpus.push_back(std::move(gpu));
     }
     auto mem = parse_meminfo(root / "proc/meminfo");
+    Json cgroups = memory_cgroups(root);
+    if (reclaimable_host_mib) {
+        const auto more = [](const Json& value) { return value.get<uint64_t>() + reclaimable_host_mib; };
+        mem["MemAvailable"] = std::min(more(mem.at("MemAvailable")), mem.at("MemTotal").get<uint64_t>());
+        for (auto& group : cgroups)
+            if (group.contains("room_mib")) group["room_mib"] = more(group.at("room_mib"));
+    }
     struct statvfs st {};
     const auto shm = root / "dev/shm";
     if (::statvfs(shm.c_str(), &st))
@@ -955,12 +851,15 @@ Json detect(const fs::path& root) {
             {"shm_total_mib", (uint64_t(st.f_blocks) * st.f_frsize) / 1048576},
             {"shm_available_mib", (uint64_t(st.f_bavail) * st.f_frsize) / 1048576},
             {"cpu_count", available_cpus()},
-            {"memory_cgroups", memory_cgroups(root)},
+            {"memory_cgroups", cgroups},
             {"memlock", memlock(root)},
             {"amdgpu_pin", amdgpu_pin_cap(root, mem.at("MemTotal_kB").get<uint64_t>())}
         }}
     };
 }
+
+ReclaimableHostMemory::ReclaimableHostMemory(uint64_t bytes) { reclaimable_host_mib = bytes / 1048576; }
+ReclaimableHostMemory::~ReclaimableHostMemory() { reclaimable_host_mib = 0; }
 
 Json schema_defaults() {
     Json out = Json::object();
@@ -1022,47 +921,13 @@ Json json_schema() {
             }
         }
     }
-    // Site-only constraint namespace; it never becomes a resolved value.
-    Json caps = {{"type", "object"}, {"additionalProperties", false},
-                 {"properties", Json::object()}};
-    Json mem = {{"type", "object"}, {"additionalProperties", false},
-                {"properties", Json::object()}};
-    for (const auto& key : {"host_pool_mib", "host_kv_mib",
-                            "helper_budgets_mib"}) {
-        const auto* f = field_for("memory." + std::string(key));
-        Json prop = {{"type", f->kind == "integer_array" ? "array" : "integer"}};
-        Json range = {{"type", "integer"}, {"minimum", f->lo}, {"maximum", f->hi}};
-        if (f->kind == "integer_array") prop["items"] = range;
-        else { prop["minimum"] = f->lo; prop["maximum"] = f->hi; }
-        mem["properties"][key] = prop;
-    }
-    caps["properties"]["memory"] = mem;
-    caps["description"] = "site file only; maxima can only tighten";
-    root["properties"]["hard_caps"] = caps;
-    const auto* reserve = field_for("memory.host_reserve_mib");
-    root["properties"]["hard_floors"] = {
-        {"type", "object"}, {"additionalProperties", false},
-        {"description", "site file only; minima can only raise"},
-        {"properties", {{"memory", {{"type", "object"}, {"additionalProperties", false},
-            {"properties", {{"host_reserve_mib", {{"type", "integer"}, {"minimum", reserve->lo},
-                                                  {"maximum", reserve->hi}}}}}}}}}};
     return root;
 }
 
-std::optional<std::string> layered_string(const Options& options, const std::string& section, const std::string& key) {
-    const std::string dotted = section + "." + key + "=";
-    for (auto it = options.sets.rbegin(); it != options.sets.rend(); ++it)
-        if (it->starts_with(dotted)) {
-            const std::string text = it->substr(dotted.size());
-            const Json parsed = Json::parse(text, nullptr, false);
-            return parsed.is_string() ? parsed.get<std::string>() : text;
-        }
-    for (const fs::path* file : {&options.profile, &options.site}) {
-        const Json layer = read_toml(*file);
-        if (layer.contains(section) && layer.at(section).is_object() && layer.at(section).contains(key) &&
-            layer.at(section).at(key).is_string())
-            return layer.at(section).at(key).get<std::string>();
-    }
+std::optional<std::string> session_string(const Options& options, const std::string& section, const std::string& key) {
+    const std::string dotted = section + "." + key;
+    for (auto it = options.decisions.rbegin(); it != options.decisions.rend(); ++it)
+        if (it->first == dotted) return it->second.get<std::string>();
     return std::nullopt;
 }
 
@@ -1092,25 +957,8 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
     for (const auto& f : schema_fields())
         if (!f.fallback.is_null())
             put(values, provenance, f, f.fallback, "schema-default", f.origin);
-    const Json site = read_toml(options.site), profile = read_toml(options.profile);
-    if (profile.contains("hard_caps"))
-        throw std::runtime_error(options.profile.string() + ": hard_caps: site-only; profile cannot change hard caps");
-    if (profile.contains("hard_floors"))
-        throw std::runtime_error(options.profile.string() + ": hard_floors: site-only; profile cannot change hard floors");
-    std::string name = exists(values, "layout.name") && value_at(values, "layout.name").is_string()
-                           ? value_at(values, "layout.name").get<std::string>() : std::string();
-    name = selection_name(site, name);
-    name = selection_name(profile, name);
-    for (const auto& set : options.sets) {
-        auto eq = set.find('=');
-        if (eq == std::string::npos || eq == 0)
-            throw std::runtime_error("--set expects dotted.key=value");
-        if (set.substr(0, eq) == "layout.name")
-            name = parse_set("layout.name", set.substr(eq + 1)).get<std::string>();
-    }
-    if (name.empty())
-        throw std::runtime_error("layout.name is required: name a layout in the site or profile, or --set layout.name=NAME "
-                                 "(no default layout)");
+    const auto name = session_string(options, "layout", "name").value_or("");
+    if (name.empty()) throw std::runtime_error("layout.name is required (no default layout)");
     const auto layout = recipe_for(name, options);
     const Json layout_calibration = options.inspected ? options.inspected->x.calibration : Json::array();
     const auto calibration_here = [&] {
@@ -1162,39 +1010,24 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
     if (layout.tp_wire)
         put(values, provenance, *field_for("engine.tp_wire"), *layout.tp_wire, "discovered",
             "layout " + name + " (" + layout.source + ")" + " tp-wire", Json::array({"layout.name"}));
-    // The layout's own settings (tuning.tp_ownership, service.*, ...): a policy layer under the site and profile, which
-    // override it, with the same strict key and type checks as a profile.
     if (!layout.settings.empty())
         layer(values, provenance, layout.settings, "profile", "layout " + name + " (" + layout.source + ")");
-    const Json baseline_values = values;
-    layer(values, provenance, site, "site", options.site.empty() ? "site" : options.site.string());
-    layer(values, provenance, profile, "profile",
-          options.profile.empty() ? "profile" : options.profile.string());
-    for (const auto& set : options.sets) {
-        const auto eq = set.find('=');
-        if (eq == std::string::npos || eq == 0)
-            throw std::runtime_error("--set expects dotted.key=value");
-        const std::string key = set.substr(0, eq);
-        if (key.rfind("hard_caps.", 0) == 0)
-            throw std::runtime_error("--set " + key + ": hard caps are site-only");
+    for (const auto& [key, value] : options.decisions) {
         const Field* f = field_for(key);
-        if (!f) throw std::runtime_error("--set: unknown key " + key +
+        if (!f) throw std::runtime_error("session: unknown key " + key +
                                          " (nearest valid key: " + closest(key) + ")");
-        if (f->derived)
-            throw std::runtime_error("--set " + key + ": derived, cannot override");
-        put(values, provenance, *f, parse_set(key, set.substr(eq + 1)),
-            "cli", "--set", Json::array({set}));
+        if (f->derived) throw std::runtime_error(key + " is derived and cannot be overridden");
+        put(values, provenance, *f, value, "cli", "session owner", Json::array({key}));
     }
     // Mutable telemetry is session state, never runtime-bundle data. The
-    // owner supplies run_dir; derive only when the effective config/site/
-    // profile/CLI did not state a histogram (including explicit "off").
+    // owner supplies run_dir; derive only when the effective layout did not state a histogram (including explicit "off").
     if (!engine_only && !exists(values, "handoff.histogram") && !options.run_dir.empty()) {
         const fs::path histogram = fs::absolute(options.run_dir) / "heat.live";
         put(values, provenance, *field_for("handoff.histogram"), histogram.lexically_normal().string(),
             "derived", "session run directory (portable heat.live default)",
             Json::array({"session.run_dir"}));
         // The live policy needs fresh heat; never overwrite a period from
-        // the config, site, profile or CLI.
+        // the layout.
         if (provenance.at("handoff.histogram_period_s").at("origin") == "schema-default")
             put(values, provenance, *field_for("handoff.histogram_period_s"), 1,
                 "derived", "1-second recording for live heat policy",
@@ -1236,7 +1069,7 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
     // An omitted budget-mib (RAD49): the EXPERT budget is the card's VRAM less its archs.yaml reserve-mib less the helper's own
     // device memory besides its arena (its lanes, pointer banks, slot map and one incoming slot, worker_footprint.h, the
     // definition the worker checks its allocations against), so the owner planner (plan_owners) and the helper's arena agree.
-    // Only while no site, profile or --set gave the budgets; the lanes follow the resolved hand-off and power-save settings.
+    // Only while the layout omitted the budgets; the lanes follow the resolved hand-off and power-save settings.
     if (std::find(budget_derived.begin(), budget_derived.end(), true) != budget_derived.end() &&
         provenance.contains("memory.helper_budgets_mib") &&
         provenance.at("memory.helper_budgets_mib").at("origin") == "discovered" && exists(values, "engine.model")) {
@@ -1319,7 +1152,7 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
             "(worker_footprint.h)" + tail_note, inputs);
     }
     {
-        // The host RAM reserve: calibrated rule parameters for this layout and objective, then the site's floor.
+        // The host RAM reserve: calibrated rule parameters for this layout and objective.
         const Calibration calibration = calibration_here();
         const CalibrationMatch at{"", name, value_at(values, "service.objective").get<std::string>()};
         const Calibrated floor = calibration.get("calibration.host_reserve.floor_mib", at);
@@ -1343,26 +1176,6 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
         put(values, provenance, *field_for("memory.host_system_reserve"), system_reserve, "derived",
             "memory.host_system_reserve=" + value_at(values, "memory.host_system_reserve").dump() +
             ": resolved MiB from MemTotal; contract owner setting");
-        if (site.contains("hard_floors")) {
-            const Json& floors = site.at("hard_floors");
-            std::vector<std::pair<std::string, Json>> entries;
-            if (!floors.is_object()) throw std::runtime_error(options.site.string() + ": hard_floors must be a table");
-            flatten(floors, "hard_floors", entries);
-            for (const auto& [key, v] : entries) {
-                if (key != "hard_floors.memory.host_reserve_mib")
-                    throw std::runtime_error(options.site.string() + ": unknown floor " + key +
-                                             " (allowed: hard_floors.memory.host_reserve_mib)");
-                validate_value(field, v, options.site.string() + ":hard floor");
-                if (v.get<uint64_t>() > total)
-                    throw std::runtime_error(options.site.string() + ": " + key + " exceeds detected RAM");
-                if (v.get<uint64_t>() > reserve)
-                    put(values, provenance, field, v, "site",
-                        options.site.string() + ": hard floor raises the calibrated reserve of " +
-                        std::to_string(reserve) + " MiB",
-                        Json::array({options.site.string() + ":" + key, "calibration.host_reserve.floor_mib",
-                                     "calibration.host_reserve.total_fraction_ppm"}));
-            }
-        }
     }
     if (layout.tail && value_at(values, "memory.helper_budgets_mib").empty())
         throw std::runtime_error("memory.helper_budgets_mib: missing tail helper");
@@ -1422,7 +1235,7 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
         } else {
             native_value("engine.no_prefix_cache", "on");
         }
-        // The YAML is the one source of the tuning options: nothing else (config, site, profile, --set) sets them.
+        // The YAML is the one source of the tuning options.
         for (const auto& field : kNativeTuningFields) {
             const char* name = field.name;
             if (values.contains("tuning") && values.at("tuning").contains(name)) {
@@ -1587,16 +1400,10 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
     const uint64_t pool = value_at(values, "memory.host_pool_mib").get<uint64_t>();
     if (pool > host_total)
         throw std::runtime_error("memory.host_pool_mib exceeds discovered MemTotal");
-    if (site.contains("hard_caps"))
-        check_caps(values, baseline_values, site.at("hard_caps"), facts, options.site.string());
-
     Resolved r;
     r.layout_calibration = layout_calibration;
     r.host_kv_request = host_kv_request;
-    // A site cap holds the default where it is: auto could ask for more than the cap allows, and the start would refuse.
-    r.host_kv_unstated = provenance.at("memory.host_kv_mib").at("origin") == "schema-default" &&
-                         !(site.contains("hard_caps") && site.at("hard_caps").contains("memory") &&
-                           site.at("hard_caps").at("memory").contains("host_kv_mib"));
+    r.host_kv_unstated = provenance.at("memory.host_kv_mib").at("origin") == "schema-default";
     r.values = values; r.provenance = provenance; r.facts = facts;
     r.typed.schema_version = values.at("schema_version").get<uint32_t>();
     auto& c = r.typed;
@@ -1654,7 +1461,7 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
                             {"lifecycle", "startup-only"}}}
         });
     }
-    // The resolver's own record (--explain --json, --validate's hash, the manifest writer's helper list): not a file any
+    // The resolver's own record (explain CONFIG --json, the manifest writer's helper list): not a file any
     // process reads. The serving manifest v1 (manifest_writer.cpp) is the one document processes load.
     r.manifest = {{"values", values}, {"provenance", provenance}, {"facts", facts}, {"process_helpers", process_helpers}};
     r.hash = sha256_hex(r.manifest.dump());

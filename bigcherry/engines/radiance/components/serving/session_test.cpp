@@ -126,6 +126,8 @@ struct Case {
     // real plan step (inspect, measure, seal) over the native host, with the fake engine's behaviour in its
     // environment. The owner then launches that sealed plan. Helpers (card-free fakes) are added to it in the owner.
     Json x_bigcherry_sections = Json::object();
+    std::vector<std::pair<std::string, Json>> extra_decisions;   // further settings of the plan
+    ss::Hooks plan_hooks = bc::test::standalone_plan_hooks();
 
     void prepare() {
         if (planned)
@@ -141,8 +143,9 @@ struct Case {
             for (const auto& [key, value] : x_bigcherry_sections.items()) described[key] = value;
             env["TEST_NATIVE_INSPECT_XBIGCHERRY"] = described.dump();
         }
+        native.inputs.options.decisions.insert(native.inputs.options.decisions.end(), extra_decisions.begin(), extra_decisions.end());
         fs::create_directories(run / "plan");
-        prepared = ss::plan_engine_only(native.inputs, run / "plan", bc::test::standalone_plan_hooks());
+        prepared = ss::plan_engine_only(native.inputs, run / "plan", plan_hooks);
     }
 
     // the owner in its own process, as `bc-serve serve` runs
@@ -477,6 +480,203 @@ void typed_diagnostics_reach_the_engine_at_exec() {
     const auto stopped = ss::control(c.run, "stop", 10s);
     assert(stopped && stopped->value("ok", false));
     assert(exit_code(owner) == 0);
+}
+
+// RSC38: a model's RAM cache kept over a stop. The owner hands the engine one file, removes one the engine did not
+// take, gives kept files up oldest first before it refuses a start, and hands over nothing it could not stand behind.
+void kept_ram_cache() {
+    const auto file = [](const fs::path& path, const std::string& body) {
+        std::ofstream(path) << body;
+        ::chmod(path.c_str(), 0600);
+    };
+    const auto folder = [](const Case& c) {
+        const fs::path dir = c.run / "kept";
+        fs::create_directory(dir);
+        ::chmod(dir.c_str(), 0700);
+        return dir;
+    };
+    struct Run { int code; std::string handed, log; };
+    const auto run = [](Case& c, const fs::path& dir, bool serves, auto&& planned) {
+        c.capture_owner_log = true;
+        c.session.keep_cache_file = dir / "mine.kv";
+        c.behaviour["keep_dump"] = (c.run / "kept-path").string();
+        c.prepare();
+        planned();
+        const pid_t owner = c.owner();
+        if (serves) {
+            c.wait_state({"running"});
+            assert(ss::control(c.run, "stop", 10s)->value("ok", false));
+        }
+        const int code = exit_code(owner);
+        return Run{code, fs::exists(c.run / "kept-path") ? text(c.run / "kept-path") : std::string(),
+                   text(c.run / "owner.log")};
+    };
+    {
+        Case c("kept-handed");
+        c.extra_decisions = {{"memory.host_kv_mib", 64}};
+        const fs::path dir = folder(c);
+        file(dir / "mine.kv", "own");
+        file(dir / "other.kv", "other");
+        // RSC38: the plan sees the kept files' bytes as free, so another model's files never shrink this start's cache.
+        fs::resize_file(dir / "other.kv", 512ull << 20);
+        const auto available = [] { return bc::serving::detect(g_host).at("host").at("mem_available_mib").get<uint64_t>(); };
+        const uint64_t before = available();
+        const auto plan = c.session.plan;
+        c.session.plan = [&, plan](const fs::path& rd, const ss::Hooks& hooks) {
+            std::ofstream(c.run / "planned-with") << available();
+            return plan.require("session.test.kept_plan", rd, hooks);
+        };
+        const Run r = run(c, dir, true, [] {});
+        const uint64_t planned = std::stoull(text(c.run / "planned-with"));
+        assert(planned >= before + 512 && planned <= before + 513 && available() == before);
+        assert(r.code == 0 && r.handed == (dir / "mine.kv").string());
+        assert(!fs::exists(dir / "mine.kv") && fs::exists(dir / "other.kv"));   // untaken: removed; others stay
+        assert(r.log.find("did not match") != std::string::npos);
+    }
+    {
+        Case c("kept-off");
+        c.extra_decisions = {{"memory.host_kv_mib", 0}};
+        const fs::path dir = folder(c);
+        file(dir / "mine.kv", "own");
+        const Run r = run(c, dir, true, [] {});
+        assert(r.code == 0 && r.handed.empty() && !fs::exists(dir / "mine.kv"));
+        assert(r.log.find("the RAM cache is off") != std::string::npos);
+    }
+    {
+        Case c("kept-untrusted");
+        c.extra_decisions = {{"memory.host_kv_mib", 64}};
+        const fs::path dir = folder(c);
+        file(dir / "mine.kv", "own");
+        ::chmod(dir.c_str(), 0770);
+        const Run r = run(c, dir, true, [] {});
+        assert(r.code == 0 && r.handed.empty() && fs::exists(dir / "mine.kv"));
+        assert(r.log.find("conversations are not kept") != std::string::npos);
+    }
+    const fs::path meminfo = g_host / "proc/meminfo";
+    const std::string full = text(meminfo);
+    const auto short_of_memory = [&] {
+        std::ofstream(meminfo) << std::regex_replace(full, std::regex("MemAvailable:\\s+\\d+"), "MemAvailable: 1024");
+    };
+    // A measuring pass: the planner asks for room before it launches anything, and the owner drops files only when
+    // they are what stands in the way.
+    for (const bool tight : {false, true}) {
+        Case c(tight ? "kept-measure-tight" : "kept-measure-room");
+        c.extra_decisions = {{"memory.host_kv_mib", 64}};
+        c.session.card_sys_root = g_host;
+        const fs::path dir = folder(c);
+        file(dir / "older.kv", "aaaa");
+        fs::resize_file(dir / "older.kv", 200ull << 30);   // sparse: more than the pool needs
+        std::optional<bc::serving::v2::Manifest> draft;
+        c.plan_hooks.make_room = [&](const bc::serving::v2::Manifest& manifest, const fs::path&) { draft = manifest; };
+        c.prepare();
+        assert(draft);
+        const auto plan = c.session.plan;
+        c.session.plan = [&, plan](const fs::path& rd, const ss::Hooks& hooks) {
+            if (tight) short_of_memory();
+            assert(!hooks.make_room.invoke("session.test.make_room", *draft, g_host));
+            std::ofstream(c.run / "after-room") << (fs::exists(dir / "older.kv") ? "kept" : "dropped");
+            std::ofstream(meminfo) << full;
+            return plan.require("session.test.room_plan", rd, hooks);
+        };
+        const Run r = run(c, dir, true, [] {});
+        std::ofstream(meminfo) << full;
+        assert(r.code == 0 && text(c.run / "after-room") == (tight ? "dropped" : "kept"));
+    }
+    for (const bool disk : {false, true}) {
+        Case c(disk ? "kept-spilled" : "kept-dropped");
+        c.extra_decisions = {{"memory.host_kv_mib", 64}};
+        const fs::path dir = folder(c);
+        file(dir / "newer.kv", "bbbb");
+        file(dir / "older.kv", "aaaa");
+        fs::last_write_time(dir / "older.kv", fs::last_write_time(dir / "newer.kv") - 1h);
+        file(dir / "mine.kv", "own");
+        const fs::path spill = c.run / "kept-disk";
+        if (disk) c.session.keep_cache_disk_file = spill / "mine.kv";
+        // the plan was made with the host's full memory; the owner reads what is free now
+        const Run r = run(c, dir, false, short_of_memory);
+        std::ofstream(meminfo) << full;
+        assert(r.code == 97 && r.handed.empty());
+        for (const char* name : {"older.kv", "newer.kv", "mine.kv"})
+            assert(!fs::exists(dir / name) && fs::exists(spill / name) == disk);
+        const auto older = r.log.find("older.kv"), newer = r.log.find("newer.kv"), mine = r.log.find("mine.kv");
+        assert(older != std::string::npos && older < newer && newer < mine);
+    }
+}
+
+// RSC38: the `bc-serve serve` command itself with the options the front passes. The other cases set the session's
+// fields, so only this one sees what the command line does with them before the config has been read.
+void serve_command_keeps_the_cache() {
+    Case c("kept-command");
+    c.behaviour["keep_dump"] = (c.run / "kept-path").string();
+    c.prepare();
+    auto native = bc::test::native_session_inputs(g_host, c.run / "cli", c.port, c.behaviour);
+    // Use a matching build tree. The inspector supplies the port, model and context from the fixture.
+    const fs::path build = c.run / "build";
+    const fs::path engine = build / "bin/radiance";
+    fs::create_directories(engine.parent_path());
+    fs::copy_file(BC_FAKE_ENGINE, engine);
+    fs::create_directories(build / "radiance_home/bin");
+    fs::create_symlink(BC_SERVE_EXE, build / "radiance_home/bin/bc-serve");
+    auto& env = native.inputs.native_admission->runtime_overrides;
+    auto settings = Json::parse(env.at("TEST_NATIVE_INSPECT_SETTINGS"));
+    settings["speculative_tokens"] = 1;   // The fake engine records no draft replay.
+    env["TEST_NATIVE_INSPECT_SETTINGS"] = settings.dump();
+    auto section = Json::parse(env.at("TEST_NATIVE_INSPECT_XBIGCHERRY"));
+    section["memory"]["host-pool-mib"] = 1024;
+    section["memory"]["host-kv-mib"] = 64;
+    env["TEST_NATIVE_INSPECT_XBIGCHERRY"] = section.dump();
+    for (const auto& [key, value] : env) ::setenv(key.c_str(), value.c_str(), 1);
+    const fs::path dir = c.run / "kept";
+    std::vector<std::string> words = {BC_SERVE_EXE, "serve", "qwen27b-tp3-long-q8", "--run-dir", c.run.string(),
+        "--native-config", native.yaml.string(), "--sys-root", g_host.string(),
+        "--model-root", native.yaml.parent_path().string(), "--engine-binary", engine.string(),
+        "--keep-cache-dir", dir.string()};
+    std::vector<char*> argv;
+    for (auto& w : words) argv.push_back(w.data());
+    argv.push_back(nullptr);
+    std::cout.flush();
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+        ::execv(BC_SERVE_EXE, argv.data());
+        std::_Exit(127);
+    }
+    g_owners.push_back(pid);
+    c.wait_state({"running"});
+    assert(ss::control(c.run, "stop", 10s)->value("ok", false));
+    assert(exit_code(pid) == 0);
+    for (const auto& [key, value] : env) ::unsetenv(key.c_str());
+    assert(text(c.run / "kept-path") == (dir / "qwen27b-tp3-long-q8.kv").string());
+}
+
+// RSC66: a kept file on disk can take longer to write than the stop grace (1 s here). It is saved while the engine
+// serves, and the shutdown gets that long on top; an engine that cannot save is stopped as before.
+void kept_cache_saved_before_stop() {
+    struct Run { bool asked, shutdown_done; std::string saved; };
+    const auto run = [](const std::string& name, const Json& behaviour, bool disk) {
+        Case c(name);
+        c.extra_decisions = {{"memory.host_kv_mib", 64}};
+        c.behaviour = behaviour;
+        c.behaviour["stop_marker"] = (c.run / "shutdown-done").string();
+        const fs::path dir = c.run / "kept";
+        if (disk) c.session.keep_cache_disk_file = dir / "mine.kv";
+        else c.session.keep_cache_file = dir / "mine.kv";
+        const pid_t owner = c.owner();
+        c.wait_state({"running"});
+        assert(ss::control(c.run, "stop", 20s)->value("ok", false));
+        assert(exit_code(owner) == 0);
+        bool asked = false;
+        const Json record = c.record();
+        for (const auto& e : record.at("events")) asked = asked || e.at("kind") == "saving_cache";
+        assert(!ss::saving_cache(record));   // over: `stop` waits no longer
+        return Run{asked, fs::exists(c.run / "shutdown-done"),
+                   fs::exists(dir / "mine.kv") ? text(dir / "mine.kv") : std::string()};
+    };
+    const Run slow = run("save-slow", {{"save_ms", 1500}, {"stop_ms", 1800}}, true);
+    assert(slow.asked && slow.shutdown_done && slow.saved == "saved");
+    const Run never = run("save-never", {{"save_never", true}}, true);
+    assert(never.asked && never.saved.empty());
+    const Run ram = run("save-ram", {{"save_ms", 100}}, false);
+    assert(!ram.asked && ram.saved.empty());
 }
 
 void serve_status_stop() {
@@ -2147,7 +2347,7 @@ void limited_pool_is_fixed_across_measurements() {
     for (int drift : {0, 1, 2}) {
         const fs::path dir = g_root / ("pool-limit-" + std::to_string(drift));
         auto native = bc::test::native_session_inputs(g_host, dir / "native", bc::test::free_port());
-        native.inputs.options.sets.back() = "memory.host_pool_mib=128";
+        native.inputs.options.decisions.back() = {"memory.host_pool_mib", 128};
         auto& env = native.inputs.native_admission->runtime_overrides;
         env["TEST_FAKE_CARD_BYTES"] = "1073741824";
         env["TEST_FAKE_EXPERT_BYTES"] = "33554432";
@@ -2286,7 +2486,7 @@ void an_omitted_context_length_is_measured_once_and_sealed() {
         const auto dir = scratch / ("short-" + std::to_string(rounds));
         auto trial = bc::test::native_session_inputs(g_host, dir / "native", port);
         auto& env = trial.inputs.native_admission->runtime_overrides;
-        trial.inputs.options.sets.back() = "memory.host_pool_mib=128";
+        trial.inputs.options.decisions.back() = {"memory.host_pool_mib", 128};
         env["TEST_FAKE_MEASURE_LOG"] = (dir / "rounds").string();
         env["TEST_FAKE_SHORT_ROUNDS"] = std::to_string(rounds);
         const auto result = plan_refusal_after_measure(trial, dir / "run");
@@ -2421,21 +2621,24 @@ void native_profile_ops_reaches_the_start() {
 void host_kv_auto_sizes_the_admitted_tier() {
     struct Arm {
         const char* name;
-        std::vector<std::string> sets;
+        std::vector<std::pair<std::string, Json>> decisions;
         const char* pool_tokens;
         const char* want_slots = nullptr;   // 1 MiB each: the checkpoint store is reserved before the tier
         uint64_t gtt_used_mib = 0;          // on one card, of the driver's pin cap (the fake host: 127488 MiB)
     };
     for (const Arm& arm : {Arm{"sized", {}, nullptr},
-                           Arm{"fixed", {"memory.host_kv_mib=64"}, nullptr},
-                           Arm{"site-cap", {}, nullptr},
-                           Arm{"session-expression", {"memory.host_kv_mib=2x session"}, nullptr},
-                           Arm{"kv-expression", {"memory.host_kv_mib=2x kv"}, nullptr},
-                           Arm{"fixed-capped", {"memory.host_kv_mib=200000"}, nullptr},
+                           Arm{"fixed", {{"memory.host_kv_mib", 64}}, nullptr},
+                           Arm{"session-expression", {{"memory.host_kv_mib", "2x session"}}, nullptr},
+                           Arm{"kv-expression", {{"memory.host_kv_mib", "2x kv"}}, nullptr},
+                           Arm{"fixed-capped", {{"memory.host_kv_mib", 200000}}, nullptr},
+                           // NCK27: the final split's cache tokens size the tier when the receipt states them, also
+                           // when they are fewer than the plan's common split
+                           Arm{"final-split", {{"memory.host_kv_mib", "2x kv"}}, nullptr},
+                           Arm{"final-split-smaller", {{"memory.host_kv_mib", "2x kv"}}, nullptr},
                            Arm{"large-pool", {}, "1000000000"},
                            Arm{"capped", {}, nullptr, "27799"},
                            Arm{"pin-capped", {}, nullptr, nullptr, 127488 - 3200},
-                           Arm{"fixed-pin-capped", {"memory.host_kv_mib=4096"}, nullptr, nullptr, 127488 - 3200}}) {
+                           Arm{"fixed-pin-capped", {{"memory.host_kv_mib", 4096}}, nullptr, nullptr, 127488 - 3200}}) {
         auto native = bc::test::native_session_inputs(g_host, g_root / (std::string("host-kv-") + arm.name),
                                                       bc::test::free_port());
         auto& env = native.inputs.native_admission->runtime_overrides;
@@ -2443,11 +2646,11 @@ void host_kv_auto_sizes_the_admitted_tier() {
         described["memory"]["host-kv-mib"] = "auto";   // as a config states it (xbigcherry.memory)
         env["TEST_NATIVE_INSPECT_XBIGCHERRY"] = described.dump();
         auto& options = native.inputs.options;
-        if (arm.gtt_used_mib) options.sets.back() = "memory.host_pool_mib=128";
-        options.sets.insert(options.sets.end(), arm.sets.begin(), arm.sets.end());
-        if (std::string(arm.name) == "site-cap")
-            std::ofstream(options.site, std::ios::app) << "\n[hard_caps.memory]\nhost_kv_mib = 128\n";
+        if (arm.gtt_used_mib) options.decisions.back() = {"memory.host_pool_mib", 128};
+        options.decisions.insert(options.decisions.end(), arm.decisions.begin(), arm.decisions.end());
         if (arm.pool_tokens) env["TEST_FAKE_TIER_POOL_TOKENS"] = arm.pool_tokens;
+        if (std::string(arm.name) == "final-split") env["TEST_FAKE_CACHE_TOKENS"] = "8192";
+        if (std::string(arm.name) == "final-split-smaller") env["TEST_FAKE_CACHE_TOKENS"] = "2048";
         if (arm.want_slots) env["TEST_FAKE_WANT_SLOTS"] = arm.want_slots;
         // native_session_inputs zeroes the engine cards' GTT use, so one arm's figure never reaches the next
         const fs::path gtt = g_host / "sys/bus/pci/devices" /
@@ -2475,10 +2678,12 @@ void host_kv_auto_sizes_the_admitted_tier() {
         const int64_t working_set_mib = (sessions * ((context + 15) / 16) * 262144 + 1048575) / 1048576;
         std::cerr << "host-kv " << arm.name << ": kv_mib " << host.kv_mib << " working set " << working_set_mib << " sessions " << sessions << " context " << context << " verify " << bool(host.kv_tier_verify) << std::endl;
         assert(host.kv_tier_verify);
-        if (std::string(arm.name) == "sized" || std::string(arm.name) == "site-cap") assert(host.kv_mib == 96);
+        if (std::string(arm.name) == "sized") assert(host.kv_mib == 96);
         else if (std::string(arm.name) == "fixed") assert(host.kv_mib == 64);
         else if (std::string(arm.name) == "session-expression") assert(host.kv_mib == 256);
         else if (std::string(arm.name) == "kv-expression") assert(host.kv_mib == 128);
+        else if (std::string(arm.name) == "final-split") assert(host.kv_mib == 256);
+        else if (std::string(arm.name) == "final-split-smaller") assert(host.kv_mib == 64);
         else if (std::string(arm.name) == "fixed-capped") assert(host.kv_mib > 0 && host.kv_mib < 200000);
         else if (std::string(arm.name) == "capped") assert(host.kv_mib > 0 && host.kv_mib < 96);
         else if (arm.gtt_used_mib) {
@@ -2501,13 +2706,12 @@ void unstated_host_kv_takes_the_larger_of_the_default_and_auto() {
             const std::string name = "unstated-" + stated + (pool_tokens ? "-large" : "-small");
             auto native = bc::test::native_session_inputs(g_host, g_root / name, bc::test::free_port());
             auto& env = native.inputs.native_admission->runtime_overrides;
-            // The fixture states 0, in its --set and in its config; this test starts from neither.
-            auto& sets = native.inputs.options.sets;
-            sets.erase(std::remove(sets.begin(), sets.end(), "memory.host_kv_mib=0"), sets.end());
+            auto& decisions = native.inputs.options.decisions;
+            std::erase_if(decisions, [](const auto& entry) { return entry.first == "memory.host_kv_mib"; });
             Json described = Json::parse(env.at("TEST_NATIVE_INSPECT_XBIGCHERRY"));
             described["memory"].erase("host-kv-mib");
             env["TEST_NATIVE_INSPECT_XBIGCHERRY"] = described.dump();
-            if (!stated.empty()) sets.push_back("memory.host_kv_mib=" + stated);
+            if (!stated.empty()) decisions.emplace_back("memory.host_kv_mib", stated == "auto" ? Json(stated) : Json(std::stoi(stated)));
             if (pool_tokens) env["TEST_FAKE_TIER_POOL_TOKENS"] = pool_tokens;
             const fs::path plan_dir = g_root / (name + "-plan");
             fs::create_directories(plan_dir);
@@ -2685,6 +2889,41 @@ void engine_first_remeasure_is_derived_and_falls_back() {
     assert(single_pass_plan.at("room-shrinks-again") == single_pass_plan.at("no-facts"));
 }
 
+// NCK27: every rank holds all its experts, so the start measures with no host pool. An engine that refuses that budget
+// gets the ordinary pool for the rest of the start, once, and zero is not tried again.
+void zero_pool_that_does_not_hold_falls_back() {
+    // The shared engine-only model is dense; this case needs routed experts for a rank to hold. It is put back after.
+    const fs::path model = g_host / "session-model.rad", dense = g_host / "session-model.dense";
+    if (fs::exists(model)) fs::rename(model, dense);
+    bc::test::write_rad(model, 4, 16, 128, 128, {});
+    for (const bool refuses : {false, true}) {
+        const std::string name = refuses ? "zero-pool-refused" : "zero-pool";
+        auto native = bc::test::native_session_inputs(g_host, g_root / name, bc::test::free_port(), Json::object(),
+                                                      bc::test::SessionLayout::engine_only);
+        const fs::path log = g_root / (name + ".measures");
+        auto& env = native.inputs.native_admission->runtime_overrides;
+        env["TEST_FAKE_MEASURE_LOG"] = log.string();
+        env["TEST_FAKE_HELD_EXPERTS"] = "1";
+        if (refuses) env["TEST_FAKE_REFUSE_ZERO_POOL"] = "1";
+        const fs::path plan_dir = g_root / (name + "-plan");
+        fs::create_directories(plan_dir);
+        std::ostringstream said;
+        auto* const console = std::cerr.rdbuf(said.rdbuf());
+        const auto start = ss::plan_engine_only(native.inputs, plan_dir, bc::test::standalone_plan_hooks());
+        std::cerr.rdbuf(console);
+        std::cerr << said.str();
+        const auto pool = start.admitted->spec.resources.host.pool_mib;
+        const std::string told = said.str();
+        const auto warned = told.find("WARNING a zero host pool does not hold");
+        std::cerr << "test: " << name << " pool=" << pool << std::endl;
+        assert(refuses ? pool > 0 : pool == 0);
+        assert((warned != std::string::npos) == refuses);
+        if (refuses) assert(told.find("WARNING a zero host pool", warned + 1) == std::string::npos);
+    }
+    fs::remove(model);
+    if (fs::exists(dense)) fs::rename(dense, model);
+}
+
 // RSC51: a start whose configuration was measured before begins with the host pool that measurement needed. The first
 // pool is all the record decides: every arm seals the same pool and plan, and only the number of measuring starts differs.
 void predicted_host_pool_saves_a_round() {
@@ -2700,8 +2939,8 @@ void predicted_host_pool_saves_a_round() {
                                                       bc::test::free_port(), Json::object(), bc::test::SessionLayout::helpers);
         if (again) {
             bool changed = false;
-            for (std::string& set : native.inputs.options.sets)
-                if (set.rfind("memory.host_pool_mib=", 0) == 0) set = "memory.host_pool_mib=1536", changed = true;
+            for (auto& [key, value] : native.inputs.options.decisions)
+                if (key == "memory.host_pool_mib") value = 1536, changed = true;
             assert(changed);
         }
         const fs::path log = g_root / ("pool-terms-" + arm + ".measures");
@@ -3252,7 +3491,7 @@ int test_main(int argc, char** argv) {
     // all. Every test is in exactly one group.
     static const std::vector<std::vector<void (*)()>> groups = {
         {real_session_power_returned_errors, manifest_writer_before_durable_admission, native_config_inspector_before_admission, callback_exception_matrix, power_hook_returned_status_errors, stop_while_waiting_for_health, stop_during_plan, unwritable_record_still_stops},
-        {typed_diagnostics_reach_the_engine_at_exec, native_only_planning_refusals, stored_plan_follows_the_stated_options, limited_pool_is_fixed_across_measurements, automatic_host_kv_never_causes_a_second_measurement, an_omitted_context_length_is_measured_once_and_sealed, stop_waits_for_the_engines_cards, stop_waits_for_a_failed_measuring_engines_cards, power_apply_reaches_the_admitted_plan, native_profile_ops_reaches_the_start, host_kv_auto_sizes_the_admitted_tier, unstated_host_kv_takes_the_larger_of_the_default_and_auto, resumable_checkpoint_store_reaches_the_engine, engine_first_remeasure_is_derived_and_falls_back, predicted_host_pool_saves_a_round, premeasurement_manifest_hook_integration, serve_status_stop, helpers_order_and_killed, calibration_ingest_never_fails_serving, helper_power_hook_boundary, canary_fails, engine_ignores_sigint, unknown_command_and_no_owner, no_record_no_session},
+        {typed_diagnostics_reach_the_engine_at_exec, native_only_planning_refusals, stored_plan_follows_the_stated_options, limited_pool_is_fixed_across_measurements, zero_pool_that_does_not_hold_falls_back, automatic_host_kv_never_causes_a_second_measurement, an_omitted_context_length_is_measured_once_and_sealed, stop_waits_for_the_engines_cards, stop_waits_for_a_failed_measuring_engines_cards, power_apply_reaches_the_admitted_plan, native_profile_ops_reaches_the_start, host_kv_auto_sizes_the_admitted_tier, unstated_host_kv_takes_the_larger_of_the_default_and_auto, resumable_checkpoint_store_reaches_the_engine, engine_first_remeasure_is_derived_and_falls_back, predicted_host_pool_saves_a_round, premeasurement_manifest_hook_integration, serve_status_stop, kept_cache_saved_before_stop, kept_ram_cache, serve_command_keeps_the_cache, helpers_order_and_killed, calibration_ingest_never_fails_serving, helper_power_hook_boundary, canary_fails, engine_ignores_sigint, unknown_command_and_no_owner, no_record_no_session},
         {injected_owner_plan_exception, feature_state_start_status_and_warning, feature_state_invalid_manifest_prevents_child, helper_failure_unwinds, helper_shared_segment_gate, long_run_dir, shared_run_dir_and_stale_socket, engine_refuses_the_stored_plan, a_refused_stored_measurement_is_measured_in_the_same_start, a_stop_between_the_two_attempts_prevents_the_second, shrunken_host_memory_is_planned_again_in_the_same_start, a_short_time_limit_is_raised_to_its_phases, engine_never_healthy, plan_refused},
         {recorder_parallel_endpoint_pulls_then_final_owner_snapshot,
          recorder_capture_contract_rejects_ambiguous_json, recorder_sigint_timeout_keeps_end_capture,

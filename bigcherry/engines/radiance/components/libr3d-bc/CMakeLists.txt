@@ -11,7 +11,7 @@ if(NOT EXISTS "${RADIANCE_SRC}/libhalo/halo_fp8_layout.cpp" OR
 endif()
 set(r3d "${RADIANCE_SRC}/libr3d")
 set(r4d "${RADIANCE_SRC}/libr4d")
-foreach(f r4d_hc_bf16.hip r4d_shapes.cpp r4d_fp8_layout.cpp r4d_hc_fp8.h r4d_hsimd.cpp r4d_hsimd_kernels.cpp)
+foreach(f r4d_shapes.cpp r4d_fp8_layout.cpp r4d_hc_fp8.h r4d_hsimd.cpp r4d_hsimd_kernels.cpp)
   if(NOT EXISTS "${r4d}/${f}")
     message(FATAL_ERROR "libr3d-bc: -DRADIANCE_SRC lacks libr4d/${f}")
   endif()
@@ -66,19 +66,17 @@ if(has_grouped_rows)
 endif()
 
 rad_add_plugin(libr3d-bc kernels
-  SOURCES     "${CMAKE_CURRENT_SOURCE_DIR}/registry.cpp" "${packed_rows}" ${CMAKE_CURRENT_BINARY_DIR}/packed_decode.hip ${CMAKE_CURRENT_BINARY_DIR}/packed_decode_g6.hip ${CMAKE_CURRENT_BINARY_DIR}/packed_decode_h128.hip ${CMAKE_CURRENT_BINARY_DIR}/packed_prefill_h128.hip ${CMAKE_CURRENT_BINARY_DIR}/packed_qkv.hip ${CMAKE_CURRENT_BINARY_DIR}/packed_prefill.hip "${RADIANCE_SRC}/libhalo/halo_fp8_layout.cpp" "${moe_helper_rows}" "${wfmt_rows}"
+  SOURCES     "${CMAKE_CURRENT_SOURCE_DIR}/registry.cpp" "${packed_rows}" ${CMAKE_CURRENT_BINARY_DIR}/packed_decode.hip ${CMAKE_CURRENT_BINARY_DIR}/packed_decode_g6.hip ${CMAKE_CURRENT_BINARY_DIR}/packed_prefill_g6.hip ${CMAKE_CURRENT_BINARY_DIR}/packed_decode_h128.hip ${CMAKE_CURRENT_BINARY_DIR}/packed_prefill_h128.hip ${CMAKE_CURRENT_BINARY_DIR}/packed_qkv.hip ${CMAKE_CURRENT_BINARY_DIR}/packed_prefill.hip "${RADIANCE_SRC}/libhalo/halo_fp8_layout.cpp" "${moe_helper_rows}" "${wfmt_rows}"
               "${r3d}/r3d_shapes.cpp" "${i8a8_rows}" "${moe_iqr_rows}" "${moe_bf16_rows}" "${hc_rows}" "${fused_quant_rows}" "${moe_w4i8_rows}" "${moe_i8_tile_layout}" "${CMAKE_CURRENT_SOURCE_DIR}/r4d_cfg.cpp" "${attn_prefill_rows}" "${attn_h128_gqa8_rows}" "${attn_h128_gqa16_rows}" "${quant_vit_rows}" "${dense_gdn_rows}" "${kv_store_rows}" "${attn_decode_rows}" "${r4d}/r4d_fuse.cpp"
               "${r4d}/r4d_iqr_layout.cpp" "${r4d}/r4d_layout.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/../kernel-shared/w4/r2_w4_rows_contract.cpp"
               "${hc_shapes}" "${hc_layout}"
               "${CMAKE_CURRENT_SOURCE_DIR}/../kernel-shared/gfx1100/dispatch.cpp" "${r4d}/r4d_hsimd.cpp" ${r4d_simd_objects}
   HIP_SOURCES ${grouped_wrappers}
-              "${hc_read_unit}" "${hc_pristine_wrapper}" "${i8a8_wrapper}" "${moe_iqr_wrapper}" "${moe_wrapper}" "${w4_gemv_row}" "${fused_quant_unit}" "${attn_wrapper}" "${attn_h128_gqa8_wrapper}" "${attn_h128_gqa16_wrapper}" "${attn_window_wrapper}" ${quant_vit_wrappers} ${kv_store_units} ${dense_gdn_units} ${attn_geo_wrappers} "${r4d}/r4d_keyed.hip"
-              "${attn_h128_i8_prefill}" "${attn_h128_i8_decode}"
+              "${hc_read_unit}" "${i8a8_wrapper}" "${moe_iqr_wrapper}" "${moe_wrapper}" "${w4_gemv_row}" "${fused_quant_unit}" "${attn_wrapper}" "${attn_h128_gqa8_wrapper}" "${attn_window_wrapper}" ${quant_vit_wrappers} ${kv_store_units} ${dense_gdn_units} ${attn_geo_wrappers} "${r4d}/r4d_keyed.hip"
+              "${attn_h128_i8_decode}"
   GPU_TARGETS gfx1100
   INCLUDES    ${r3d} ${r4d} ${CMAKE_CURRENT_BINARY_DIR} ${RADIANCE_SRC}/libquant ${RADIANCE_SRC}/kernelcommon ${RADIANCE_SRC}/libhalo
               ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../kernel-shared ${CMAKE_CURRENT_SOURCE_DIR}/../../shim ${CMAKE_CURRENT_SOURCE_DIR}/../serving ${RADIANCE_SRC})
-include(${CMAKE_CURRENT_SOURCE_DIR}/../kernel-shared/iqr/iqr.cmake)
-bc_add_iqr_rows(libr3d-bc)
 # HIP instantiates weak kernel-template symbols with public visibility despite
 # HIP_VISIBILITY_PRESET; a version script enforces the export boundary at link.
 set_target_properties(libr3d-bc PROPERTIES

@@ -1,6 +1,6 @@
 // Host twins of libr4d's peer rows, with device.p2p == 0 and a host mailbox init.
-// Every rank needs the same band boundaries, including the eight-rank cut at
-// 8,193 elements, so the rendezvous instances match in number and order.
+// Every rank needs the same size bands, so the rendezvous instances match in number
+// and order. Both cards' libraries take their rows from this table.
 // test_collective_rows_in_libexchange.py checks this table against the pin.
 #include <cstring>
 #include "rad_abi.h"
@@ -48,10 +48,6 @@ const RadConstraint k_ar_oneshot_3rank_exact_host[] = {
 
 const RadConstraint k_ar_twoshot_3rank_exact_host[] = {
     RAD_CEQ("world_size", 3), RAD_CEQ("exact", 1), RAD_CIN("dtype", "bf16 fp16 f16 fp32 f32"), RAD_CGE("numel", 524288 + 1), RAD_CLE("numel", 268435456), RAD_CEQ("device.p2p", 0),
-};
-
-const RadConstraint k_ar_twoshot_8rank_exact_host[] = {
-    RAD_CEQ("world_size", 8), RAD_CEQ("exact", 1), RAD_CIN("dtype", "bf16 fp16 f16 fp32 f32"), RAD_CDIV("numel", 64), RAD_CGE("numel", 8192 + 1), RAD_CLE("numel", 268435456), RAD_CEQ("device.p2p", 0),
 };
 
 const RadKernelInfo kRows[] = {
@@ -115,12 +111,6 @@ const RadKernelInfo kRows[] = {
      "bf16 / fp16 / fp32 payload, fp32 accumulate in ascending rank order, bit-identical across ranks and to ar_oneshot_3rank_exact",
      RAD_DOMAIN_DEVICE, R4D_PRIO_AR_TWOSHOT, k_ar_twoshot_3rank_exact_host, (int)(sizeof(k_ar_twoshot_3rank_exact_host) / sizeof(k_ar_twoshot_3rank_exact_host[0])), tAr, (int)(sizeof(tAr) / sizeof((tAr)[0])), nullptr, r4d_rad_ar_host_init, r4d_rad_ar_fini,
      r4d_rad_ar_twoshot_3rank_exact, nullptr, nullptr, nullptr, r4d_shape_all_reduce, nullptr, nullptr, 0},
-    {"ar_twoshot_8rank_exact_host", "all_reduce", "ar",
-     "all-reduce (sum), reduce-scatter + all-gather through a pinned host-memory mailbox, per-block pipelined handshake",
-     "exactly 8 ranks, no peer access needed; messages above 8192 elements, two hops; shares the wide family's flag/seq/scratch set; message must shard evenly over the ranks; in place; cudagraph-safe",
-     "bf16 / fp16 / fp32 payload, fp32 accumulate in ascending rank order, bit-identical across ranks",
-     RAD_DOMAIN_DEVICE, R4D_PRIO_AR_TWOSHOT, k_ar_twoshot_8rank_exact_host, (int)(sizeof(k_ar_twoshot_8rank_exact_host) / sizeof(k_ar_twoshot_8rank_exact_host[0])), tAr, (int)(sizeof(tAr) / sizeof((tAr)[0])), nullptr, r4d_rad_ar_host_init, r4d_rad_ar_fini,
-     r4d_rad_ar_twoshot_8rank_exact, nullptr, nullptr, nullptr, r4d_shape_all_reduce, nullptr, nullptr, 0},
 };
 
 const char* const kChainedRows[] = {

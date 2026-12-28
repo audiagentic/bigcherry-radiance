@@ -84,7 +84,7 @@ The JSON renderer emits exactly these keys; nullable location fields are explici
   "path": "spec.experiment",
   "message": "spec.experiment is forbidden when spec.intent.service.profile=production",
   "hint": "select profile=lab explicitly and regenerate the manifest",
-  "source_file": "site.toml",
+  "source_file": "layout.yaml",
   "line": 27,
   "column": 1
 }
@@ -101,7 +101,7 @@ For the JSON example above:
 ```text
 bc-serve: config: BC_CFG_EXPERIMENT_FORBIDDEN (RAD_E_SCHEMA, -9)
   spec.experiment: spec.experiment is forbidden when spec.intent.service.profile=production
-  source: site.toml:27:1
+  source: layout.yaml:27:1
   hint: select profile=lab explicitly and regenerate the manifest
 ```
 

@@ -17,6 +17,11 @@
 #include <string>
 #include <vector>
 
+/* The key of a tensor-parallel group's all-reduce rendezvous, before the group's number. The exchange libraries ask for it
+ * and the engine names it in its receipt. Raise the version when the protocol or the slot's layout changes: a library of an
+ * older build then meets nobody instead of joining a group it cannot follow. */
+#define BC_EXCHANGE_KEY "exchange/v3/group="
+
 extern "C" {
 /* RAD_OK and *out = the slot for `key` (constructed by `init` on first use). RAD_E_INVAL for a
  * null or empty key, zero size, an alignment that is not a power of two, or a null out; RAD_E_STATE

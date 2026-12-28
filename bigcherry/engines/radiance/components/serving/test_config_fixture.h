@@ -36,8 +36,8 @@ struct Preset {
                    handoff = nlohmann::json::object(), helper = nlohmann::json::object(),
                    kernels = nlohmann::json::object();
     nlohmann::json calibration = nlohmann::json::array();
-    // The YAML's native model options as resolver --set settings (service.max_context=..., tuning.tp_ownership=...).
-    std::vector<std::string> sets;
+    // The YAML's native model options as typed resolver values (service.max_context=..., tuning.tp_ownership=...).
+    std::vector<std::pair<std::string, nlohmann::json>> decisions;
 };
 
 inline std::filesystem::path preset_file(const std::string& name) {
@@ -99,13 +99,13 @@ inline Preset preset(const std::string& name) {
         if (option == "prefill-interleave" && value.is_string() && value.get<std::string>().starts_with("auto")) continue;
         // The manifest's busy-chunk field carries native MODE text, also when the YAML states a token limit as an integer.
         if (option == "busy-prefill-chunk" && value.is_number_integer()) value = value.dump();
-        p.sets.push_back(key + "=" + value.dump());
+        p.decisions.emplace_back(key, value);
     }
     for (const auto& [table, section] : {std::pair{"tuning", &x.tuning}, std::pair{"diagnostics", &x.diagnostics}})
         for (const auto& [option, value] : section->items()) {
             std::string key = option;
             std::replace(key.begin(), key.end(), '-', '_');
-            p.sets.push_back(std::string(table) + "." + key + "=" + value.dump());
+            p.decisions.emplace_back(std::string(table) + "." + key, value);
         }
     return p;
 }
@@ -134,15 +134,15 @@ inline InspectedConfig inspected(const Preset& p, const std::filesystem::path& c
     return c;
 }
 
-// Selects the preset for the resolver: options.inspected, its model-option settings ahead of the test's own --set values
+// Selects the preset for the resolver: options.inspected, its model-option settings ahead of the test's own decisions
 // (a test's setting overrides), and layout.name.
 inline void use(Options& options, const Preset& p, const std::filesystem::path& configs = "/fixture/configs") {
     options.inspected = inspected(p, configs);
     if (options.model_root.empty()) options.model_root = "/fixture/models";   // a preset's model path is relative
-    std::vector<std::string> sets = p.sets;
-    sets.push_back("layout.name=" + nlohmann::json(p.name).dump());
-    sets.insert(sets.end(), options.sets.begin(), options.sets.end());
-    options.sets = std::move(sets);
+    auto sets = p.decisions;
+    sets.emplace_back("layout.name", p.name);
+    sets.insert(sets.end(), options.decisions.begin(), options.decisions.end());
+    options.decisions = std::move(sets);
 }
 inline void use(Options& options, const std::string& name, const std::filesystem::path& configs = "/fixture/configs") {
     use(options, preset(name), configs);

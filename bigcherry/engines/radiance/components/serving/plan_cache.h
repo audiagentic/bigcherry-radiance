@@ -14,7 +14,7 @@ namespace bc::serving {
 
 /* The measured-plan cache (RSC03 slice 1b): the engine's own memory plan (radiance --plan-memory, rad0011), measured
  * once per configuration on its engine card and reused by every resolve that has the same key. A miss is never filled
- * with a guess: bc-serve --explain and --dry-run report it, and the serve path measures. */
+ * with a guess: bc-serve explain CONFIG and --dry-run report it, and the serve path measures. */
 
 /* The container's identity without reading its weights: sha256 over its size and its header, directory, plane and
  * encoding tables (the bytes every expert size and weight placement is computed from). */

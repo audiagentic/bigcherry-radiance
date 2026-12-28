@@ -234,8 +234,6 @@ int main() {
         unchanged("the prefill governor");
         s.effective_values["engine"]["rope_scaling"] = "linear";
         unchanged("an unlisted engine setting");
-        s.operator_sets = {"helper.combine_min_rows=3"};
-        unchanged("an operator --set of an unlisted setting");
         s.ordered_devices[0]["bdf"] = "0000:0e:00.0";
         unchanged("a card's bus address");
         s.power_profile = "efficient";
@@ -347,11 +345,11 @@ int main() {
             expect(line == "bc-serve: no stored plan reused (static key changed: model_artifact, power_profile); measuring",
                    "a miss prints one line naming the reason: " + line);
             auto other_file = s;
-            other_file.file_digests["site"] = std::string(64, 'e');
+            other_file.file_digests["native_yaml"] = std::string(64, 'e');
             other_file.model_digest = std::string(64, 'b');
             const auto added = ss::lookup_stored_manifest(index, ss::static_resolution_key(other_file),
                                                           ss::static_input_digests(other_file));
-            expect(added.changed_inputs == std::vector<std::string>{"file:site (new)", "model_artifact"},
+            expect(added.changed_inputs == std::vector<std::string>{"file:native_yaml (new)", "model_artifact"},
                    "a new file input is named by its role");
             const auto unrecorded = ss::lookup_stored_manifest(index, std::string(64, 'a'));
             expect(unrecorded.outcome == Outcome::static_key_changed && !unrecorded.inputs_recorded &&

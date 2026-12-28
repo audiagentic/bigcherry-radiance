@@ -1,14 +1,14 @@
 {
-  "bundle_name": "bigcherryrad-2bac430f6bc6ee7dfba1828727af4eda.tar.gz",
-  "bundle_sha256": "2287c5170799d24afa6188f3a1e1997939e53d741bce250798d6b47da8eee026",
-  "commit": "c693c30835231c31a4f687c2bfe8a07bd09d3a39",
+  "bundle_name": "bigcherryrad-19457b52b351967e971a0abd6a49b420.tar.gz",
+  "bundle_sha256": "5b0d65d9a134ecc2e27ec1d01897115da2de96f5b3b00172196ef07324ba0019",
+  "commit": "c8b4d733d0187289b3087c51b7e85a35a860493c",
   "patches": [
     {
       "digest": "3c7622a92d5dbc1dc0baf45a119ecb7d8fdcb0bbf2c703953cf95c802648d996",
       "id": "rad0016_vtp14_rank_code_selection"
     },
     {
-      "digest": "7ca8523f7894a73504af4afecca2982246e66dccc1ca2089176016dc8d47b882",
+      "digest": "f497b1054edfe2a54cc718b59367ed7d9efa09390571e8810e9c47550400f1ed",
       "id": "rad0017_vtp14_n3_shared_rendezvous"
     },
     {
@@ -22,14 +22,6 @@
     {
       "digest": "b520668adda3016a6dcd230a0909ca42cc0929d071dbb82cbd5ea0350f1d3ff2",
       "id": "rad0020_vtp14_tp3_pipelined_prefill"
-    },
-    {
-      "digest": "b5eda7b3e352d35315488e47ac0c95afbec6af4ad7c21a032549baa5a349ec49",
-      "id": "rad0021_vtp14_weighted_twoshot_3rank"
-    },
-    {
-      "digest": "37a23ce44e499cdc200c3b0882e46ee60c8ee205c6b7a15d2e97f74d45075b6e",
-      "id": "rad0024_ts3_decode"
     },
     {
       "digest": "af3baa7d5dd2cbec4e2912a934c91da495163e335e0d2f7ba5e4eb52a76e0ea5",
@@ -56,14 +48,6 @@
       "id": "rad0030_int8_pipelined_prefill"
     },
     {
-      "digest": "83b15d4b1135c467dc5f1cd7e909d905d18548c317fc8bd819df88e49cf752e6",
-      "id": "rad0032_ts3_duplex"
-    },
-    {
-      "digest": "1e35754c77d97a5a06e823343488ee83f3f04ef44bcbc73e724f078d52f9425c",
-      "id": "rad0033_ts3_once"
-    },
-    {
       "digest": "28dd93e04c029b4e6ea35e2fb60fe7c395952b4e40b81c4efde934f38c462e42",
       "id": "rad0036_prefill_governor"
     },
@@ -84,11 +68,11 @@
       "id": "rad0070_managed_native_entry"
     },
     {
-      "digest": "ce91392939983ca3f7883c04849ea63b7bc438f1d2af02e38e34bac52fd29765",
+      "digest": "40336022514a764a0665ea0b5e76a9c0b142d1c9e78b29916f3bca5cdb2819a3",
       "id": "rad0002_moe_remote_handoff"
     },
     {
-      "digest": "4c8b8b4f995704199916c7f32896d23a36adc455198303ed297af0e1df43c6d6",
+      "digest": "cd6296c9f7c2f2283f28e489c4e59c74f8c4e740d393a8cfba6ccf92c51dd4fc",
       "id": "rad0011_plan_memory"
     },
     {
@@ -192,7 +176,7 @@
       "id": "rad0128_glm10_pipelined_prefill"
     },
     {
-      "digest": "d2f30e96e96adf2159bf141ed1116c5e3cfee9c370b6521cef20fbf6acffd902",
+      "digest": "93871231f798d0df3801d4e65b2b77d091af6ca4b6b01a92384518a496a5bdb9",
       "id": "rad0130_context_defaults"
     },
     {
@@ -236,8 +220,8 @@
       "id": "rad0146_rsc63_table_direct"
     }
   ],
-  "release": "bc-radiance-2130.7.0",
-  "source_tree_oid": "c7070799638aa0ad08658bd5a4e64945388f1f84",
+  "release": "bc-radiance-2130.8.0",
+  "source_tree_oid": "f5437ddc63c7860bf8181e500f52cc1155747246",
   "upstream": "v2.13.0",
   "upstream_commit": "fdf733d9307ee462d1ac270973b7b7c18fde8609"
 }

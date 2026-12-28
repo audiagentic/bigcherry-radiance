@@ -14,6 +14,7 @@ const RadConstraint k_quant_act_i8g[] = {
 };
 
 const RadConstraint k_had_quant_act_i8g[] = {
+    RAD_CGE("M", 129),
     RAD_CDIV("n", R4D_I8_GROUP), RAD_CEQ("group", R4D_I8_GROUP), RAD_CIN("dtype", "bf16"),
 };
 

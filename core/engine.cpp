@@ -1663,10 +1663,11 @@ void Engine::rank_loop(int index) {
                              (double)(rad_mono_ns() - asked) / 1000.0);
                 r.ctx.xp_set_off_card(off);
             }
-            r.ctx.bc_moe_remote_issue(bc_remote_admission_.generation(), b->enc ? BcMoeRemoteTicket{} : bc_remote_admission_.issued_ticket());
-            int s = what == kIssueSampler ? RAD_OK : r.ctx.run_step(b);
+            const bool bc_remote_failed = what != kIssueSampler && !b->enc &&
+                bc_remote_admission_.before_pass(index, r.ctx.stream()) < 0;
+            int s = bc_remote_failed ? RAD_E_STATE : what == kIssueSampler ? RAD_OK : r.ctx.run_step(b);
             if (s < 0) {
-                RAD_ERR("rank %d step %d: %s", index, b->step, r.ctx.step_error());
+                RAD_ERR("rank %d step %d: %s", index, b->step, bc_remote_failed ? "remote MoE ticket failed" : r.ctx.step_error());
                 step_status_.store(s, std::memory_order_release);
             } else if (b->n_out > 0 && what != kIssueModel) {
                 /* Wait for the scheduler's sampler staging, which runs while the device executes
@@ -1765,7 +1766,6 @@ int Engine::issue_ahead(const RadBatch** out) {
     /* A flex release or a quiet window waits for a step boundary with nothing in flight. */
     if (flex_pending_.load(std::memory_order_acquire) || quiet_pending_.load(std::memory_order_acquire))
         return RAD_OK;
-    if (bc_remote_admission_.finishing()) return RAD_OK;
     if (!bc_remote_admission_.try_ahead((int)ranks_.size())) return bc_remote_admission_.ahead_status();
     for (int i = 0; i < serial_rows_ && serial_done_ > 0; ++i)
         /* --draft-depth adaptive: the row's own chain (Engine::depth_row_nodes); else the rounds
@@ -1986,7 +1986,6 @@ int Engine::step_loop() {
             sched_.wait_idle(woke, std::chrono::microseconds(idle * 100));
             continue;
         }
-        bc_remote_admission_.engine_step();
         idle = 0;
         if (t_on) phase_mark(PH_PLAN);
 

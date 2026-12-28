@@ -31,7 +31,7 @@ constexpr RadConstraint router[] = {
     C_GE("M",1), C_LE("M",nck_limits::small_tokens), C_DIV("K",16), C_GE("n_expert",1), C_LE("n_expert",512),
     C_EQ("top_k",nck_limits::top_k), C_IN("dtype","bf16"),
 };
-constexpr RadConstraint gather[] = {C_GE("M",1), C_GE("n",1), C_EQ("top_k",nck_limits::top_k), C_IN("dtype","bf16")};
+constexpr RadConstraint gather[] = {C_GE("M",1), C_LE("M",256), C_GE("n",1), C_EQ("top_k",nck_limits::top_k), C_IN("dtype","bf16")};
 constexpr RadConstraint inverse[] = {
     C_GE("M",1), C_GE("n_expert",1), C_LE("n_expert",512), C_EQ("top_k",nck_limits::top_k),
 };

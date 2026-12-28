@@ -25,7 +25,9 @@ endif()
 
 function(bc_add_matched_worker)
   if(bc_remote_calls)
-    target_sources(rad_core PRIVATE "${bc_remote_dir}/core/place/bc_moe_remote.cpp")
+    target_sources(rad_core PRIVATE
+      "${bc_remote_dir}/core/place/bc_moe_remote.cpp"
+      "${bc_remote_dir}/core/place/bc_moe_remote_build.cpp")
     install(FILES "${bc_remote_dir}/abi/bc_moe_remote.h" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/radiance")
     install(FILES "${bc_remote_dir}/arch/common/bc_moe_remote_block.h" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/radiance/arch")
   endif()

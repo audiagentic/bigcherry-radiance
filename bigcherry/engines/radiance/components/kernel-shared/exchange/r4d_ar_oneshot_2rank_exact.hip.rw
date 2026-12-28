@@ -1,0 +1,18 @@
+A rank whose buffer cannot be cleared frees it: ownership passes to the instance only on return.
+
+@@ find 1
+  HIPOK(hipMemset(p, 0, size));
+  // The zeroes must land before the pointer reaches a peer, or its first push or flag store could
+  // race the queued memset.
+  HIPOK(hipStreamSynchronize(nullptr));
+@@ replace
+  try {  // ownership passes to ArInst only on return.
+    HIPOK(hipMemset(p, 0, size));
+    // The zeroes must land before the pointer reaches a peer, or its first push or flag store could
+    // race the queued memset.
+    HIPOK(hipStreamSynchronize(nullptr));
+  } catch (...) {
+    (void)hipFree(p);
+    throw;
+  }
+@@ end

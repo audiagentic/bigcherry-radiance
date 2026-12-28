@@ -13,6 +13,8 @@ extern "C" uint64_t bc_moe_remote_elsewhere_key(const BcMoeRemoteGeneration* g);
 #include <condition_variable>
 #include <mutex>
 
+namespace rad { class Registry; }
+
 class BcMoeRemoteAdmission {
     BcMoeRemoteGeneration* gen_ = nullptr;   /* owned: null when the manifest asks for no hand-off */
     bool clean_ = false;                     /* every bound ticket proved terminal: the stop was clean */
@@ -27,6 +29,7 @@ public:
     BcMoeRemoteAdmission& operator=(const BcMoeRemoteAdmission&) = delete;
     ~BcMoeRemoteAdmission() { close(); }
     /* Open the generation on the loaded plugin's handle (null: none loaded) for the slots this engine claimed. */
+    int open_engine(rad::Registry& registry, int slot_base, int ranks);
     int open(void* plugin_handle, int slot_base, int ranks, uint32_t capacity_limit) {
         close();
         return bc_moe_remote_open(plugin_handle, slot_base, ranks, capacity_limit, &gen_) < 0 ? RAD_E_STATE : RAD_OK;
@@ -69,9 +72,15 @@ public:
             } else if (bc_moe_remote_bind(gen_, current_, b->step) < 0) return RAD_E_STATE;
         }
         issued_ = current_;
+        if (b && (!step_status || *step_status >= 0)) engine_step();
         return RAD_OK;
     }
+    int before_pass(int rank, void* stream) const {
+        return bc_moe_remote_before_pass(gen_, rank, issued_, stream);
+    }
     bool try_ahead(int ranks) {
+        ahead_status_ = RAD_OK;
+        if (finishing()) return false;
         const int rc = bc_moe_remote_admit(gen_, &ahead_, 1, ranks);
         ahead_status_ = rc < 0 ? RAD_E_STATE : RAD_OK;
         return rc == 0;
@@ -105,6 +114,23 @@ public:
         return RAD_OK;
     }
     int host_done() { return bc_moe_remote_host_done(gen_, current_); }
+    template<class OnError>
+    int drain(const std::atomic<int>& status, const char* model, OnError on_error) {
+        if (status.load(std::memory_order_acquire) < 0 || !finish()) return RAD_OK;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(stop_budget_ms());
+        if (!wait_stepper_finished(deadline)) {
+            fault();
+            stop_timeout(model);
+        }
+        const int rc = status.load(std::memory_order_acquire);
+        if (rc < 0) return rc;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count();
+        if (wait_finished(left > 0 ? left : 0) < 0) return on_error();
+        engine_idle();
+        return RAD_OK;
+    }
+    [[noreturn]] static void stop_timeout(const char* model);
     bool finish() {
         if (!bc_moe_remote_finish_admission(gen_)) return false;
         finishing_.store(true, std::memory_order_release);

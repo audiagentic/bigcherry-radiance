@@ -107,11 +107,15 @@ Result<int64_t> host_pool_room_mib(const MeasuredResourceInputs &r, int64_t rank
   return bad(ConfigErrorCode::admission_refused, "spec.resources.host", msg.str());
 }
 
+bool every_expert_resident(const MeasuredResourceInputs &r) {
+  return r.helper_footprints.empty() && r.unowned_expert_resident_bytes && r.unowned_expert_bytes > 0 &&
+         *r.unowned_expert_resident_bytes >= r.unowned_expert_bytes;
+}
+
 std::optional<int64_t> derived_host_pool_mib(const MeasuredResourceInputs &r, int64_t engine_ranks) {
   int64_t margin_bytes, pool_bytes;
   if (engine_ranks <= 0 || r.unowned_expert_bytes < 0) return std::nullopt;
-  if (r.helper_footprints.empty() && r.unowned_expert_resident_bytes && r.unowned_expert_bytes > 0 &&
-      *r.unowned_expert_resident_bytes >= r.unowned_expert_bytes)
+  if (every_expert_resident(r))
     return 0;
   const int64_t shard = r.unowned_expert_bytes / engine_ranks + (r.unowned_expert_bytes % engine_ranks != 0);
   if (!mul(r.host_pool_margin_calibration.mib, kMiB, &margin_bytes) ||
@@ -139,24 +143,36 @@ Status require_measured_host_tiers(const HostResources &admitted,
   return std::nullopt;
 }
 
+namespace {
+// committed = the host bytes a start takes, its reserve included; pinned = the part that is pinned memory.
+bool host_demand(const HostResources &host, int64_t engine_ranks, int64_t checkpoint_slot_bytes,
+                 const MeasuredResourceInputs &r, uint64_t helper_resident_mib, int64_t &committed, int64_t &pinned) {
+  int64_t reserve, pool_total_mib, pinned_mib, checkpoint_bytes;
+  return host.checkpoint_slots && positive(engine_ranks) && mul(host.reserve_mib, kMiB, &reserve) &&
+         mul(host.pool_mib, engine_ranks, &pool_total_mib) && add(pool_total_mib, host.kv_mib, &pinned_mib) &&
+         mul(pinned_mib, kMiB, &pinned) && mul(checkpoint_slot_bytes, *host.checkpoint_slots, &checkpoint_bytes) &&
+         helper_resident_mib <= uint64_t(kMaxWireInteger / kMiB) && add(pinned, r.ngram_bytes, &committed) &&
+         add(committed, checkpoint_bytes, &committed) && add(committed, r.resident_other_bytes, &committed) &&
+         add(committed, static_cast<int64_t>(helper_resident_mib) * kMiB, &committed) &&
+         add(committed, reserve, &committed) && add(pinned, checkpoint_bytes, &pinned);   // the store is pinned too
+}
+}  // namespace
+
+std::optional<int64_t> measured_host_demand(const HostResources &host, int64_t engine_ranks,
+                                            int64_t checkpoint_slot_bytes, const MeasuredResourceInputs &r,
+                                            uint64_t helper_resident_mib) {
+  int64_t committed, pinned;
+  if (!host_demand(host, engine_ranks, checkpoint_slot_bytes, r, helper_resident_mib, committed, pinned))
+    return std::nullopt;
+  return committed;
+}
+
 Status require_measured_host_room(const HostResources &host, int64_t engine_ranks,
                                   int64_t checkpoint_slot_bytes, const MeasuredResourceInputs &r,
                                   uint64_t helper_resident_mib) {
-  int64_t reserve, pool_total_mib, pinned_mib, pinned, committed, checkpoint_bytes;
-  if (!host.checkpoint_slots || !positive(engine_ranks) ||
-      !positive(r.mem_available_bytes) || !positive(r.cgroup_headroom_bytes) || !positive(r.pin_available_bytes) ||
-      !mul(host.reserve_mib, kMiB, &reserve) ||
-      !mul(host.pool_mib, engine_ranks, &pool_total_mib) ||
-      !add(pool_total_mib, host.kv_mib, &pinned_mib) ||
-      !mul(pinned_mib, kMiB, &pinned) ||
-      !mul(checkpoint_slot_bytes, *host.checkpoint_slots, &checkpoint_bytes) ||
-      helper_resident_mib > uint64_t(kMaxWireInteger / kMiB) ||
-      !add(pinned, r.ngram_bytes, &committed) ||
-      !add(committed, checkpoint_bytes, &committed) ||
-      !add(committed, r.resident_other_bytes, &committed) ||
-      !add(committed, static_cast<int64_t>(helper_resident_mib) * kMiB, &committed) ||
-      !add(committed, reserve, &committed) ||
-      !add(pinned, checkpoint_bytes, &pinned))   // the store is pinned memory too
+  int64_t committed, pinned;
+  if (!positive(r.mem_available_bytes) || !positive(r.cgroup_headroom_bytes) || !positive(r.pin_available_bytes) ||
+      !host_demand(host, engine_ranks, checkpoint_slot_bytes, r, helper_resident_mib, committed, pinned))
     return bad(ConfigErrorCode::invalid_value, "spec.plan.resource_inputs",
                "invalid measured host admission inputs or byte overflow");
   const int64_t host_room = std::min(r.mem_available_bytes, r.cgroup_headroom_bytes);

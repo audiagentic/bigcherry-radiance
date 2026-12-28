@@ -8,4 +8,8 @@ into the HIP compilation unit ID (-cuid). Moving either source changes that ID e
 
 For H256 GQA6 page 16 with BF16 keys and INT8 values, decode uses the native XTX template generated as
 `packed_decode_g6.hip`. Launch and scratch read the same explicit split count or use the XTX rule at zero.
-Prefill still uses the private libr4d unit. See [the comparison](../../../../../docs/evidence/2026-12-28-glm11-packed-gqa6/README.md).
+See [the decode comparison](../../../../../docs/evidence/2026-12-28-glm11-packed-gqa6/README.md).
+
+The matching prefill reader uses the XTX split rule with 48 workgroup processors. The generated unit
+shares this count between scratch sizing, launch and device code. See the
+[prefill comparison](../../../../../docs/evidence/2026-12-28-glm11-prefill-gqa6/README.md).

@@ -19,6 +19,10 @@ struct EngineRankGpuDemand {
     // engine reservation.
     std::optional<int64_t> expert_plane_bytes;
     std::optional<int64_t> expert_unit_bytes;
+    // This rank's own routed experts and how many of those bytes its final weights pool is sure to hold: all of them, or
+    // 0 when they do not all fit with their spare slots (NCK27). Both or neither, as above.
+    std::optional<int64_t> engine_expert_bytes;
+    std::optional<int64_t> engine_expert_resident_bytes;
     std::string evidence;
 };
 
@@ -38,6 +42,10 @@ struct EngineRankDemand {
 // the writer from a default or a BigCherry host-memory heuristic.
 std::string admitted_ngram_placement(const EngineRankDemand& measured, bool has_pinned_ngram,
                                      const std::string& requested);
+
+/* Whether every engine rank reports that its final pool holds all of its experts (NCK27). False when any rank says less, has
+ * none, or carries no such facts. */
+bool every_rank_holds_its_experts(const EngineRankDemand& measured);
 
 /* How many routed experts every rank can hold at once: the smallest floor(plane / unit) over the ranks (tensor-parallel puts
  * each expert on every rank). Throws, naming "remeasure", when a rank carries no expert-plane facts. */

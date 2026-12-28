@@ -253,17 +253,12 @@ synthetic KFD/PCI/proc/sysfs tree. The resolver tests are engine-free: they sele
 config through a C++ preset (`test_config_fixture.h`), read at run time from the layout of that name under
 `layouts/radiance`; no layout value is copied into this folder.
 
-Commands: `--detect [--json]`, `--schema`, `--validate <site> [profile]`, `--explain [--json]` (read-only). The manifest is written
-by the session owner in-process (there is no `--write-manifest` command); the engine admits the plan its own start was given.
-Use `--site FILE`, `--profile FILE`, and repeated
-`--set section.key=value` with the latter three.
-`--sys-root DIR` overrides the filesystem root for fake-tree tests.
-Site-only `[hard_caps.memory]` defines maximum MiB; caps may only
-tighten the discovered/default baseline. Neither profiles nor CLI may
-modify hard caps. Unknown keys fail closed with their dotted path,
-source file and closest valid key.
+Use `--detect [--json]` for machine facts, `--schema` for the resolver fields and `explain NAME --json`
+for a layout. `--sys-root DIR` selects a synthetic filesystem in tests. One native YAML file supplies the
+serving settings. To try different settings, copy the layout into a private directory, edit that YAML and
+point `--configs` at the directory. The session owner supplies measured budgets and runtime paths separately.
 
-Schema:
+Resolved fields
 - `service`: objective, max_sessions, max_context, retention, quality
 - `layout`: name, engine_card (PCI BDF), helper_cards (PCI BDFs)
 - `memory`: host_pool_mib, host_kv_mib,
@@ -282,21 +277,10 @@ Schema:
   num_speculative_tokens, max_model_len, rope_scaling, prefix_resume
 
 WorkerConfig's index is expanded per helper in `process_helpers`.
-The `engine.model`, `engine.radiance_home`, `handoff.heat`, `handoff.heat_form` and
-`handoff.histogram` fields have no portable defaults and are required.
-`handoff.heat_form` declares how the heat file ranks experts: `hot-first` (max minus the route count; the shipped seeds)
-or `counts` (raw route counts, as a profiling run writes them). A file is never read in a form it did not declare.
-Use `handoff.histogram = "off"` to disable recording. Values for heat
-and histogram should be supplied as paths from the site/profile.
-For example, for a read-only explanation:
-
-```
-bc-serve --explain --set engine.model=/models/model.rad \
-  --set engine.radiance_home=/runtime \
-  --set handoff.heat=/data/heat.hot-first \
-  --set handoff.heat_form=hot-first \
-  --set handoff.histogram=/data/heat.live
-```
+The layout names the model. The verified installation or matching build supplies the runtime home.
+For helpers, set `heat` and `heat-form` under `x-bigcherry.handoff`. A `hot-first` file holds the maximum
+minus each route count. A `counts` file holds the raw counts. The histogram defaults to `heat.live`
+in the run directory. Set `histogram: "off"` in that same mapping to disable recording.
 
 The JSON Schema `x-origin` annotations document every default source.
 Interim memory baselines and named layout GPU budget baselines come from
@@ -317,22 +301,13 @@ reuse radiance's existing nlohmann/json v3.12.0.
 
 ## RSC02 step 6: native named-config inspection (RSC12)
 
-`bc-serve explain CONFIG --configs layouts/radiance/production --site SITE --model-root ROOT [--set key=value] [--json]`
+`bc-serve explain CONFIG --configs layouts/radiance/production --model-root ROOT [--json]`
 inspects the effective RSC12 named configuration using the **same native
-detector, config loader and resolver** as `serve/start CONFIG`. It starts no
-children and does not measure a plan. In text mode it
+detector, config loader and resolver** as `serve/start CONFIG`. It starts the device-free inspector only. In text mode it
 prints engine/helper counts and each provenance record; JSON includes
 `config`, `values`, `provenance`, `hash` and the resolved template
-`manifest`. An unknown config, unknown option, extra positional argument or
-`--set layout.name=...` override is refused rather than silently selecting
-another layout.
-
-**Design source:** RSC12's one named configuration plus provenance and RSC02's
-single native resolver. **Difference from the retired interfaces:** this is
-not a Python `bigcherry serve explain` wrapper and does not derive defaults
-from a shell option parser. The existing `bc-serve --explain`
-remains a lower-level, site/profile-oriented resolver inspection; no
-compatibility flags are introduced. `bc_serving_test` execs the
+`manifest`. An unknown config, unknown option or extra positional argument fails.
+The resolver reads the named YAML through the engine inspector. `bc_serving_test` execs the
 actual `bc-serve` binary with a synthetic KFD/PCI/proc filesystem and a real
 config file, checks base/variant provenance, JSON/text behaviour and refusal
 cases without requiring any GPU, permission failure or fake planner.
@@ -363,7 +338,7 @@ on the measurement has **not** been measured one by one. **Known limit:** a
 carried measurement keeps the helper resident memory measured with the helper
 build of the time; the plan check does not compare it, so only the live room
 check covers a helper build that needs more. Not in the key: engine,
-helper and bc-serve builds, the config's name and YAML bytes, site, profile,
+helper and bc-serve builds, the config's name and YAML bytes,
 calibration and heat files, the power profile, card bus addresses, ports and
 paths, derived host budgets, the prefill governor and every other setting.
 
@@ -393,8 +368,7 @@ engine's own exit) keeps the entry, and a crash or any other failure drops it;
 neither is retried. Storing a measurement never fails a start: if it cannot be
 published, the start warns and goes on, and the store is unchanged. Without
 `--work-root` every start
-measures. The old `--set layout.name=...` serving path remains on its original
-planner.
+measures.
 
 **Free memory that shrank while starting** is handled the same way. If the
 owner's own host-memory check before the launch refuses the plan, or the serving
@@ -447,8 +421,7 @@ The RSC12 native registry already owns the launcher-mode values:
 `engine.ngram_placement`, `engine.num_speculative_tokens`,
 `service.max_context`, and `memory.host_pool_mib`/`host_kv_mib`/
 `helper_budgets_mib`. Explicit helper budgets belong in
-`[[config.NAME.helpers]] budget_mib`. Named variants, site files, and
-recorded `--set key=value` values are resolved with source provenance;
+`x-bigcherry.helpers[].budget-mib`. The resolver records where each setting came from.
 `--ngram-device` has no typed contract field and remains refused.
 
 **Design source:** RSC04's mode table, RSC12 named-config precedence,
@@ -465,7 +438,7 @@ unmeasured manifest is not serving authorization. GPU parity remains S15.
 
 Stored plans written before the key took the model's container identity are keyed by its canonical path, size and mtime.
 Convert each config once, while its model is still where it was measured:
-`bc-serve records-rekey [--dry-run] CONFIG --work-root DIR --model-root DIR` (plus whatever `--set`, `--configs` or
+`bc-serve records-rekey [--dry-run] CONFIG --work-root DIR --model-root DIR` (plus whatever `--configs` or
 `--native-config` its start passes). It reads the config as `explain` does (no card is used) and prints `re-keyed`
 (`would re-key` under `--dry-run`), `already new` or `no stored plan`. The old entry is removed only after the new one is
 written; running it again changes nothing. Serving never computes the old key.
@@ -476,6 +449,10 @@ After upgrading, run `bc-serve records-migrate --root <work-root>/cache/named-co
 measurements. Otherwise the first start of each affected layout measures again. Conversion removes helper
 kernel switches `native`, `fp16`, `ahalf`, `fuseroute` and `lane_quant`, the diagnostic `gemv/probe_mode`
 and their provenance. It preserves the engine settings `moe_native`, `moe_fp16` and `moe_ahalf`.
+It also drops the removed expert split settings (`placement.balance` and `placement.balance_speeds_milli` of a
+helper) and the shelved `runtime.queue_warm`, and turns a helper's single `plugin_file` into its `plugins` list, and
+declares `heat_form: hot-first` on a heat file named without its form, which is how it was read
+then.
 
 Stored measured manifests written before the helper's private GEMV was removed carry `spec.handoff.transport.gemv_large_rows`,
 `spec.processes.helper_common.gemv` (and a helper's `settings.gemv`); the strict reader refuses those fields and serving has no
@@ -486,8 +463,7 @@ bytes: the manifest's plan `cache_key` and `content_digest`, the sibling `.s8-ev
 `s8_digest` of the `.replay-index.json` beside it and of any named-config index in the root that names the run directory. The
 measurement itself (plan cache entries, owner receipts, the static key) is not touched, so no plan is lost: the removed field
 leaves the static inputs, so the next start finds the stored plan `carried` (sealed again without a card measurement). A second
-`--apply` changes nothing. A manifest that fails for another reason (for example one written before `heat_form` became required)
-is reported and left as it is. The live-policy stores need no conversion: `measured_under` is provenance, never matched.
+`--apply` changes nothing. A manifest that fails for another reason is reported and left as it is. The live-policy stores need no conversion: `measured_under` is provenance, never matched.
 
 ## One listener for several managed configurations
 
@@ -500,8 +476,52 @@ bc-serve front --configs layouts/radiance/production --work-root WORK_DIR --mode
   --run-dir RUN_DIR --api-key-env FRONT_KEY --idle-stop 30m
 ```
 
-A swap stops the engine, so the conversations in its cache are lost: the next
-request of a conversation reads its whole prompt again.
+A swap stops the engine. Its RAM cache of conversations is kept over the stop
+(`--keep-cache ram`, the default) and loaded at the model's next start, so a
+returning conversation need not read its whole prompt again. The front passes
+each `serve` a private folder, `/dev/shm/bc-front-UID-ID`, one per run folder.
+The files are host memory: the oldest ones, and last the starting model's own,
+are dropped when a start needs the room, each with a log line. A start is sized
+as if they were free memory, so they never make the next model's cache smaller.
+The cache in card memory is not kept. Nothing is kept for a model without a RAM
+cache, for a config with resumable checkpoints (`nemochonk-tp3-xtx`: the save
+could outlast the stop grace), for a card that shares memory with the CPU, or
+when the folder or host cannot hold the file beside the start. A cache larger
+than the free room of `/dev/shm` is therefore not kept by default (a
+container's is often 32 GiB, less than a 27B model's cache): set
+`--keep-cache-overflow disk` or `--keep-cache disk`, which write under
+`WORK_DIR/cache/kept/`. The room asked for is the cache's capacity plus its
+snapshots, not what it holds now (the 27B's automatic cache is about 65 GiB),
+and a refusal logs both figures. A disk file can take longer to write than the stop grace (measured here: 0.18
+to 0.35 GiB/s), so a requested stop saves it first, through the engine's
+`POST /admin/prefix-cache/save`, while the engine still runs. The engine's stop
+then gets that save's time on top of its grace, for the shutdown save that adds
+the newest conversations still in card memory; if that one is cut off, the first
+file stays. Such a stop writes the file twice, and `bc-serve stop` waits for it.
+Two limits. The folder can need twice the cache during the second write, and a
+start checks room for one; if it fills, the first file stays. The save request
+sends no API key, like the owner's other requests to the engine, so an engine
+that asks for one refuses it and has the stop grace only. A full folder refuses the newer file and leaves the
+older ones; only a start short of memory removes them. A file that does not match the engine is removed. `--keep-cache off`
+drops conversations at a swap and removes what was kept. The files stay when the
+front exits: delete the folder to free the memory. `bc-serve serve` alone does
+the same with `--keep-cache-dir DIR`.
+
+To keep files on disk instead, use `front --keep-cache disk`. For RAM first,
+add `--keep-cache-overflow disk` to the default RAM policy. Overflow normally
+drops files. The disk folder is `WORK/cache/kept/bc-front-UID-ID`. It can
+contain conversation data. Use a private work root and keep it stable for
+the same run directory. Switching back to RAM with drop clears retained
+disk files there. Turning keeping off clears both folders.
+
+A standalone `serve` takes `--keep-cache-disk-dir DIR` alone for disk or
+alongside `--keep-cache-dir DIR` for overflow. Use distinct private folders
+(mode 0700) dedicated to one owner. With neither option it keeps nothing.
+Only RAM files count toward memory the owner can recover. Disk transfers
+must leave at least the file size free after copying. A failed transfer or
+two conflicting copies discard the saved conversation. The log reports
+bytes and seconds for each move. The engine checks length and checksum
+before reuse. A crash can lose this disposable cache.
 
 Without a key the front accepts only a loopback bind. Use a TLS terminator
 for network access. The child must bind 127.0.0.1 on a different port.

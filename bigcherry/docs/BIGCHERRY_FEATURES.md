@@ -19,9 +19,9 @@ Keys: `server.kernels`, `placement`, `ngram-placement`, `x-bigcherry.kernels.att
 | qwen4 | yes | no recorded test yet |
 
 ```yaml
-server: {kernels: 'libr4d-bc,libr3d-bc,libr4d,libgeneric_gfx11,libgeneric,libr3d,libref'}
+server: {kernels: 'libr4d-bc,libr4d,libr3moe,libref'}
 models:
-  qwen27b: {placement: expert_tiered, ngram-placement: disk}
+  flashnext: {placement: expert_tiered}
 ```
 
 ## Several cards as one engine

@@ -3454,4 +3454,4 @@ doc = "memory.host_kv_mib / YAML host-kv-mib: integer MiB, auto, or '<n>x kv' / 
 [[owner_setting]]
 name = "host_system_reserve"
 default = "0.2"
-doc = "memory.host_system_reserve / YAML host-system-reserve: integer MiB or fraction of MemTotal strictly between zero and one. Proposed default 20% leaves substantial system RAM (about 38 GiB on 188 GiB), pending owner confirmation. The effective reserve is the larger of this setting and the calibrated/site reserve floor. Tier room is min(MemAvailable, cgroup room) after other consumers, checkpoints and that reserve, additionally bounded by live pin headroom."
+doc = "memory.host_system_reserve / YAML host-system-reserve: integer MiB or fraction of MemTotal strictly between zero and one. Proposed default 20% leaves substantial system RAM (about 38 GiB on 188 GiB), pending owner confirmation. The effective reserve is the larger of this setting and the calibrated reserve floor. Tier room is min(MemAvailable, cgroup room) after other consumers, checkpoints and that reserve, additionally bounded by live pin headroom."

@@ -35,6 +35,9 @@ int check(const bc::serving::v2::EnginePlan& live);
  * Driver-only failures are not classified as a capacity shortage. */
 int report_host_room_if_short(std::string_view resource, int64_t headroom_bytes,
                              const std::vector<std::pair<std::string, int64_t>>& components);
+/* A zero host pool whose proof fails on this rank's final split (NCK27): reported as a plan mismatch, so bc-serve drops a
+ * stored measurement and measures once more. `need` < 0: this configuration cannot prove it. Returns the exit code. */
+int report_zero_pool_unproved(size_t rank, int64_t have_bytes, int64_t need_bytes);
 int report_exact_pool_shortfall(int64_t available_bytes, int64_t required_bytes);
 
 /* One rank's usable VRAM (RSC17), all in bytes except the two pool sizes. The costs and reserve rules are the native

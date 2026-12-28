@@ -118,14 +118,14 @@ inline void write_fake_host(const fs::path& root, bool unlimited_memlock = false
 inline serving::Resolved resolve_fixture(serving::Options options, const Json& facts,
                                          const serving::NativeEngineSettings* native = nullptr) {
     if (!options.inspected)
-        if (const auto name = serving::layered_string(options, "layout", "name");
+        if (const auto name = serving::session_string(options, "layout", "name");
             name && serving::fixture::has_preset(*name))
             serving::fixture::use(options, *name);
     return serving::resolve(options, facts, native);
 }
 
 /* The plan inputs that admit `fleet.yaml` for the fixture config "qwen27b-tp3-long-q8" on the fake host, serving the
- * fake engine on `port`. `scratch` holds this start's own files (site, YAML, work root); `behaviour` is the fake
+ * fake engine on `port`. `scratch` holds this start's own files (YAML, work root); `behaviour` is the fake
  * engine's behaviour for its serving run. `host` is the write_fake_host tree.
  *
  * The YAML must still exist whenever the plan runs: it is read once, sealed, and every later child gets that
@@ -156,25 +156,22 @@ inline NativeSessionPlan native_session_inputs(const fs::path& host, const fs::p
     if (!fs::exists(model)) write_rad(model, 0, 0, 128, 128, {});
     const fs::path home = runtime_home.empty() ? host / "session-build" / "radiance_home" : runtime_home;
     fs::create_directories(home);
-    const fs::path site = scratch / "site.toml";
-    write_file(site, "[engine]\nmodel = \"" + model.string() + "\"\nradiance_home = \"" + home.string() +
-                         "\"\nport = " + std::to_string(port) + "\n");
     NativeSessionPlan out;
     auto& in = out.inputs;
     in.work_root = scratch / "work";
     fs::create_directories(in.work_root);
     in.options.sys_root = host;
-    in.options.site = site;
     in.options.configs = {fs::path(BC_CONFIGS_DIR)};
-    in.options.model_root = host / "model-root"; // the site's model wins; the root is still required
-    in.options.sets = {"layout.name=\"qwen27b-tp3-long-q8\"", "memory.host_pool_mib=1024"};
+    in.options.model_root = host / "model-root";
+    in.options.decisions = {{"engine.model", model.string()}, {"engine.radiance_home", home.string()}, {"engine.port", port},
+                       {"layout.name", "qwen27b-tp3-long-q8"}, {"memory.host_pool_mib", 1024}};
     in.self = host / "bc-serve-test";
     if (!fs::exists(in.self)) fs::create_symlink(BC_SERVE_EXE, in.self);
     in.engine_binary = BC_FAKE_ENGINE;
     const Json facts = serving::detect(host);
     // The shipped config states no length; these starts state a short one, so the fake tier stays small.
     auto stated = in.options;
-    stated.sets.insert(stated.sets.begin() + 1, "service.max_context=8192");
+    stated.decisions.insert(stated.decisions.begin() + 1, {"service.max_context", 8192});
     const auto resolved = resolve_fixture(stated, facts);
     out.resolved_values = resolved.values;
     for (const Json& bdf : resolved.values.at("layout").at("engine_cards")) {
@@ -241,9 +238,6 @@ inline NativeSessionPlan native_helper_session_inputs(const fs::path& host, cons
     const fs::path home = runtime_home.empty() ? host / "session-build" / "radiance_home" : runtime_home;
     fs::create_directories(home / "helpers");
     if (!fs::exists(home / "helpers/r3_moe_worker")) fs::create_symlink(BC_FAKE_ENGINE, home / "helpers/r3_moe_worker");
-    const fs::path site = scratch / "site.toml";
-    write_file(site, "[engine]\nmodel = \"" + model.string() + "\"\nradiance_home = \"" + home.string() +
-                         "\"\nport = " + std::to_string(port) + "\n");
     const fs::path heat = host / "writer.hot-first";
     if (!fs::exists(heat)) {
         std::vector<uint32_t> counts(128 * 16, 0);
@@ -256,14 +250,14 @@ inline NativeSessionPlan native_helper_session_inputs(const fs::path& host, cons
     auto& in = out.inputs;
     in.work_root = scratch / "work";
     fs::create_directories(in.work_root);
-    in.options.site = site;
     in.options.sys_root = host;
     in.options.configs = {fs::path(BC_CONFIGS_DIR)};
     in.options.model_root = host;
-    in.options.sets = {"layout.name=\"flashnext-2xtx\"", "helper.combine_threads=1",
-                       "handoff.heat=\"" + heat.string() + "\"", "handoff.heat_form=\"hot-first\"",
-                       "handoff.histogram=\"" + (host / "vram-histogram").string() + "\"",
-                       "memory.helper_budgets_mib=[1,1]", "memory.host_pool_mib=2048", "memory.host_kv_mib=0"};
+    in.options.decisions = {{"engine.model", model.string()}, {"engine.radiance_home", home.string()}, {"engine.port", port},
+                       {"layout.name", "flashnext-2xtx"}, {"helper.combine_threads", 1},
+                       {"handoff.heat", heat.string()}, {"handoff.heat_form", "hot-first"},
+                       {"handoff.histogram", (host / "vram-histogram").string()},
+                       {"memory.helper_budgets_mib", {1,1}}, {"memory.host_pool_mib", 2048}, {"memory.host_kv_mib", 0}};
     in.self = BC_SERVE_EXE;
     in.engine_binary = BC_FAKE_ENGINE;
     in.helper_binary = BC_FAKE_ENGINE;

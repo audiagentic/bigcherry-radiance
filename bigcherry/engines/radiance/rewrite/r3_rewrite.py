@@ -24,6 +24,10 @@ accepts no occurrence: used in pairs, one block for the text of the production s
 experiment patch (kv-bf16-packed) leaves, so a build with or without the patch passes and an upstream change still
 fails the pair (check: at least one of a pair's blocks must match, see the unpaired rule below).
 
+Two directives may stand in rewrites.txt: `# shared-native: <dir>` adds the block rules of
+components/kernel-shared/<dir>, and `# also-source: <path from the source directory>` rewrites one more file (a header
+that libr4d takes from kernelcommon) and writes it beside the others, where their quoted includes find it first.
+
 Usage: r3_rewrite.py --source <libr4d dir> --rules <rewrites.txt> [--native <native dir>] (--out <out dir> | --check)
 
 --check writes nothing: it applies every rule and block to each source in memory and prints one JSON document on
@@ -123,6 +127,7 @@ def rewrite(source: Path, rule_file: Path, native: Path | None) -> tuple[dict[st
     # A component and its experimental sibling share the native blocks for
     # common translation units. Apply them in both configure and bump checks.
     directories = [native] if native else []
+    also: list[Path] = []
     for line in rule_file.read_text(encoding="utf-8").splitlines():
         if line.startswith("# shared-native: "):
             name = line.split(": ", 1)[1]
@@ -130,6 +135,8 @@ def rewrite(source: Path, rule_file: Path, native: Path | None) -> tuple[dict[st
             if not name.isalnum() or not shared.is_dir():
                 raise ValueError(f"{rule_file}: invalid shared native directory {name}")
             directories.append(shared)
+        elif line.startswith("# also-source: "):
+            also.append(source / line.split(": ", 1)[1])
     native_rules = {}
     for directory in directories:
         for path in sorted(directory.glob("*.rw")):
@@ -138,13 +145,13 @@ def rewrite(source: Path, rule_file: Path, native: Path | None) -> tuple[dict[st
             native_rules[path.stem] = blocks(path)
     failures: dict[str, list[str]] = {}
     for name in native_rules:
-        if not (source / name).is_file():
+        if not (source / name).is_file() and not any(path.name == name and path.is_file() for path in also):
             failures.setdefault(f"native/{name}.rw", []).append(f"libr4d has no source {name}")
     todo = rules(rule_file)
     hits = {find: 0 for find, _ in todo}
     texts: dict[str, str] = {}
     report: list[str] = []
-    for path in sources(source):
+    for path in [*sources(source), *(path for path in also if path.is_file())]:
         text = path.read_text(encoding="utf-8")
         for find, replace in todo:
             count = text.count(find)
@@ -223,7 +230,7 @@ def main() -> int:
         if not target.is_file() or target.read_text(encoding="utf-8") != text:
             target.write_text(text, encoding="utf-8", newline="\n")
     for stale in out.iterdir():
-        if stale.is_file() and not (args.source / stale.name).is_file():
+        if stale.is_file() and stale.name not in texts:
             stale.unlink()
     return 0
 

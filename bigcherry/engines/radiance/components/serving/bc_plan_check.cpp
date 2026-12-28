@@ -108,6 +108,16 @@ int report_host_room_if_short(std::string_view resource, int64_t headroom_bytes,
     return 0;
 }
 
+int report_zero_pool_unproved(size_t rank, int64_t have_bytes, int64_t need_bytes) {
+    const std::string card = rank < g_bdfs.size() ? g_bdfs[rank] : std::to_string(rank);
+    const std::string why = need_bytes < 0
+        ? "card " + card + ": with a host drafter or copyless residents experts stay in host memory"
+        : "card " + card + " has " + std::to_string(have_bytes) + " bytes for weights, holding all its experts needs " +
+              std::to_string(need_bytes) + ", " + std::to_string(need_bytes - have_bytes) + " short";
+    return report(v2::make_error(v2::ConfigErrorCode::plan_mismatch, "spec.resources.host.pool_mib",
+                                 "zero host pool: " + why, "measure again, or state host-pool-mib"));
+}
+
 int report_exact_pool_shortfall(int64_t available_bytes, int64_t required_bytes) {
     if (g_mode != Mode::check || available_bytes < 0 || required_bytes <= available_bytes) return 0;
     if (v2::Status e = v2::check_host_room("host_pool", available_bytes, 0,

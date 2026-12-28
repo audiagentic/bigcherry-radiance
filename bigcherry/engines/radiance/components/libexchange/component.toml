@@ -27,11 +27,11 @@ upstream-files = [
   "libr4d/r4d_ar_gather_Nrank.hip",
   "libr4d/r4d_ar_twoshot_Nrank_exact.hip",
   "kernelcommon/rad_ar_entry.h",
-  "libr4d/bc_ar_share.h",
+  "core/plugin/bc_shared_slot.h",
 ]
 upstream-source-globs = ["libr4d/r4d_shapes.cpp", "libr4d/r4d_fuse.cpp", "libr4d/r4d_rows.cpp",
   "libr4d/r4d_fused_quant.hip", "libr4d/r4d_quant_act_fp8.hip", "libr4d/r4d_ar_*.hip"]
-patch-provided-files = ["libr4d/bc_ar_share.h"]
+patch-provided-files = ["core/plugin/bc_shared_slot.h"]
 protocol-flags = []
 owned-flags = []
 runtime-env = []

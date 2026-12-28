@@ -68,10 +68,47 @@ bool strip_kernel_switches(Json& node, const std::string& key) {
     return any;
 }
 
-// The removed fields of a manifest document; true when any was present.
-bool strip_removed(Json& doc) {
+// The removed helper expert-split settings and the shelved queue warm-up. No other member of a helper `placement`
+// object was ever written, so an emptied object goes too.
+bool strip_helper_leftovers(Json& settings) {
+    if (!settings.is_object()) return false;
+    bool any = false;
+    if (settings.contains("runtime") && settings["runtime"].is_object()) any = settings["runtime"].erase("queue_warm") > 0;
+    if (!settings.contains("placement") || !settings["placement"].is_object()) return any;
+    Json& placement = settings["placement"];
+    bool split = false;
+    for (const char* leaf : {"balance", "balance_speeds_milli"}) split = placement.erase(leaf) > 0 || split;
+    if (split && placement.empty()) settings.erase("placement");
+    return any || split;
+}
+
+// A heat file named before its form was declared was always read as hot-first.
+bool declare_heat_form(Json& spec) {
+    if (!spec.contains("handoff") || !spec["handoff"].is_object() || !spec["handoff"].contains("placement")) return false;
+    Json& placement = spec["handoff"]["placement"];
+    if (!placement.is_object() || !placement.contains("heat_file") || placement.contains("heat_form")) return false;
+    placement["heat_form"] = "hot-first";
+    return true;
+}
+
+// A helper used to name one kernel library; it now loads an ordered list, so the one it named is the list.
+bool list_plugins(Json& processes) {
+    if (!processes.contains("helpers") || !processes["helpers"].is_array()) return false;
+    bool any = false;
+    for (Json& helper : processes["helpers"]) {
+        if (!helper.is_object() || !helper.contains("plugin_file") || helper.contains("plugins")) continue;
+        helper["plugins"] = Json::array({helper["plugin_file"]});
+        helper.erase("plugin_file");
+        any = true;
+    }
+    return any;
+}
+
+// Brings a manifest document to the current form; true when anything changed.
+bool to_current(Json& doc) {
     bool any = false;
     if (doc.contains("spec")) any = strip_kernel_switches(doc["spec"], "spec");
+    if (doc.contains("spec") && doc["spec"].is_object()) any = declare_heat_form(doc["spec"]) || any;
     if (doc.contains("spec") && doc["spec"].is_object()) {
         Json& spec = doc["spec"];
         if (doc.contains(Json::json_pointer(probe_path))) {
@@ -90,12 +127,17 @@ bool strip_removed(Json& doc) {
             any = spec["handoff"]["transport"].erase("gemv_large_rows") > 0 || any;
         if (spec.contains("processes") && spec["processes"].is_object()) {
             Json& processes = spec["processes"];
-            if (processes.contains("helper_common") && processes["helper_common"].is_object())
+            any = list_plugins(processes) || any;
+            if (processes.contains("helper_common") && processes["helper_common"].is_object()) {
                 any = processes["helper_common"].erase("gemv") > 0 || any;
+                any = strip_helper_leftovers(processes["helper_common"]) || any;
+            }
             if (processes.contains("helpers") && processes["helpers"].is_array())
                 for (Json& helper : processes["helpers"])
-                    if (helper.is_object() && helper.contains("settings") && helper["settings"].is_object())
+                    if (helper.is_object() && helper.contains("settings") && helper["settings"].is_object()) {
                         any = helper["settings"].erase("gemv") > 0 || any;
+                        any = strip_helper_leftovers(helper["settings"]) || any;
+                    }
         }
     }
     if (any && doc.contains("provenance") && doc["provenance"].is_object()) {
@@ -108,12 +150,21 @@ bool strip_removed(Json& doc) {
             const size_t slash = k.rfind('/');
             const bool kernel_switch = slash != std::string::npos && removed_switches.count(k.substr(slash + 1)) &&
                                        k.substr(0, slash).ends_with("/kernels");
-            if (kernel_switch || k == probe_path || k == std::string(probe_path) + "/probe_mode" ||
+            const bool balance = k.rfind("/spec/processes/helper", 0) == 0 && k.find("/placement/balance") != std::string::npos;
+            const bool warm = k.rfind("/spec/processes/helper", 0) == 0 && k.ends_with("/runtime/queue_warm");
+            if (balance || warm || kernel_switch || k == probe_path || k == std::string(probe_path) + "/probe_mode" ||
                 k == "/spec/handoff/transport/gemv_large_rows" || k == "/spec/processes/helper_common/gemv" ||
                 k.rfind("/spec/processes/helper_common/gemv/", 0) == 0 || helper_gemv)
                 drop.push_back(k);
         }
         for (const auto& k : drop) doc["provenance"].erase(k);
+        std::vector<std::string> renamed;
+        for (auto it = doc["provenance"].begin(); it != doc["provenance"].end(); ++it)
+            if (it.key().rfind("/spec/processes/helpers/", 0) == 0 && it.key().ends_with("/plugin_file")) renamed.push_back(it.key());
+        for (const auto& k : renamed) {
+            doc["provenance"][k.substr(0, k.size() - std::string("plugin_file").size()) + "plugins"] = doc["provenance"][k];
+            doc["provenance"].erase(k);
+        }
     }
     return any;
 }
@@ -126,7 +177,7 @@ struct Converted {
 // The converted bytes of a manifest, or an exception naming why they would not read back strictly.
 Converted convert_text(const std::string& bytes, const std::string& source) {
     Json doc = Json::parse(bytes);
-    strip_removed(doc);
+    to_current(doc);
     v2::Manifest m;
     if (const auto e = v2::decode(doc, "", &m))
         throw std::runtime_error((e->path.empty() ? std::string() : e->path + ": ") + e->message);
@@ -141,9 +192,9 @@ Converted convert_text(const std::string& bytes, const std::string& source) {
     return {std::move(text), digest};
 }
 
-bool has_removed(const std::string& bytes) {
+bool is_old_form(const std::string& bytes) {
     Json doc = Json::parse(bytes);
-    return strip_removed(doc);
+    return to_current(doc);
 }
 
 bool is_manifest_name(const fs::path& p) {
@@ -193,7 +244,7 @@ std::vector<RecordsMigrateRoot> records_migrate(const std::vector<fs::path>& roo
             ++r.manifests;
             try {
                 const std::string bytes = slurp(manifest);
-                if (!has_removed(bytes)) { ++r.current; continue; }
+                if (!is_old_form(bytes)) { ++r.current; continue; }
                 const Converted c = convert_text(bytes, manifest.string());
                 ++r.converted;
                 // The sibling S8 evidence names the manifest by digest.

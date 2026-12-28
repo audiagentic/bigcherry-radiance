@@ -1205,16 +1205,7 @@ int Engine::load_plugins() {
         slot_base_ = base;
         reg_->set_tp_group(base);
     }
-    /* The remote-MoE generation of this engine: opened through the factory of an already-loaded mailbox library for the
-     * slots just claimed, before any declare, planner or bring-up step looks it up. Closed in the destructor. */
-    static_assert(RAD_MAX_SLOTS == BC_MOE_REMOTE_MAX_SLOTS, "the remote-MoE slot table must cover every engine slot");
-    {
-        const Plugin* bc_moe_plugin = nullptr;
-        for (const char* name : {"libr3moe", "libr3moe_gfx11"})  // either reaches the one host library
-            if (!bc_moe_plugin) bc_moe_plugin = reg_->plugin(name);
-        RAD_TRY(bc_remote_admission_.open(bc_moe_plugin ? bc_moe_plugin->handle : nullptr, slot_base_, cfg_.tp,
-            (uint32_t)std::extent_v<decltype(rad::RouteSlot::staging)> + BcMoeRemoteAdmission::kIssueAheadDepth));
-    }
+    RAD_TRY(bc_remote_admission_.open_engine(*reg_, slot_base_, cfg_.tp));
     /* This model's plugin options (rad_abi.h): checked against what the loaded plugins declare
      * (the fleet has done so from the file, before loading; an engine started on its own has not),
      * each plugin getting its own. An architecture plugin reads them from the meta, a kernel's
@@ -1263,11 +1254,6 @@ int Engine::load_plugins() {
     arch_step_ = ap ? ap->arch_step : nullptr;
     arch_pass_key_ = ap ? ap->arch_pass_key : nullptr;
     return RAD_OK;
-}
-
-extern "C" BcMoeRemoteGeneration* bc_moe_remote_of_build(RadBuilder* b) {
-    if (!b) return nullptr;
-    return bc_moe_remote_lookup(rad_build_slot(&static_cast<Builder*>(b)->program().ctx));
 }
 
 RadBuildCtx Engine::build_ctx(int rank, int64_t max_tok) const {
@@ -3392,6 +3378,8 @@ int Engine::plan() {
                 bc::context::cap_pools(bc_kv_probes, rank_cfg_, cache.tokens);
                 RAD_WARN("setting lowered: %s", cache.why.c_str());
             }
+            /* The pools are final here: the rank receipt says what they cache (NCK27). */
+            bc_plan_memory_note_cache(bc::context::pool_tokens(bc_kv_probes, rank_cfg_, KVManager::kUnboundedTokens));
             /* configure_kv holds a re-sized pool to the common count plan() sized it for: the stated amount now.
              * 0 means there is no common count to hold; it is never raised. */
             if (cfg_.kv_cache_tokens > 0 && kv_planned_tokens_ > 0)
@@ -3949,7 +3937,7 @@ int Engine::start() {
         /* BC_VTP14_N3_ENGINE_RECEIPT: which libraries met at the shared all-reduce rendezvous. */
         {
             std::string users;
-            const std::string k = "libr4d.ar.rendezvous/v2/group=" + std::to_string(slot_base_);
+            const std::string k = BC_EXCHANGE_KEY + std::to_string(slot_base_);
             for (const std::string& u : bc_shared_slot_users(k))
                     users += (users.empty() ? "" : ", ") + u;
             RAD_INFO("rank receipt: all-reduce rendezvous shared by %s",

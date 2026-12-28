@@ -77,7 +77,7 @@ namespace {
 bc::serving::Resolved tresolve(bc::serving::Options options, const nlohmann::json& facts,
                                const bc::serving::NativeEngineSettings* native = nullptr) {
     if (!options.inspected)
-        if (const auto name = bc::serving::layered_string(options, "layout", "name");
+        if (const auto name = bc::serving::session_string(options, "layout", "name");
             name && bc::serving::fixture::has_preset(*name))
             bc::serving::fixture::use(options, *name);
     return bc::serving::resolve(options, facts, native);
@@ -184,14 +184,11 @@ struct Fixture {
         write(path, content);
         return path;
     }
-    Options standard() {
+    Options standard(const std::string& name = "flashnext-4gpu") {
         Options opts;
-        opts.site = file("site.toml", "[engine]\nmodel = \"" + (root / "model.rad").string() +
-                                          "\"\n"
-                                          "radiance_home = \"/runtime\"\n"
-                                          "[handoff]\nheat = \"/heat.hot-first\"\nheat_form = \"hot-first\"\n"
-                                          "histogram = \"/heat.live\"\n"
-                                          "[layout]\nname = \"flashnext-4gpu\"\n");
+        opts.decisions = {{"engine.model", (root / "model.rad").string()}, {"engine.radiance_home", "/runtime"},
+                          {"handoff.heat", "/heat.hot-first"}, {"handoff.heat_form", "hot-first"},
+                          {"handoff.histogram", "/heat.live"}, {"layout.name", name}};
         return opts;
     }
 };
@@ -296,18 +293,14 @@ void detection_limits(const Fixture& t) {
 
 void unknown_keys(Fixture& t) {
     auto opts = t.standard();
-    opts.site = t.file("unknown-site.toml", "[engine]\nmodel = \"" + (t.root / "model.rad").string() +
-                                                "\"\n"
-                                                "radiance_home = \"/runtime\"\n"
-                                                "max_numm_seqs = 7\n"
-                                                "[layout]\nname = \"flashnext-4gpu\"\n");
-    fail(opts, t.facts, "unknown-site.toml: unknown key engine.max_numm_seqs");
+    opts.decisions.emplace_back("engine.max_numm_seqs", 7);
+    fail(opts, t.facts, "unknown key engine.max_numm_seqs");
     fail(opts, t.facts, "engine.max_num_seqs");
     opts = t.standard();
-    opts.profile = t.file("unknown-profile.toml", "[service]\nmax_sessionz = 7\n");
-    fail(opts, t.facts, "unknown-profile.toml: unknown key service.max_sessionz");
+    opts.decisions.emplace_back("service.max_sessionz", 7);
+    fail(opts, t.facts, "unknown key service.max_sessionz");
     opts = t.standard();
-    opts.sets = {"engine.potr=1234"};
+    opts.decisions.push_back({"engine.potr", 1234});
     fail(opts, t.facts, "nearest valid key: engine.port");
 }
 
@@ -317,22 +310,29 @@ void type_range_required(Fixture& t) {
     Options opts = t.standard();
     const auto missing = t.root / "no-experts-per-token.rad";
     bc::test::write_rad(missing, 4, 16, 128, 128, {}, 0, 0, false, {}, 0);
-    opts.sets = {"engine.model=" + missing.string()};
+    opts.decisions.emplace_back("engine.model", missing.string());
     fail(opts, t.facts, "n_expert_used");
-    opts.sets.clear();
-    opts.profile = t.file("type.toml", "[service]\nmax_sessions = \"many\"\n");
+    opts = t.standard();
+    opts.decisions.emplace_back("service.max_sessions", "many");
     fail(opts, t.facts, "service.max_sessions: expected non-negative integer");
-    opts.profile = t.file("range.toml", "[helper]\ncombine_threads = 0\n");
+    opts = t.standard();
+    opts.decisions.emplace_back("helper.combine_threads", 0);
     fail(opts, t.facts, "helper.combine_threads: range 1..1024");
-    opts.profile = t.file("enum.toml", "[service]\nobjective = \"fast\"\n");
+    opts = t.standard();
+    opts.decisions.emplace_back("service.objective", "fast");
     fail(opts, t.facts, "service.objective: invalid enum value");
-    opts.profile = t.file("badarr.toml", "[memory]\nhelper_budgets_mib = [3, \"x\"]\n");
+    opts = t.standard();
+    opts.decisions.emplace_back("memory.helper_budgets_mib", Json::array({3, "x"}));
     fail(opts, t.facts, "memory.helper_budgets_mib: expected non-negative integer");
-    opts.profile = t.file("badcount.toml", "[helper]\ncount = 1\nindex = 2\n");
+    opts = t.standard();
+    opts.decisions.emplace_back("helper.count", 1);
+    opts.decisions.emplace_back("helper.index", 2);
     fail(opts, t.facts, "helper.index must be below helper.count");
-    opts.profile = t.file("invalidlayout.toml", "[layout]\nname = \"not-a-layout\"\n");
+    opts = t.standard();
+    opts.decisions.emplace_back("layout.name", "not-a-layout");
     fail(opts, t.facts, "no config was read");
-    opts.profile = t.file("derived.toml", "[engine]\nmax_num_seqs = 99\n");
+    opts = t.standard();
+    opts.decisions.emplace_back("engine.max_num_seqs", 99);
     fail(opts, t.facts, "derived and cannot be overridden");
     { // the combine thread count is derived from the discovered CPUs, never a literal the host may not have
         namespace sv = bc::serving;
@@ -351,7 +351,7 @@ void type_range_required(Fixture& t) {
         assert(threads_on(1, standard).values.at("helper").at("combine_threads") == 1);
         // an explicit value is the operator's: it keeps its origin, and one above the CPU count is still refused
         Options explicit_set = standard;
-        explicit_set.sets.push_back("helper.combine_threads=6");
+        explicit_set.decisions.push_back({"helper.combine_threads", 6});
         const auto six = threads_on(20, explicit_set);
         assert(six.values.at("helper").at("combine_threads") == 6);
         assert(six.provenance.at("helper.combine_threads").at("origin") != "derived");
@@ -365,12 +365,12 @@ void type_range_required(Fixture& t) {
             assert(plain.values.at("handoff").at("small_rows") == 4);
             assert(plain.provenance.at("handoff.small_rows").at("origin") == "derived");
             Options stated = standard;
-            stated.sets.push_back("handoff.small_rows=6");
+            stated.decisions.push_back({"handoff.small_rows", 6});
             const auto six = tresolve(stated, t.facts);
             assert(six.values.at("handoff").at("small_rows") == 6);
             assert(six.provenance.at("handoff.small_rows").at("origin") == "cli");
             Options private_lane = standard;
-            private_lane.sets.push_back("handoff.prequeue=off");
+            private_lane.decisions.push_back({"handoff.prequeue", "off"});
             const auto eight = tresolve(private_lane, t.facts);
             assert(eight.values.at("handoff").at("small_rows") == 8);
             assert(eight.provenance.at("handoff.small_rows").at("origin") == "schema-default");
@@ -378,81 +378,38 @@ void type_range_required(Fixture& t) {
             assert(!plain.values.at("handoff").contains("small_lanes"));
             assert(sv::helper_common_settings(plain.values).at("lanes").at("small_lanes").empty());
             Options two = standard;
-            two.sets.push_back("handoff.small_lanes=[4, 32]");
+            two.decisions.push_back({"handoff.small_lanes", {4, 32}});
             const auto lanes = tresolve(two, t.facts);
             assert(sv::helper_common_settings(lanes.values).at("lanes").at("small_lanes") ==
                    Json::array({4, 32}));
             assert(lanes.provenance.at("handoff.small_lanes").at("origin") == "cli");
             Options both = two;
-            both.sets.push_back("handoff.small_rows=6");
+            both.decisions.push_back({"handoff.small_rows", 6});
             fail(both, t.facts, "not both");
             // A ladder within a short large lane: the unused small_rows default (8) does not refuse it.
             Options narrow = standard;
-            narrow.sets.push_back("handoff.prequeue=off");
-            narrow.sets.push_back("handoff.max_rows=4");
+            narrow.decisions.push_back({"handoff.prequeue", "off"});
+            narrow.decisions.push_back({"handoff.max_rows", 4});
             fail(narrow, t.facts, "small_rows <= max_rows");
-            narrow.sets.push_back("handoff.small_lanes=[1, 4]");
+            narrow.decisions.push_back({"handoff.small_lanes", {1, 4}});
             assert(tresolve(narrow, t.facts).values.at("handoff").at("max_rows") == 4);
             // RUM57: live moves are off unless the config turns them on.
             assert(!sv::live_moves_on(eight));
             Options moving = standard;
-            moving.sets.push_back("handoff.live_moves=on");
+            moving.decisions.push_back({"handoff.live_moves", "on"});
             assert(sv::live_moves_on(tresolve(moving, t.facts)));
         }
     }
 }
 
-void precedence_and_caps(Fixture& t) {
-    auto opts = t.standard();
-    opts.site = t.file("precedence-site.toml",
-                       "[engine]\nmodel = \"" + (t.root / "model.rad").string() +
-                           "\"\nradiance_home = \"/runtime\"\nport = 4700\n"
-                           "[handoff]\nheat = \"/heat.hot-first\"\nheat_form = \"hot-first\"\nhistogram = \"/heat.live\"\n" +
-                           std::string("[layout]\nname = \"flashnext-4gpu\"\n"));
-    opts.profile = t.file("precedence-profile.toml", "[engine]\nport = 4800\n");
-    opts.sets = {"engine.port=4900"};
-    const auto r = tresolve(opts, t.facts);
-    assert(r.typed.engine.port == 4900);
-    assert(r.provenance.at("engine.port").at("origin") == "cli");
-    opts.sets.clear();
-    const auto p = tresolve(opts, t.facts);
-    assert(p.typed.engine.port == 4800);
-    opts.profile.clear();
-    const auto s = tresolve(opts, t.facts);
-    assert(s.typed.engine.port == 4700);
-    opts.site = t.standard().site;
-    const auto d = tresolve(opts, t.facts);
-    assert(d.typed.engine.port == 36080);
-
-    opts.site =
-        t.file("cap-site.toml", "[engine]\nmodel = \"" + (t.root / "model.rad").string() +
-                                    "\"\nradiance_home = \"/runtime\"\n"
-                                    "[memory]\nhost_pool_mib = 7000\n"
-                                    "[hard_caps.memory]\nhost_pool_mib = 8000\n"
-                                    "[handoff]\nheat = \"/heat.hot-first\"\nheat_form = \"hot-first\"\nhistogram = \"/heat.live\"\n" +
-                                    std::string("[layout]\nname = \"flashnext-4gpu\"\n"));
-    auto good = tresolve(opts, t.facts);
-    assert(good.typed.memory.host_pool_mib == 7000);
-    opts.profile = t.file("cap-profile.toml", "[memory]\nhost_pool_mib = 9000\n");
-    fail(opts, t.facts, "hard cap refusal: memory.host_pool_mib");
-    opts.profile = t.file("cap-illegal.toml", "[hard_caps.memory]\nhost_pool_mib = 9000\n");
-    fail(opts, t.facts, "profile cannot change hard caps");
-    opts.profile.clear();
-    opts.sets = {"hard_caps.memory.host_pool_mib=9000"};
-    fail(opts, t.facts, "hard caps are site-only");
-    opts.sets.clear();
-    opts.site =
-        t.file("overcap-site.toml", "[engine]\nmodel = \"" + (t.root / "model.rad").string() +
-                                        "\"\nradiance_home = \"/runtime\"\n"
-                                        "[hard_caps.memory]\nhost_pool_mib = 999999\n"
-                                        "[handoff]\nheat = \"/heat.hot-first\"\nheat_form = \"hot-first\"\nhistogram = \"/heat.live\"\n" +
-                                        std::string("[layout]\nname = \"flashnext-4gpu\"\n"));
-    fail(opts, t.facts, "exceeds detected RAM");
+void layout_only() {
+    const auto fields = bc::serving::json_schema().at("properties");
+    assert(!fields.contains("hard_caps") && !fields.contains("hard_floors"));
 }
 
 void provenance_hash_and_parity(Fixture& t) {
     auto opts = t.standard();
-    opts.sets = {"layout.name=flashnext-2xtx-rdna2-tail"};
+    opts.decisions.push_back({"layout.name", "flashnext-2xtx-rdna2-tail"});
     const auto r = tresolve(opts, t.facts);
     const auto again = tresolve(opts, t.facts);
     assert(r.hash == again.hash);
@@ -624,53 +581,25 @@ void host_reserve(Fixture& t) {
     assert(p.at("source").get<std::string>().find(
                "calibrated (seed: 2026-11-02) calibration.host_reserve.floor_mib") != std::string::npos);
     assert(p.at("inputs").size() == 4);
-    // The site may only raise it.
     auto opts = t.standard();
-    opts.site =
-        t.file("floor-site.toml", "[engine]\nmodel = \"" + (t.root / "model.rad").string() +
-                                      "\"\nradiance_home = \"/runtime\"\n"
-                                      "[handoff]\nheat = \"/heat.hot-first\"\nheat_form = \"hot-first\"\nhistogram = \"/heat.live\"\n"
-                                      "[hard_floors.memory]\nhost_reserve_mib = 32768\n" +
-                                      std::string("[layout]\nname = \"flashnext-4gpu\"\n"));
-    r = tresolve(opts, t.facts);
-    assert(r.values.at("memory").at("host_reserve_mib") == 32768);
-    assert(r.provenance.at("memory.host_reserve_mib").at("origin") == "site");
-    opts.site =
-        t.file("low-floor-site.toml", "[engine]\nmodel = \"" + (t.root / "model.rad").string() +
-                                          "\"\nradiance_home = \"/runtime\"\n"
-                                          "[handoff]\nheat = \"/heat.hot-first\"\nheat_form = \"hot-first\"\nhistogram = \"/heat.live\"\n"
-                                          "[hard_floors.memory]\nhost_reserve_mib = 1024\n" +
-                                          std::string("[layout]\nname = \"flashnext-4gpu\"\n"));
-    r = tresolve(opts, t.facts);
-    assert(r.values.at("memory").at("host_reserve_mib") == 26215);
-    opts.site =
-        t.file("bad-floor-site.toml", "[engine]\nmodel = \"" + (t.root / "model.rad").string() +
-                                          "\"\nradiance_home = \"/runtime\"\n"
-                                          "[handoff]\nheat = \"/heat.hot-first\"\nheat_form = \"hot-first\"\nhistogram = \"/heat.live\"\n"
-                                          "[hard_floors.memory]\nhost_pool_mib = 1024\n" +
-                                          std::string("[layout]\nname = \"flashnext-4gpu\"\n"));
-    fail(opts, t.facts, "unknown floor hard_floors.memory.host_pool_mib");
-    opts = t.standard();
-    opts.profile = t.file("floor-profile.toml", "[hard_floors.memory]\nhost_reserve_mib = 32768\n");
-    fail(opts, t.facts, "hard_floors: site-only");
-    opts = t.standard();
-    opts.sets = {"memory.host_reserve_mib=1"};
-    fail(opts, t.facts, "derived, cannot override");
+    opts.decisions.push_back({"memory.host_reserve_mib", 1});
+    fail(opts, t.facts, "derived and cannot be overridden");
     // Authored fractional/fixed reserve survives config validation and resolves to integer MiB for JCS.
     opts = t.standard();
-    opts.sets = {"memory.host_system_reserve=0.25"};
+    opts.decisions.push_back({"memory.host_system_reserve", 0.25});
     r = tresolve(opts, t.facts);
     assert(r.values.at("memory").at("host_system_reserve") == 32768);
     assert(r.values.at("memory").at("host_reserve_mib") == 32768);
     assert(r.provenance.at("memory.host_system_reserve").at("source").get<std::string>().find("0.25") != std::string::npos);
-    opts.sets = {"memory.host_system_reserve=40960"};
+    opts.decisions.push_back({"memory.host_system_reserve", 40960});
     assert(tresolve(opts, t.facts).values.at("memory").at("host_reserve_mib") == 40960);
-    opts.sets = {"memory.host_system_reserve=1.1"};
+    opts.decisions.push_back({"memory.host_system_reserve", 1.1});
     fail(opts, t.facts, "memory.host_system_reserve");
-    opts.sets = {"memory.host_kv_mib=2x session"};
+    opts = t.standard();
+    opts.decisions.emplace_back("memory.host_kv_mib", "2x session");
     r = tresolve(opts, t.facts);
     assert(r.host_kv_request == "2x session" && r.values.at("memory").at("host_kv_mib") == bc::serving::kHostKvProbeMib);
-    opts.sets = {"memory.host_kv_policy=auto"};
+    opts.decisions.push_back({"memory.host_kv_policy", "auto"});
     fail(opts, t.facts, "unknown key memory.host_kv_policy");
     // A refit in the calibration cache moves the reserve, and explain names the cache.
     opts = t.standard();
@@ -1238,23 +1167,23 @@ void measured_plan_cache(Fixture& t) {
     // not.
     {
         const std::string base_key = sv::plan_key(k);
-        const std::pair<const char*, const char*> changes[] = {
+        const std::pair<const char*, Json> changes[] = {
             {"service.objective", "latency"},
-            {"service.max_sessions", "4"},
-            {"service.max_context", "131072"},
-            {"engine.max_num_batched_tokens", "1024"},
-            {"engine.checkpoint_interval", "2048"},
+            {"service.max_sessions", 4},
+            {"service.max_context", 131072},
+            {"engine.max_num_batched_tokens", 1024},
+            {"engine.checkpoint_interval", 2048},
             {"engine.kv_cache_dtype", "bf16"},
-            {"engine.num_speculative_tokens", "2"},
+            {"engine.num_speculative_tokens", 2},
             {"engine.rope_scaling", "yarn:4"},
             {"engine.ngram_placement", "disk"},
             {"engine.prefix_resume", "exact"},
-            {"engine.tp", "2"},
-            {"memory.helper_budgets_mib", "[22528,22528,7168]"},
+            {"engine.tp", 2},
+            {"memory.helper_budgets_mib", {22528,22528,7168}},
             };   // tuning options move the key through the native YAML digest, not through the resolved values
         for (const auto& [key, value] : changes) {
             auto opts = t.standard();
-            opts.sets = {std::string(key) + "=" + value};
+            opts.decisions.emplace_back(key, value);
             try {
                 const auto changed = tresolve(opts, t.facts);
                 if (sv::plan_key(sv::plan_key_inputs(changed.values, t.facts, id, "", native)) == base_key)
@@ -1265,11 +1194,11 @@ void measured_plan_cache(Fixture& t) {
                     throw;
             }
         }
-        const std::pair<const char*, const char*> same[] = {{"engine.port", "36081"},
-                                                            {"memory.host_kv_mib", "6144"}};
+        const std::pair<const char*, Json> same[] = {{"engine.port", 36081},
+                                                            {"memory.host_kv_mib", 6144}};
         for (const auto& [key, value] : same) {
             auto opts = t.standard();
-            opts.sets = {std::string(key) + "=" + value};
+            opts.decisions.emplace_back(key, value);
             assert(sv::plan_key(sv::plan_key_inputs(tresolve(opts, t.facts).values, t.facts, id, "", native)) ==
                    base_key);
         }
@@ -1286,7 +1215,7 @@ void measured_plan_cache(Fixture& t) {
         assert(recorded.values.at("engine").at("kv_cache_method") == "copy-all");
         assert(recorded.provenance.at("engine.kv_cache_method").at("origin") == "native");
         assert(sv::plan_key(sv::plan_key_inputs(recorded.values, t.facts, id, "", native)) != std::string());
-        opts.sets = {"engine.kv_cache_method=\"copy-all\""};
+        opts.decisions.push_back({"engine.kv_cache_method", "copy-all"});
         for (const char* authored : {"copy-all", ""}) {   // beside the YAML's own, and with the YAML silent
             stated.kv_cache_method = authored;
             bool refused = false;
@@ -1507,7 +1436,8 @@ struct CommandResult {
     std::string output;
 };
 std::string serve_test_executable = BC_SERVE_EXE;
-CommandResult run_bc_serve(const std::vector<std::string>& arguments) {
+CommandResult run_bc_serve(const std::vector<std::string>& arguments,
+                           const bc::serving::session::Env& env = {}) {
     int fds[2];
     if (::pipe(fds) != 0)
         throw std::runtime_error("cli test: pipe failed");
@@ -1520,6 +1450,7 @@ CommandResult run_bc_serve(const std::vector<std::string>& arguments) {
             ::_exit(127);
         ::close(fds[1]);
         std::vector<char*> argv;
+        for (const auto& [key, value] : env) ::setenv(key.c_str(), value.c_str(), 1);
         const char* binary = serve_test_executable.c_str();
         argv.push_back(const_cast<char*>(binary));
         for (const auto& arg : arguments)
@@ -1552,7 +1483,7 @@ CommandResult run_bc_serve(const std::vector<std::string>& arguments) {
 }
 namespace sv = bc::serving;
 
-// A build-tree start takes no --set for its runtime home: it is <build>/radiance_home of the --engine-binary, and this bc-serve
+// A build-tree start derives its runtime home: it is <build>/radiance_home of the --engine-binary, and this bc-serve
 // must be the one in it.
 void build_tree_runtime_home(Fixture& t) {
     namespace ss = bc::serving::session;
@@ -1583,6 +1514,23 @@ void build_tree_runtime_home(Fixture& t) {
     fs::create_directories(t.root / "bare/bin");
     std::ofstream(t.root / "bare/bin/radiance") << "#!/bin/sh\n";
     refused(owner, t.root / "bare/bin/radiance", "has no radiance_home");
+}
+
+void layout_only_cli() {
+    auto refused = [](std::vector<std::string> args, const std::string& flag) {
+        args.push_back(flag);
+        args.push_back("unused");
+        auto result = run_bc_serve(args);
+        if (result.exit_code == 0 || result.output.find("unknown option " + flag) == std::string::npos)
+            throw std::runtime_error("expected rejection of " + flag + ": " + result.output);
+    };
+    for (const char* flag : {"--site", "--profile", "--set"}) {
+        refused({}, flag);
+        for (const char* command : {"explain", "serve", "start", "calibrate", "quality"})
+            refused({command, "fixture"}, flag);
+    }
+    refused({}, "--validate");
+    refused({}, "--explain");
 }
 
 // The lab calibration and live-policy options of the foreground owner no longer exist, so they are unknown options,
@@ -1768,19 +1716,16 @@ void session_engine_plan(Fixture& t) {
     bc::test::write_rad(model, 0, 0, 128, 128, {}, 0, 0, false, {}, 0);
     const fs::path home = t.root / "session-build" / "radiance_home";
     fs::create_directories(home);
-    std::string site_text = "[engine]\nmodel = \"" + model.string() +
-                            "\"\nradiance_home = \"" + home.string() + "\"\n";
-    site_text += "port = " + std::to_string(select_free_port()) + "\n";
-    const auto site = t.file("session-site.toml", site_text);
+    const int port = select_free_port();
     const fs::path run = t.root / "session-run";
     fs::create_directories(run);
     ss::EnginePlanInputs in;
     in.work_root = t.work_root();
     in.options.sys_root = t.root;
-    in.options.site = site;
     in.options.configs = {configs};
-    in.options.model_root = t.root / "model-root"; // the site's model wins; the root is still required
-    in.options.sets = {"layout.name=\"qwen27b-tp3-long-q8\"", "memory.host_pool_mib=1024"};
+    in.options.model_root = t.root / "model-root";
+    in.options.decisions = {{"engine.model", model.string()}, {"engine.radiance_home", home.string()}, {"engine.port", port},
+                       {"layout.name", "qwen27b-tp3-long-q8"}, {"memory.host_pool_mib", 1024}};
     in.self = t.root / "bc-serve-test";
     fs::create_symlink(BC_SERVE_EXE, in.self);
     in.engine_binary = BC_FAKE_ENGINE;
@@ -1837,13 +1782,26 @@ void session_engine_plan(Fixture& t) {
             {"TEST_NATIVE_INSPECT_MAX_SEQUENCES",
              std::to_string(session_resolved.values.at("service").at("max_sessions").get<int>())},
             {"TEST_NATIVE_INSPECT_KERNELS", expected_kernels.dump()}};
+        {   // The inventory reader gets the same rank order from a named layout without a second settings source.
+            const auto build = t.root / "explain-build";
+            fs::create_directories(build / "bin");
+            fs::create_directories(build / "radiance_home/bin");
+            fs::copy_file(BC_FAKE_ENGINE, build / "bin/radiance");
+            fs::create_symlink(fs::absolute(serve_test_executable), build / "radiance_home/bin/bc-serve");
+            fs::copy_file(native_yaml, native_root / "qwen27b-tp3-long-q8.yaml");
+            const auto result = run_bc_serve({"explain", "qwen27b-tp3-long-q8", "--json", "--configs", native_root.string(),
+                                              "--model-root", native_root.string(), "--sys-root", t.root.string(),
+                                              "--engine-binary", (build / "bin/radiance").string()}, native_overrides);
+            if (result.exit_code != 0) throw std::runtime_error("named explain failed: " + result.output);
+            const auto manifest = Json::parse(result.output).at("manifest");
+            assert(manifest.at("values").at("layout").at("engine_cards") == session_resolved.values.at("layout").at("engine_cards"));
+            assert(manifest.at("values").at("engine").at("model") == model.string());
+            assert(manifest.at("facts").at("gpus") == session_facts.at("gpus"));
+            assert(manifest.at("process_helpers").empty());
+        }
         gated.native_admission = ss::NativeAdmissionRequest{native_yaml, native_root, std::move(native_overrides)};
         gated.named_config = "qwen27b-tp3-long-q8";
-        // An installed start names its runtime home with `--set engine.radiance_home=...` (main.cpp adds it), so it is
-        // an operator set. Which build runs a start is not part of what the stored plan is keyed by.
-        const std::string runtime_home_set =
-            "engine.radiance_home=" + session_resolved.values.at("engine").at("radiance_home").dump();
-        gated.options.sets.push_back(runtime_home_set);
+        // The installed runtime home comes from the build and stays out of the plan key.
         // Offline preflight (`bc-serve explain CONFIG --native-config YAML`): the planner's inspection and reconcile,
         // stopped before any writer, power admission, engine or helper child. One pass and one refusal per rule.
         if (bc::serving::v2::kContractVersion == 3) {
@@ -2261,8 +2219,7 @@ void session_engine_plan(Fixture& t) {
         // The installed layout of a newer release: <root>/releases/<tag>/radiance_home.
         const fs::path rebuilt_home = t.root / "installed-root/releases/bc-radiance-2020.0.0/radiance_home";
         fs::create_directories(rebuilt_home);
-        for (auto& set : rebuilt.options.sets)
-            if (set == runtime_home_set) set = "engine.radiance_home=" + Json(rebuilt_home.string()).dump();
+        rebuilt.options.decisions.emplace_back("engine.radiance_home", rebuilt_home.string());
         rebuilt.engine_binary = t.root / "rebuilt-native-engine";
         fs::copy_file(BC_FAKE_ENGINE, rebuilt.engine_binary);
         std::ofstream(rebuilt.engine_binary, std::ios::binary | std::ios::app) << '\n';
@@ -2356,9 +2313,7 @@ void session_engine_plan(Fixture& t) {
             const fs::path second_home = t.root / "installed-root-second/releases/bc-radiance-2020.0.0/radiance_home";
             fs::create_directories(second_home);
             auto second = rebuilt;
-            for (auto& set : second.options.sets)
-                if (set == "engine.radiance_home=" + Json(rebuilt_home.string()).dump())
-                    set = "engine.radiance_home=" + Json(second_home.string()).dump();
+            second.options.decisions.emplace_back("engine.radiance_home", second_home.string());
             const fs::path second_run = run / "native-second-prefix";
             fs::create_directories(second_run);
             std::ofstream(native_yaml, std::ios::binary) << native_yaml_bytes;
@@ -2435,8 +2390,7 @@ void session_engine_plan(Fixture& t) {
             };
             carried_without_measuring("native-renamed", [](ss::EnginePlanInputs& renamed) {
                 renamed.named_config = "qwen27b-tp3-q8-renamed";
-                for (auto& set : renamed.options.sets)
-                    if (set.starts_with("layout.name=")) set = "layout.name=\"qwen27b-tp3-q8-renamed\"";
+                renamed.options.decisions.emplace_back("layout.name", "qwen27b-tp3-q8-renamed");
             });
             carried_without_measuring("native-power", [](ss::EnginePlanInputs& powered) {
                 auto& env = powered.native_admission->runtime_overrides;
@@ -2494,10 +2448,7 @@ void session_engine_plan(Fixture& t) {
                     auto& env = changed.native_admission->runtime_overrides;
                     env["TEST_NATIVE_INSPECT_EXPECT_YAML"] = bytes;
                     env["TEST_NATIVE_INSPECT_MODEL"] = moved.string();
-                    std::ifstream site(changed.options.site, std::ios::binary);
-                    const std::string text((std::istreambuf_iterator<char>(site)), std::istreambuf_iterator<char>());
-                    changed.options.site = t.root / "moved-site.toml";
-                    std::ofstream(changed.options.site, std::ios::binary) << moved_yaml(text);
+                    changed.options.decisions.emplace_back("engine.model", moved.string());
                 });
                 assert(after_move.plan_reuse.at("outcome") == "carried" &&
                        said.find("bc-serve: stored plan carried") != std::string::npos);
@@ -2515,8 +2466,7 @@ void session_engine_plan(Fixture& t) {
                     measured_for_pool += kind == ss::ChildKind::measuring_engine;
                 };
                 const auto repooled = commented(watching, "native-pool", said, [](ss::EnginePlanInputs& changed) {
-                    for (auto& set : changed.options.sets)
-                        if (set.starts_with("memory.host_pool_mib=")) set = "memory.host_pool_mib=2048";
+                    changed.options.decisions.emplace_back("memory.host_pool_mib", 2048);
                 });
                 assert(measured_for_pool >= 1 && repooled.plan_reuse.at("outcome") == "absent" &&
                        !repooled.summary.contains("plan_carried_from"));
@@ -2718,16 +2668,10 @@ void session_engine_plan(Fixture& t) {
         const fs::path replacement_home = t.root / "native-runtime-home-identical";
         fs::create_directories(replacement_home);
         fs::create_directory_symlink(home, home_alias);
-        const fs::path drift_site = t.file(
-            "session-site-runtime-link.toml", "[engine]\nmodel = \"" + model.string() + "\"\nradiance_home = \"" +
-                home_alias.string() + "\"\nport = " +
-                std::to_string(session_resolved.values.at("engine").at("port").get<int>()) + "\n");
         const fs::path drift_yaml = native_root / "fleet-runtime-drift.yaml";
         std::ofstream(drift_yaml, std::ios::binary) << native_yaml_bytes;
         ss::EnginePlanInputs home_drift = gated;
-        home_drift.options.site = drift_site;
-        // The runtime home comes from the site file here, not the --set; a work root of its own makes this start measure.
-        std::erase(home_drift.options.sets, runtime_home_set);
+        home_drift.options.decisions.emplace_back("engine.radiance_home", home_alias.string());
         home_drift.work_root = t.root / "native-runtime-drift-work";
         fs::create_directories(home_drift.work_root);
         home_drift.native_admission = ss::NativeAdmissionRequest{
@@ -2818,20 +2762,16 @@ void helper_vram_owner_graph(Fixture& t) {
     const fs::path home = t.root / "session-build" / "radiance_home";
     const fs::path model = t.root / "helper-vram-model.rad";
     bc::test::write_rad(model, 4, 16, 128, 128, {});
-    std::string site_text = "[engine]\nmodel = \"" + model.string() +
-                            "\"\nradiance_home = \"" + home.string() + "\"\n";
     const int port = select_free_port();
-    site_text += "port = " + std::to_string(port) + "\n";
-    const fs::path site = t.file("helper-vram-graph.toml", site_text);
     ss::EnginePlanInputs in;
     in.work_root = t.work_root();
-    in.options.site = site;
     in.options.sys_root = t.root;
     in.options.configs = {configs};
     in.options.model_root = t.root;
-    in.options.sets = {"layout.name=\"flashnext-2xtx\"", "helper.combine_threads=1",
-                       "handoff.heat=\"" + (t.root / "writer.hot-first").string() + "\"", "handoff.heat_form=\"hot-first\"",
-                       "handoff.histogram=\"" + (t.root / "vram-histogram").string() + "\""};
+    in.options.decisions = {{"engine.model", model.string()}, {"engine.radiance_home", home.string()}, {"engine.port", port},
+                       {"layout.name", "flashnext-2xtx"}, {"helper.combine_threads", 1},
+                       {"handoff.heat", (t.root / "writer.hot-first").string()}, {"handoff.heat_form", "hot-first"},
+                       {"handoff.histogram", (t.root / "vram-histogram").string()}};
     in.self = BC_SERVE_EXE;
     in.engine_binary = BC_FAKE_ENGINE;
     in.helper_binary = BC_FAKE_ENGINE;
@@ -2845,8 +2785,8 @@ void helper_vram_owner_graph(Fixture& t) {
     fs::create_directories(home / "helpers");
     fs::create_symlink(BC_FAKE_ENGINE, home / "helpers/r3_moe_worker");
     in.named_config = "flashnext-2xtx";
-    in.options.sets.insert(in.options.sets.end(),
-                          {"memory.helper_budgets_mib=[1,1]", "memory.host_pool_mib=2048", "memory.host_kv_mib=0"});
+    in.options.decisions.insert(in.options.decisions.end(),
+                          {{"memory.helper_budgets_mib", {1,1}}, {"memory.host_pool_mib", 2048}, {"memory.host_kv_mib", 0}});
     const auto selected = tresolve(in.options, bc::serving::detect(t.root));
     const auto& value = selected.values;
     const auto& engine = value.at("engine");
@@ -3336,7 +3276,7 @@ void card_selection(Fixture& t) {
             if (g.at("bdf") == bdf) return g.at("arch").get<std::string>();
         return std::string();
     };
-    auto opts = t.standard();
+    auto opts = t.standard("qwen27b-tp3-long-q8");
     bc::serving::fixture::use(opts, "qwen27b-tp3-long-q8");
     const auto forward = tresolve(opts, t.facts);
     const auto engine = bdfs_of(forward.values.at("layout").at("engine_cards"));
@@ -3707,7 +3647,7 @@ int main(int argc, char** argv) {
         power_profile_selection();
         power_profile_file_handling();
         type_range_required(t);
-        precedence_and_caps(t);
+        layout_only();
         provenance_hash_and_parity(t);
         calibration_store(t);
         host_reserve(t);
@@ -3715,6 +3655,7 @@ int main(int argc, char** argv) {
         host_ledger_overflow();
         host_kv_auto_rule();
         measured_plan_cache(t);
+        layout_only_cli();
         serve_has_no_lab_options();
         calibrate_takes_only_its_store();
         quality_lab_experiment_file(t);

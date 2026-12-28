@@ -98,11 +98,11 @@ int main() {
             sv::Options options;
             options.sys_root = host;
             options.model_root = host;
-            options.sets = {"engine.model=" + Json((host / "model.rad").string()).dump(),
-                            "engine.radiance_home=" + Json(home.string()).dump()};
+            options.decisions = {{"engine.model", (host / "model.rad").string()},
+                            {"engine.radiance_home", home.string()}};
             if (helpers_outside_session)   // a layout with helpers names its heat and histogram files, as a real start does
-                options.sets.insert(options.sets.end(), {"handoff.heat=" + Json(heat.string()).dump(),
-                                                         "handoff.histogram=" + Json((host / "vram-histogram").string()).dump()});
+                options.decisions.insert(options.decisions.end(), {{"handoff.heat", heat.string()},
+                                                         {"handoff.histogram", (host / "vram-histogram").string()}});
             sv::fixture::use(options, layout, fs::path(BC_CONFIGS_DIR));
             return sv::resolve(options, facts);
         };

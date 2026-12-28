@@ -140,6 +140,28 @@ int main() {
         assert(!v2::check_engine_plan(planned, refit, kBdf));
     }
 
+    // NCK27: under the floor is admitted only with no host pool on several cards, where the engine proves each rank after
+    // the split; one card, or any host pool, keeps the floor.
+    {
+        auto two = expected;
+        two.vram.cards.resize(2);   // two alike cards
+        two.vram.claimable = required;
+        two.host_pool_mib = 0;
+        auto under = two;
+        under.vram.experts = 6 * MiB;
+        assert(!v2::check_engine_plan(two, under, kBdf));
+        auto pooled = two;
+        pooled.host_pool_mib = 1;
+        auto pooled_under = under;
+        pooled_under.host_pool_mib = 1;
+        assert(v2::check_engine_plan(pooled, pooled_under, kBdf));
+        auto one = two;
+        one.vram.cards.resize(1);
+        auto one_under = one;
+        one_under.vram.experts = 6 * MiB;
+        assert(v2::check_engine_plan(one, one_under, kBdf));
+    }
+
     // No authoritative BDF: offline tests can inspect the config error, but
     // must not manufacture a retryable S11 wire result.
     refused = v2::check_engine_plan(expected, live);

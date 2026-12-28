@@ -6,12 +6,17 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(shared "${CMAKE_CURRENT_SOURCE_DIR}/../kernel-shared/exchange")
 set(r4d "${RADIANCE_SRC}/libr4d")
 set(rw "${CMAKE_CURRENT_BINARY_DIR}/r4d-src")
-# Apply the same store-counter rule used by the gfx11 overlay.
-execute_process(COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../rewrite/r3_rewrite.py
-  --source ${r4d} --out ${rw} --rules ${CMAKE_CURRENT_SOURCE_DIR}/rewrites.txt
-  COMMAND_ERROR_IS_FATAL ANY)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  ${CMAKE_CURRENT_SOURCE_DIR}/../../rewrite/r3_rewrite.py ${CMAKE_CURRENT_SOURCE_DIR}/rewrites.txt)
+set(rewriter ${CMAKE_CURRENT_SOURCE_DIR}/../../rewrite/r3_rewrite.py)
+# One copy of libr4d's sources per card, with the exchange rules of ${shared}/*.rw; gfx11 also needs its store-counter wait.
+foreach(rules rewrites rewrites-gfx12)
+  string(REPLACE "rewrites" "${rw}" out ${rules})
+  execute_process(COMMAND ${Python3_EXECUTABLE} ${rewriter} --source ${r4d} --out ${out}
+    --rules ${CMAKE_CURRENT_SOURCE_DIR}/${rules}.txt COMMAND_ERROR_IS_FATAL ANY)
+endforeach()
+file(GLOB rewrite_inputs CONFIGURE_DEPENDS ${shared}/*.rw ${r4d}/*.hip ${r4d}/*.h ${r4d}/*.cpp ${r4d}/*.inc)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${rewriter} ${rewrite_inputs}
+  ${CMAKE_CURRENT_SOURCE_DIR}/rewrites.txt ${CMAKE_CURRENT_SOURCE_DIR}/rewrites-gfx12.txt
+  ${RADIANCE_SRC}/kernelcommon/rad_ar_entry.h)
 # The shared host dispatcher references both the fused IQ8R launcher and the FP8 group helper.
 set(units r4d_fused_quant r4d_quant_act_fp8 r4d_ar_entry r4d_ar_gather_2rank r4d_ar_oneshot_2rank_exact r4d_ar_oneshot_2rank_wht6
           r4d_ar_ln_had_quant_i8 r4d_ar_oneshot_Nrank_exact r4d_ar_gather_Nrank r4d_ar_twoshot_Nrank_exact)
@@ -24,7 +29,7 @@ foreach(u IN LISTS units)
   endif()
   file(GENERATE OUTPUT ${w} CONTENT "${prefix}#include \"bc_gfx11_compat.h\"\n#include \"bc_gfx11_i8.h\"\n#include \"bc_gfx11_fp8.h\"\n#include \"../r4d-src/${u}.hip\"\n")
   list(APPEND gfx11_units ${w})
-  list(APPEND gfx12_units ${r4d}/${u}.hip)
+  list(APPEND gfx12_units ${rw}-gfx12/${u}.hip)
 endforeach()
 function(exchange_plugin name card)
   rad_add_plugin(${name} kernels

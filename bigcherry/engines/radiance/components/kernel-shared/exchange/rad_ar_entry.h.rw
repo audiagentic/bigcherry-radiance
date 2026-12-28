@@ -1,0 +1,300 @@
+The exchange libraries' form of kernelcommon/rad_ar_entry.h. In the order of the blocks: one rendezvous for all kernel
+libraries of the process (share.h), link weights at three ranks, the decode hand-over from the one-shot to the two-shot,
+pieces and duplex weights, the write-once second hop, and the coded exchange (coded3.h).
+Written for BigCherry; upstream's text stays in upstream's file.
+
+@@ find 1
+namespace {
+
+struct Rendezvous {
+@@ replace
+#include "exchange.h"
+#include "share.h"
+namespace {
+
+#include "coded3.h"
+
+struct Rendezvous {
+    long long coded3_contract[3][9] = {};
+    bool coded3_lanes[3] = {};
+@@ end
+@@ find 1
+    int  failed = 0;
+@@ replace
+    int  failed = 0;
+    int  owner = 0;
+@@ end
+@@ find 1
+Rendezvous& rv_for(long long group) {
+@@ replace
+Rendezvous& rv_for(long long group) {
+    if (Rendezvous* shared = bc_ar_shared_rv<Rendezvous>(group)) return *shared;
+@@ end
+@@ find 1
+    std::unique_lock<std::mutex> lk(rv.m);
+@@ replace
+    std::unique_lock<std::mutex> lk(rv.m);
+    if (rv.failed) return RAD_E_STATE;
+@@ end
+@@ find 1
+    }
+    const bool ok = rv.cv.wait_for(lk, std::chrono::seconds(60),
+@@ replace
+    }
+    return bc_ar_rv_wait(rv, lk, e, world, bit);
+    const bool ok = rv.cv.wait_for(lk, std::chrono::seconds(60),
+@@ end
+@@ find 1
+    long peer_flags  [RAD_AR_SYM(MAX_PEERS)] = { 0 };
+@@ replace
+    long peer_flags  [RAD_AR_SYM(MAX_PEERS)] = { 0 };
+    BcCoded3 coded3;
+@@ end
+@@ find 1
+    int  shard_w[RAD_AR_SYM(MAX_RANKS)] = { 0 };
+@@ replace
+    int  shard_w[RAD_AR_SYM(MAX_RANKS)] = { 0 };
+    /* the duplex table for the same links (r4d_ar_weights_duplex), settled
+     * beside shard_w at three ranks; a launch takes it under the `ts_duplex` axis. */
+    int  shard_wd_ok = 0;
+    int  shard_wd[RAD_AR_SYM(MAX_RANKS)] = { 0 };
+@@ end
+@@ find 1
+            std::fprintf(stderr, "[" RAD_AR_TAG "] eight-rank two-shot shard weights from the slowest PCIe "
+                         "hop of each card:%s\n", l.c_str());
+@@ replace
+            std::fprintf(stderr, "[" RAD_AR_TAG "] %d-rank two-shot shard weights from the slowest PCIe "
+                         "hop of each card:%s\n", world, l.c_str());
+@@ end
+@@ find 1
+        if (same) return RAD_OK;   /* equal links: the even split, on the unweighted path */
+@@ replace
+        if (same) return RAD_OK;   /* equal links: the even split, on the unweighted path */
+        /* every rank derives the same duplex table from the same rates. */
+#if RAD_AR_EXTENDED
+        if (world == 3) {
+            int wd[RAD_AR_SYM(MAX_RANKS)] = { 0 };
+            if (RAD_AR_FN(ar_weights_duplex)(gbs, world, wd)) {
+                in->shard_wd_ok = 1;
+                std::memcpy(in->shard_wd, wd, sizeof(in->shard_wd));
+                static std::once_flag said_duplex;
+                std::call_once(said_duplex, [&wd] {
+                    std::fprintf(stderr, "[r4d] 3-rank two-shot duplex shard weights (axis ts_duplex): "
+                                 "%d,%d,%d\n", wd[0], wd[1], wd[2]);
+                });
+            }
+        }
+#endif
+@@ end
+@@ find 1
+
+/* Build the world. `max_numel` is the largest message any launch on this instance carries.
+@@ replace
+
+void free_allocs(ArInst* in);
+
+/* Build the world. `max_numel` is the largest message any launch on this instance carries.
+@@ end
+@@ find 1
+    if (world == 8) {
+@@ replace
+    /* the link weights at three ranks as at eight; the three-rank two-shot
+     * takes the table too. Equal links settle to the even split. */
+    if (world == 8 || world == 3) {
+@@ end
+@@ find 1
+
+    int maxb = 0, nb_design = 0, max_peers = 0;
+@@ replace
+
+    in->coded3.plain_bytes = in->slot_bytes;
+    const long coded_bytes = in->coded3.bytes(cap_numel);
+    if (coded_bytes < 0) return RAD_E_SHAPE;
+    if (coded_bytes > in->slot_bytes) {
+        in->slot_bytes = coded_bytes;
+        in->slot16 = coded_bytes / 16;
+    }
+    int maxb = 0, nb_design = 0, max_peers = 0;
+@@ end
+@@ find 1
+        std::lock_guard<std::mutex> lk(rv.m);
+        rv.scratch[rank] = sc;
+@@ replace
+        std::lock_guard<std::mutex> lk(rv.m);
+        if (const int rc_ = bc_ar_before_publish(rv, in, dev, free_allocs)) return rc_;
+        if (world == 3) {
+            const long long descriptor[] = {in->coded3.minimum, in->slot_bytes, in->coded3.plain_bytes,
+                in->nb_cap, in->shard_wd_ok, in->shard_wd[0], in->shard_wd[1], in->shard_wd[2], in->window};
+            std::memcpy(rv.coded3_contract[rank], descriptor, sizeof descriptor);
+        }
+        rv.scratch[rank] = sc;
+@@ end
+@@ find 1
+    RvFailGuard peer_guard(rv, rank, world);
+@@ replace
+    RvFailGuard peer_guard(rv, rank, world);
+    if (world == 3) {
+        for (int peer = 1; peer < world; ++peer) {
+            const auto& base = rv.coded3_contract[0];
+            const auto& other = rv.coded3_contract[peer];
+            if ((base[0] || other[0]) && std::memcmp(base, other, sizeof base)) return RAD_E_STATE;
+        }
+    }
+    if (in->coded3.minimum) {
+        const long long pinned = (long long)nslots * in->slot_bytes + (flag_words + 2L * maxb) * 4L + kWakeBytes;
+        std::fprintf(stderr, "[" RAD_AR_TAG "] coded3 rank=%d min=%lld slot_bytes=%ld pinned_bytes=%lld\n",
+                     rank, in->coded3.minimum, in->slot_bytes, pinned);
+    }
+@@ end
+@@ find 1
+    bool operator==(const CacheKey& o) const {
+@@ replace
+    long long coded_min = 0;
+    bool operator==(const CacheKey& o) const {
+        if (coded_min != o.coded_min) return false;
+@@ end
+@@ find 1
+    if (!in) return RAD_E_NOMEM;
+@@ replace
+    if (!in) return RAD_E_NOMEM;
+    in->coded3.minimum = k.coded_min;
+@@ end
+@@ find 1
+#endif
+    if (rc != RAD_OK) { free_allocs(in); delete in; return rc; }
+@@ replace
+#endif
+    if (rc != RAD_OK) return bc_ar_build_failed(rv_for(k.group), in, rc, free_allocs);
+    bc_ar_build_done<ArInst>();
+    if (rc != RAD_OK) { free_allocs(in); delete in; return rc; }
+@@ end
+@@ find 1
+                s.key.numel >= k.numel && s.in) {
+@@ replace
+                s.key.coded_min == k.coded_min && s.key.numel >= k.numel && s.in) {
+@@ end
+@@ find 1
+    int rc = acquire(CacheKey{ group, rank, world, dt, numel, host, g.whole }, &in, g.row_window,
+                     g.model_window);
+@@ replace
+    const long long coded_min = host && world == 3 && dt == 0
+        ? pgeti_hi(p, n_p, "ts_coded_min", 0) : 0;
+    if (coded_min < 0 || (coded_min && numel > 0x7fffffffLL)) return RAD_E_SHAPE;
+    int rc = acquire(CacheKey{ group, rank, world, dt, numel, host, g.whole, coded_min }, &in, g.row_window,
+                     g.model_window);
+    if (rc == RAD_OK && coded_min) {
+        auto& rv = rv_for(group);
+        const bool overlap = pgeti_hi(p, n_p, "overlap", 0) != 0;
+        if (!BcCoded3::agree(rv.coded3_lanes, rank, overlap, [&] {
+                return rv_barrier_impl(rv, rank, world) == RAD_OK;
+            })) { release(in); return RAD_E_STATE; }
+    }
+
+@@ end
+@@ find 1
+ * (r4d_ar_oneshot_Nrank_exact.hip). */
+@@ replace
+ * (r4d_ar_oneshot_Nrank_exact.hip). */
+/* the exact three-rank two-shot (below). */
+static int ts3_exact(const RadArgs* a, RadStream s, bool any_size);
+@@ end
+@@ find 1
+    if (c.in->world != 3) return RAD_E_SHAPE;
+    const ArInst* in = c.in;
+    const long wcap = ar_window_elems(in), esz = in->esize;
+@@ replace
+    if (c.in->world != 3) return RAD_E_SHAPE;
+    const ArInst* in = c.in;
+    /* From `ts_min` elements, as the four-rank one-shot does: on a host mailbox with settled link weights,
+     * the weighted two-shot at any size, so the rank behind the slowest link reads about one message
+     * instead of two. Same fold, same bits; a shape or slot it cannot take falls through to the one-shot. */
+#if RAD_AR_EXTENDED
+    if (in->host && in->shard_weighted) {
+        const long ts_min = RAD_AR_FN(cfg_ar_ts_min)(a);
+        if (ts_min > 0 && c.numel >= ts_min) {
+            const int rc2 = ts3_exact(a, s, true);
+            if (rc2 != RAD_E_SHAPE && rc2 != RAD_E_SCRATCH) return rc2;
+        }
+    }
+#endif
+    const long wcap = ar_window_elems(in), esz = in->esize;
+@@ end
+@@ find 1
+extern "C" int RAD_AR_FN(rad_ar_twoshot_3rank_exact)(const RadArgs* a, RadStream s) {
+@@ replace
+/* the row's entry is the body with the weights' floor; the one-shot's
+ * handover takes it without the floor. */
+extern "C" int RAD_AR_FN(rad_ar_twoshot_3rank_exact)(const RadArgs* a, RadStream s) {
+    return ts3_exact(a, s, false);
+}
+static int ts3_exact(const RadArgs* a, RadStream s, bool any_size) {
+@@ end
+@@ find 1
+    if (c.numel > RAD_AR_SYM(AR_TWOSHOT_WIDE_MAX_ELEMS)) return RAD_E_SHAPE;
+    const long words16 = c.numel * c.in->esize / 16;
+@@ replace
+    if (c.numel > RAD_AR_SYM(AR_TWOSHOT_WIDE_MAX_ELEMS)) return RAD_E_SHAPE;
+#if RAD_AR_EXTENDED
+    /* the settled link weights, or the even split. The libraries without
+     * the weighted wrapper keep upstream's body below. */
+    const int* weights = (any_size && c.in->shard_weighted) ? c.in->shard_w
+                                                            : ar8_weights_for(c.in, c.numel);
+    const long words16 = c.numel * c.in->esize / 16;
+    if (!weights && words16 < c.in->world) return RAD_E_SHAPE;
+    long off[RAD_AR_SYM(MAX_RANKS) + 1];
+    /* under `ts_duplex`, the duplex table where the settled one applies and
+     * its shard pair fits the slot. A function of the message size and the instance, the same on every rank. */
+    if (weights && c.in->shard_wd_ok && RAD_AR_FN(cfg_ar_ts_duplex)(a) != 0 &&
+        2 * RAD_AR_FN(ar_shard_table)(words16, c.in->world, c.in->shard_wd, off) * 16 <= c.in->coded3.plain_bytes)
+        weights = c.in->shard_wd;
+    const long sh_max = RAD_AR_FN(ar_shard_table)(words16, c.in->world, weights, off);
+    if (2 * sh_max * 16 > c.in->slot_bytes) return RAD_E_SCRATCH;
+    const ArInst* in = c.in;
+    traffic_twoshot(c.in, c.numel, weights, kTrTwoShot);
+    if (in->coded3.minimum && in->coded3.eligible(c.numel, weights, in->nb_cap,
+            RAD_AR_FN(geti_or)(a, "overlap", 0) != 0)) {
+        RAD_AR_TRY("ar_coded3", RAD_AR_FN(ar_coded3)(in->peer_scratch, in->peer_flags,
+            in->my_scratch, in->my_flags, in->my_seq, in->slot16, c.inp, c.out, c.numel,
+            in->rank, (long)(uintptr_t)s, c.drain, c.acq, c.pub, weights));
+        return RAD_OK;
+    }
+    /* `ts_pieces` from `ts_pieces_min` elements, by default the instance's
+     * piece floor, as the eight-rank row. */
+    const long ts_floor = RAD_AR_FN(cfg_ar_ts_pieces_min)(a) > 0 ? RAD_AR_FN(cfg_ar_ts_pieces_min)(a) : (long)in->pieces_min;
+    /* below the floor `ts_pieces_low` pieces from `ts_pieces_low_min` elements, one piece under that */
+    const long ts_low = c.numel >= (long)RAD_AR_FN(cfg_ar_ts_pieces_low_min)(a) ? (long)RAD_AR_FN(cfg_ar_ts_pieces_low)(a) : 1L;
+    const long ts_pieces = c.numel >= ts_floor ? (long)RAD_AR_FN(cfg_ar_ts_pieces)(a) : ts_low;
+    if (ts_pieces < 1 || ts_pieces > R4D_AR_TS_MAX_PIECES) return RAD_E_INVAL;
+    static std::once_flag said_floor;
+    std::call_once(said_floor, [&] {
+        std::fprintf(stderr, "[" RAD_AR_TAG "] 3-rank two-shot pieces: %d from %ld elements, below it %d from %ld, else 1\n",
+                     (int)RAD_AR_FN(cfg_ar_ts_pieces)(a), ts_floor,
+                     (int)RAD_AR_FN(cfg_ar_ts_pieces_low)(a), (long)RAD_AR_FN(cfg_ar_ts_pieces_low_min)(a));
+    });
+    /* `ts_fuse` needs a step that both sends and assembles: three pieces or more. */
+    const long ts_fuse = (ts_pieces > 2 && RAD_AR_FN(cfg_ar_ts_fuse)(a) != 0) ? 1L : 0L;
+    /* through the host mailbox every card maps every rank's scratch, so the
+     * reduced shard is written once and read from its owner's scratch. Not over peer access. */
+    const long ts_once = (in->host && RAD_AR_FN(cfg_ar_ts_once)(a) != 0) ? 1L : 0L;
+    RAD_AR_TRY("ar_twoshot_3rank_exact",
+        RAD_AR_FN(ar_twoshot_3rank_exact_wp)(weights, ts_pieces, ts_fuse, ts_once, in->peer_scratch[0],
+                                   in->peer_scratch[1],
+                                   in->peer_flags[0], in->peer_flags[1],
+                                   in->my_scratch, in->my_flags, in->my_seq, in->slot16,
+                                   c.inp, c.out, c.numel, in->dtype, in->rank,
+                                   (long)(uintptr_t)s, c.nblocks, c.nthreads, c.drain, c.acq,
+                                   c.pub));
+    return RAD_OK;
+#else
+    const long words16 = c.numel * c.in->esize / 16;
+@@ end
+@@ find 1
+                                   c.pub));
+    return RAD_OK;
+}
+@@ replace
+                                   c.pub));
+    return RAD_OK;
+#endif
+}
+@@ end

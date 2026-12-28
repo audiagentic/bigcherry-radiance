@@ -17,6 +17,8 @@ extern "C" int64_t bc_rad_attn_prefill_h128_gqa16_b16i8_scratch(const RadArgs*);
 extern "C" int bc_rad_attn_decode_h128_gqa16_b16i8(const RadArgs*, RadStream);
 extern "C" int64_t bc_rad_attn_decode_h128_gqa16_b16i8_scratch(const RadArgs*);
 extern "C" int bc_rad_attn_window_h128_gqa16_b16i8(const RadArgs*, RadStream);
+extern "C" int bc_rad_attn_decode_h128_gqa16w_b16i8(const RadArgs*, RadStream);
+extern "C" int64_t bc_rad_attn_decode_h128_gqa16w_b16i8_scratch(const RadArgs*);
 
 namespace {
 
@@ -67,6 +69,10 @@ const RadConstraint kWindowB16[] = {
     RAD_CGE("window", 1), RAD_CEQ("head_dim", 128), RAD_CEQ("gqa", 16), RAD_CEQ("block_size", 16),
     RAD_CEQ("causal", 1), RAD_CIN("q_dtype", "bf16"), RAD_CIN("kv_dtype", "bf16_i8"),
 };
+const RadConstraint kWindowDecodeB16[] = {
+    RAD_CGE("window", 1), RAD_CEQ("head_dim", 128), RAD_CEQ("gqa", 16), RAD_CEQ("block_size", 16),
+    RAD_CEQ("causal", 1), RAD_CLE("q_len", 16), RAD_CIN("q_dtype", "bf16"), RAD_CIN("kv_dtype", "bf16_i8"),
+};
 const int64_t kSplits[] = {0, 8, 16, 32, 64};
 const RadTunable tAttnSplit[] = {
     {"splits", kSplits, 5, 0, "split-KV segments per sequence. 0 = libr4d's split law"},
@@ -84,6 +90,10 @@ const RadKernelInfo kGlimmer[] = {
      "head_dim 128, 16 queries per KV head, page 16", "bf16 query, bf16_i8 cache, bf16 output",
      RAD_DOMAIN_DEVICE, R4D_PRIO_ATTN_WINDOW, kWindowB16, (int)(sizeof(kWindowB16) / sizeof(kWindowB16[0])), nullptr, 0, nullptr, nullptr, nullptr,
      bc_rad_attn_window_h128_gqa16_b16i8, r4d_rad_attn_window_h128_scratch, nullptr, nullptr, r4d_shape_attn_paged},
+    {"attn_decode_h128_gqa16w_b16i8kv_bc", "attn_paged", "attn", "causal windowed decode and verify on gfx1201",
+     "head_dim 128, 16 queries per KV head, page 16, q_len <= 16", "bf16 query, bf16_i8 cache, bf16 output",
+     RAD_DOMAIN_DEVICE, R4D_PRIO_ATTN_DECODE, kWindowDecodeB16, (int)(sizeof(kWindowDecodeB16) / sizeof(kWindowDecodeB16[0])), tAttnSplit, (int)(sizeof(tAttnSplit) / sizeof(tAttnSplit[0])), nullptr, nullptr, nullptr,
+     bc_rad_attn_decode_h128_gqa16w_b16i8, bc_rad_attn_decode_h128_gqa16w_b16i8_scratch, nullptr, nullptr, r4d_shape_attn_paged},
 };
 constexpr int kGlimmerCount = sizeof(kGlimmer) / sizeof(kGlimmer[0]);
 }  // namespace

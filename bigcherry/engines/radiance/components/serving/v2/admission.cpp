@@ -306,7 +306,9 @@ Status check_engine_plan(const EnginePlan& expected, const EnginePlan& live, std
     // the experts keep this start's floor (the floor, the expert ceiling and each card's expert plane are arithmetic from
     // the owner map, which a changed expert ranking moves, so they are never compared with the plan's), and the statics, experts, staging and resolved KV pool fit what the card can give.
     // How many full-length sessions that KV pool holds is reported by the engine, not required.
-    if (lv.experts < lv.expert_floor)
+    // With no host pool on several cards the common budget may be below the floor: each rank's own final pool is checked
+    // instead, after the split and before any weight is read (rad0011, NCK27).
+    if (lv.experts < lv.expert_floor && !(live.host_pool_mib == 0 && lv.cards.size() > 1))
         return short_of(kAt + ".vram.experts", "admission: expert residency", lv.experts, lv.expert_floor,
                         "the experts the pinned host pool cannot hold");
     const int64_t total = ev.statics + lv.experts + lv.stage + lv.kv_resolved;

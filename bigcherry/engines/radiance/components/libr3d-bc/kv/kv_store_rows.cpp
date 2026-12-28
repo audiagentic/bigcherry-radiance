@@ -1,5 +1,4 @@
-// libr4d's KV-store rows (RCS29 S08e part 3): kv_store_fp8 (E4M3 paged cache), kv_store_page16_b16i8 (the resident packed int8 page-16 store) and
-// qk_norm_rope_gate_kv_store_page16_b16i8 (its fused norm / rope / gate form). The launchers are libr4d's: r4d_rad_kv_store_fp8 and r4d_rad_kv_store_b16i8 come from the
+// Page-16 packed KV stores and their fused norm / rotary / gate form. r4d_rad_kv_store_b16i8 comes from the
 // unit r4d_model_bf16 (private gfx1100 copy), r4d_rad_qk_norm_rope_gate_kv_store directly from r4d_qk_norm_rope_gate.hip,
 // with the named E4M3 packer in the model unit. Constraints, priority (R4D_PRIO_ONLY), strings, operand shapes and the fusion hook of the fused row
 // (r4d_fuse_qk_norm_rope_gate_kv_store, libr4d's own, from r4d_fuse.cpp) are libr4d's, field for field; none has a scratch hook or tunable. The other rows of the two units (the
@@ -12,10 +11,6 @@
 #include "r4d_args.h"
 
 namespace {
-
-const RadConstraint k_kv_store_fp8[] = {
-    RAD_CGE("block_size", 1), RAD_CIN("kv_dtype", "fp8_e4m3"),
-};
 
 const RadConstraint k_kv_store_page16_b16i8[] = {
     RAD_CEQ("head_dim", 256), RAD_CEQ("block_size", 16), RAD_CIN("kv_dtype", "bf16_i8"),
@@ -31,12 +26,6 @@ const RadConstraint k_qk_norm_rope_gate_kv_store_page16_b16i8[] = {
 };
 
 const RadKernelInfo kRows[] = {
-    {"kv_store_fp8_bc", "kv_store", "attn",
-     "scatter k and v into a paged E4M3 cache (GLM-5.3's latent attention), one workgroup a token",
-     "cache exactly [n_blocks, kv_heads, block_size, 2*head_dim]; head_dim a multiple of 4; a negative or out-of-range slot stores nothing",
-     "bf16 k / v, fp8-e4m3 cache, i32 slot mapping, scalar k_scale / v_scale descales",
-     RAD_DOMAIN_DEVICE, R4D_PRIO_ONLY, k_kv_store_fp8, (int)(sizeof(k_kv_store_fp8) / sizeof(k_kv_store_fp8[0])), nullptr, 0, nullptr, nullptr, nullptr,
-     r4d_rad_kv_store_fp8, nullptr, nullptr, nullptr, r4d_shape_kv_store, nullptr, nullptr, 0},
     {"kv_store_page16_b16i8_bc", "kv_store", "attn",
      "Resident packed KV store", "H256/page16", "bf16_i8",
      RAD_DOMAIN_DEVICE, R4D_PRIO_ONLY, k_kv_store_page16_b16i8, (int)(sizeof(k_kv_store_page16_b16i8) / sizeof(k_kv_store_page16_b16i8[0])), nullptr, 0, nullptr, nullptr, nullptr,

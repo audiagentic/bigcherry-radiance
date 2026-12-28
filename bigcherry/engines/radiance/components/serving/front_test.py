@@ -16,6 +16,10 @@ import time
 
 def fake_owner():
     assert "FRONT_TEST_KEY" not in os.environ
+    assert "--keep-cache-dir" in sys.argv
+    disk = Path(sys.argv[sys.argv.index("--keep-cache-disk-dir") + 1])
+    assert disk.parent == Path(sys.argv[sys.argv.index("--work-root") + 1]) / "cache" / "kept"
+    assert disk.is_dir() and disk.stat().st_mode & 0o777 == 0o700
     name = sys.argv[4]
     root = Path(sys.argv[sys.argv.index("--run-dir") + 1])
     port = int(os.environ["FRONT_TEST_PORT"])
@@ -118,7 +122,7 @@ def main(exe, root):
         assert done.returncode and why in done.stderr and "BIGCHERRY_CONFIGS" in done.stderr, done.stderr
     cmd = [exe, "front", "--hold", f"{sys.executable} {__file__} fake", "--run-dir", root,
            "--work-root", root, "--configs", root, "--model-root", root, "--port", str(port),
-           "--api-key-env", "FRONT_TEST_KEY", "--swap-wait", "5s"]
+           "--api-key-env", "FRONT_TEST_KEY", "--swap-wait", "5s", "--keep-cache-overflow", "disk"]
     env = dict(os.environ, FRONT_TEST_PORT=str(child), FRONT_TEST_KEY="secret")
     proc = subprocess.Popen(cmd, env=env, stderr=subprocess.PIPE, text=True)
 

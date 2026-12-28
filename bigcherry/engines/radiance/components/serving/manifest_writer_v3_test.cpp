@@ -172,9 +172,9 @@ int main(int argc, char** argv) {
         })json");
         sv::Options options;
         options.model_root = temporary.path;
-        options.sets = {"memory.host_pool_mib=9216",
-                        "engine.model=" + Json(model.string()).dump(),
-                        "engine.radiance_home=" + Json(runtime_home.string()).dump()};
+        options.decisions = {{"memory.host_pool_mib", 9216},
+                        {"engine.model", model.string()},
+                        {"engine.radiance_home", runtime_home.string()}};
         sv::fixture::use(options, "flashnext-r9700");
         sv::ManifestInputs inputs;
         inputs.resolved = sv::resolve(options, facts);
@@ -380,6 +380,27 @@ int main(int argc, char** argv) {
                 catch (const std::runtime_error&) { refused_over = true; }
                 check(refused_plain && refused_half && refused_over,
                       "a record without, with half of, or beyond its expert-plane facts sized a reservation");
+                {   // NCK27: the host pool is for experts no card keeps; each rank says what its own final pool holds
+                    Json held = rich;
+                    for (auto& row : held["gpu"]) { row["engine_expert_bytes"] = 600; row["engine_expert_resident_bytes"] = 600; }
+                    check(sv::every_rank_holds_its_experts(sv::decode_engine_rank_demand(held, two, "held")),
+                          "ranks that hold all their experts were not seen to");
+                    check(!sv::every_rank_holds_its_experts(sv::decode_engine_rank_demand(rich, two, "older receipt")),
+                          "a receipt without the facts was read as full residency");
+                    Json short_rank = held; short_rank["gpu"][1]["engine_expert_resident_bytes"] = 0;
+                    check(!sv::every_rank_holds_its_experts(sv::decode_engine_rank_demand(short_rank, two, "short rank")),
+                          "one short rank still left no host pool");
+                    Json some = held;
+                    some["gpu"][1].erase("engine_expert_bytes"); some["gpu"][1].erase("engine_expert_resident_bytes");
+                    Json alone = held; alone["gpu"][0].erase("engine_expert_bytes");
+                    Json more = held; more["gpu"][0]["engine_expert_resident_bytes"] = 601;
+                    int refused = 0;
+                    for (const Json& bad : {some, alone, more}) {
+                        try { (void)sv::decode_engine_rank_demand(bad, two, "bad"); }
+                        catch (const std::runtime_error&) { ++refused; }
+                    }
+                    check(refused == 3, "facts on some ranks, half a pair, or more resident than the rank's experts were admitted");
+                }
             }
             check(refused_missing && refused_mismatch && refused_invalid,
                   "an absent, contradictory or unresolved n-gram receipt was admitted");

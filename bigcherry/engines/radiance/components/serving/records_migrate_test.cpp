@@ -56,6 +56,7 @@ int main() {
             {{"moe_native", false}, {"moe_fp16", true}, {"moe_ahalf", false}};
         current["provenance"]["/spec/processes/engine/kernels"] = current["provenance"]["/spec/handoff/telemetry"];
         current["metadata"]["content_digest"] = digest_of(current);
+        require(current["spec"]["handoff"]["placement"]["heat_form"] == "hot-first", "the example's heat form moved");
         Json legacy = current;
         legacy["spec"]["handoff"]["transport"]["gemv_large_rows"] = 32;
         legacy["spec"]["processes"]["helper_common"]["gemv"] = {{"mode", 1}, {"w4h2", true}};
@@ -71,6 +72,17 @@ int main() {
         legacy["spec"]["experiment"]["diagnostics"]["gemv"]["probe_mode"] = 1;
         legacy["provenance"]["/spec/experiment/diagnostics/gemv/probe_mode"] =
             legacy["provenance"]["/spec/handoff/transport/gemv_large_rows"];
+        // older still: the helper's expert split settings, and a heat file named without its form
+        legacy["spec"]["processes"]["helper_common"]["placement"] = {{"balance", false}, {"balance_speeds_milli", Json::array()}};
+        legacy["provenance"]["/spec/processes/helper_common/placement/balance"] =
+            legacy["provenance"]["/spec/handoff/transport/gemv_large_rows"];
+        legacy["spec"]["processes"]["helper_common"]["runtime"]["queue_warm"] = false;
+        for (Json& helper : legacy["spec"]["processes"]["helpers"]) {   // one library, before the ordered list
+            require(helper["plugins"].size() == 1, "the example's helpers load more than one library");
+            helper["plugin_file"] = helper["plugins"][0];
+            helper.erase("plugins");
+        }
+        require(legacy["spec"]["handoff"]["placement"].erase("heat_form") == 1, "the example declares no heat form");
         legacy["spec"]["plan"]["engine_memory"]["cache_key"] = std::string(64, 'a');   // what the old settings made of it
         legacy["metadata"]["content_digest"] = digest_of(legacy);
         const std::string legacy_text = legacy.dump(2) + "\n";

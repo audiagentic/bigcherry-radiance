@@ -27,6 +27,7 @@
 #include "v2/manifest.h"
 #include "v2/p1_producer.h"
 #include "v2/s8_rules.h"
+#include <thread>
 #include <algorithm>
 #include <charconv>
 #include <cerrno>
@@ -69,14 +70,12 @@ std::string no_layout(const std::string& name, const std::vector<fs::path>& give
 
 void usage() {
     std::cout
-        << "bc-serve (RSC01 read-only)\n"
+        << "bc-serve\n"
            "  --detect [--json] [--sys-root DIR]\n"
            "  init [MODEL] --work-root DIR [--model-root DIR] [--configs DIR] [--name NAME] [--list]\n"
            "                     write an editable config for this host's cards from the layouts folder's configs\n"
            "  --schema\n"
-           "  --validate <site.toml> [profile.toml] [--set key=value]\n"
-           "  --explain [--json] [--site FILE] [--profile FILE] [--set key=value]\n"
-           "  explain CONFIG [--json] [--configs DIR] [--site FILE] [--set key=value]\n"
+           "  explain CONFIG [--json] [--configs DIR] [--model-root DIR]\n"
            "  --configs DIR       directories of NAME.yaml configs (repeatable; default BIGCHERRY_CONFIGS; a release\n"
            "                     carries none): a config is one native Radiance YAML with an x-bigcherry\n"
            "                     section; its name selects as layout.name\n"
@@ -85,7 +84,7 @@ void usage() {
            "                      (default for serve/start/quality/explain: live-policy-calibration.toml in --work-root, if present)\n"
            "  records-rekey [--dry-run] CONFIG --work-root DIR --model-root DIR [explain's options]   (once per config, before its model\n"
            "      is moved: key its stored plan by the container, not path and mtime)\n"
-           "  records-migrate --root DIR [--root DIR ...] [--apply]   (convert stored manifests with retired helper settings; dry run unless --apply)\n"
+           "  records-migrate --root DIR [--root DIR ...] [--apply]   (convert stored manifests written in an older form; dry run unless --apply)\n"
            "  calibration-migrate --store FILE [--model-root DIR] [--layouts-from DIR] [--dry-run]   (convert a store to the one row form; backs up first)\n"
            "No process is started by these commands.\n"
            "\n"
@@ -93,10 +92,12 @@ void usage() {
            "  front --run-dir DIR --work-root DIR --model-root DIR [--configs DIR] [--host IPv4] [--port PORT]\n"
            "        [--api-key-env NAME] [--default KEY=CONFIG] [--hold PREFIX] [--allow-power-apply]\n"
            "        [--swap-wait DURATION] [--idle-stop DURATION]   (s, m, h; default listener 127.0.0.1:8080)\n"
-           "  serve CONFIG --run-dir DIR [--configs FILE|DIR] [--site FILE] [--profile FILE] [--model-root "
-           "DIR] "
-           "[--set k=v]\n"
+           "        [--keep-cache ram|disk|off] [--keep-cache-overflow drop|disk] (defaults ram and drop)\n"
+           "  serve CONFIG --run-dir DIR [--configs DIR] [--model-root DIR]\n"
            "         [--engine-binary PATH] [--allow-power-apply]\n"
+           "         [--keep-cache-dir DIR]   keep the RAM cache in DIR over a stop and load it at the next start (not for\n"
+           "                     resumable checkpoints); older files give way when a start needs the memory\n"
+           "         [--keep-cache-disk-dir DIR]   use disk alone or for overflow with --keep-cache-dir\n"
            "         [--lab-experiment FILE]  lab run, foreground serve only: apply FILE's forced placement schedule (as\n"
            "                     for quality) while serving, on a lab-profile plan measured afresh and never stored, with\n"
            "                     no power apply; at stop every step must have committed or the exit is nonzero. Or FILE holds only\n"
@@ -245,7 +246,7 @@ void default_calibration_store(bc::serving::Options& opts, const std::filesystem
 int session_command(const std::string& cmd, int argc, char** argv) {
     namespace ss = bc::serving::session;
     Options opts;
-    fs::path run_dir, engine_binary, native_config, work_root, lab_experiment_file;
+    fs::path run_dir, engine_binary, native_config, work_root, lab_experiment_file, keep_cache_dir, keep_cache_disk_dir;
     std::string config_name;
     std::optional<ss::QualityScore> quality;
     if (cmd == "quality") quality.emplace();
@@ -283,10 +284,6 @@ int session_command(const std::string& cmd, int argc, char** argv) {
             throw std::runtime_error(message);
         } else if (arg == "--sys-root") {
             opts.sys_root = need();
-        } else if (arg == "--site") {
-            opts.site = need();
-        } else if (arg == "--profile") {
-            opts.profile = need();
         } else if (arg == "--configs") {
             opts.configs.emplace_back(need());
         } else if (arg == "--model-root") {
@@ -297,14 +294,16 @@ int session_command(const std::string& cmd, int argc, char** argv) {
             calibration_store = need();
         } else if (arg == "--calibration-records") {
             calibration_records = need();
-        } else if (arg == "--set") {
-            opts.sets.push_back(need());
         } else if (arg == "--native-config") {
             native_config = need();
         } else if (arg == "--kld-ref" && quality && quality->reference.empty()) {
             quality->reference = need();
         } else if (arg == "--kld-out" && quality && quality->output.empty()) {
             quality->output = need();
+        } else if (arg == "--keep-cache-dir" && (cmd == "serve" || cmd == "start") && keep_cache_dir.empty()) {
+            keep_cache_dir = need();
+        } else if (arg == "--keep-cache-disk-dir" && (cmd == "serve" || cmd == "start") && keep_cache_disk_dir.empty()) {
+            keep_cache_disk_dir = need();
         } else if (arg == "--lab-experiment" && (quality || cmd == "serve") && lab_experiment_file.empty()) {
             lab_experiment_file = need();
         } else if (arg == "--kld-record" && quality && quality->reference.empty()) {
@@ -346,7 +345,7 @@ int session_command(const std::string& cmd, int argc, char** argv) {
     if (!lab_experiment_file.empty())
         lab_experiment = bc::serving::read_lab_placement_experiment(lab_experiment_file);
     if (!config_name.empty())
-        opts.sets.push_back("layout.name=" + Json(config_name).dump());
+        opts.decisions.emplace_back("layout.name", config_name);
     run_dir = fs::absolute(run_dir);
     // The engine identity is stored under the work root: a start of an unchanged runtime does not hash it again.
     if (!work_root.empty()) bc::serving::set_engine_identity_store(fs::absolute(work_root));
@@ -365,7 +364,14 @@ int session_command(const std::string& cmd, int argc, char** argv) {
         std::chrono::milliseconds wait = bc::serving::Timing{}.stop_total(0);
         if (const auto r = ss::read_record(run_dir); r && r->contains("stop_wait_s"))
             wait = std::chrono::seconds(r->at("stop_wait_s").get<int64_t>());
-        const auto reply = ss::control(run_dir, "stop", wait);
+        auto reply = ss::control(run_dir, "stop", wait);
+        // RSC66: an owner writing a large kept cache records it, and takes longer than the wait it stated at its start.
+        while (!reply) {
+            const auto r = ss::read_record(run_dir);
+            if (!r || !ss::saving_cache(*r)) break;
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            reply = ss::control(run_dir, "stop", wait);
+        }
         if (!reply) {
             // No owner: nothing is stopped by a recorded PID (it can be reused). A process of the last session
             // that is still the same process (PID and start time) means its owner died without stopping it: not
@@ -468,11 +474,7 @@ int session_command(const std::string& cmd, int argc, char** argv) {
                     "installed release refusal: engine binary differs from verified prefix");
         }
         engine_binary = trusted_engine;
-        if (std::any_of(opts.sets.begin(), opts.sets.end(), [](const std::string& setting) {
-                return setting.starts_with("engine.radiance_home=");
-            }))
-            throw std::runtime_error("installed release refusal: runtime home is bound to verified prefix");
-        opts.sets.push_back("engine.radiance_home=" + Json(home.string()).dump());
+        opts.decisions.emplace_back("engine.radiance_home", home.string());
     }
     if (native_config.empty() &&
         !config_name.empty() && (cmd == "serve" || cmd == "start" || cmd == "calibrate")) {
@@ -597,6 +599,13 @@ int session_command(const std::string& cmd, int argc, char** argv) {
     };
     session.runtime_watch = [guards] { return guards->poll(); };
     session.run_dir = run_dir;
+    if ((!keep_cache_dir.empty() || !keep_cache_disk_dir.empty()) && !lab_serve) {
+        const std::string name = config_name.empty() ? native_config.stem().string() : fs::path(config_name).filename().string();
+        if (!keep_cache_dir.empty())
+            session.keep_cache_file = fs::absolute(keep_cache_dir) / (name + ".kv");
+        if (!keep_cache_disk_dir.empty())
+            session.keep_cache_disk_file = fs::absolute(keep_cache_disk_dir) / (name + ".kv");
+    }
     session.card_sys_root = opts.sys_root;
     session.quality = std::move(quality);
     session.lab_run = lab_serve;
@@ -667,10 +676,6 @@ int explain_command(int argc, char** argv) {
             dry_run = true;
         } else if (arg == "--configs") {
             opts.configs.emplace_back(need());
-        } else if (arg == "--site") {
-            opts.site = need();
-        } else if (arg == "--profile") {
-            opts.profile = need();
         } else if (arg == "--model-root") {
             opts.model_root = need();
         } else if (arg == "--native-config") {
@@ -683,11 +688,6 @@ int explain_command(int argc, char** argv) {
             opts.calibration_cache = need();
         } else if (arg == "--sys-root") {
             opts.sys_root = need();
-        } else if (arg == "--set") {
-            const std::string setting = need();
-            if (setting.starts_with("layout.name="))
-                throw std::runtime_error("explain: named CONFIG cannot be replaced by --set layout.name");
-            opts.sets.push_back(setting);
         } else if (!arg.empty() && arg.front() != '-') {
             if (!name.empty())
                 throw std::runtime_error("explain: exactly one named CONFIG is required");
@@ -698,7 +698,7 @@ int explain_command(int argc, char** argv) {
     }
     if (name.empty())
         throw std::runtime_error("explain: a named CONFIG is required");
-    opts.sets.push_back("layout.name=" + Json(name).dump());
+    opts.decisions.emplace_back("layout.name", name);
     namespace ss = bc::serving::session;
     const fs::path self = fs::read_symlink("/proc/self/exe");
     if (!work_root.empty()) bc::serving::set_engine_identity_store(fs::absolute(work_root));
@@ -709,10 +709,7 @@ int explain_command(int argc, char** argv) {
         if (!engine_binary.empty() && fs::canonical(engine_binary) != fs::canonical(*prefix / "bin/radiance"))
             throw std::runtime_error("installed release refusal: engine binary differs from verified prefix");
         engine_binary = *prefix / "bin/radiance";
-        if (std::any_of(opts.sets.begin(), opts.sets.end(),
-                        [](const std::string& s) { return s.starts_with("engine.radiance_home="); }))
-            throw std::runtime_error("installed release refusal: runtime home is bound to verified prefix");
-        opts.sets.push_back("engine.radiance_home=" + Json((*prefix / "radiance_home").string()).dump());
+        opts.decisions.emplace_back("engine.radiance_home", (*prefix / "radiance_home").string());
     }
     if (rekey) {
         if (native_config.empty())
@@ -733,7 +730,7 @@ int explain_command(int argc, char** argv) {
     } catch (const ss::PlanFailed& error) {
         throw std::runtime_error(std::string("explain: ") + error.what());
     }
-const std::string cache_note = work_root.empty()
+    const std::string cache_note = work_root.empty()
         ? "named-config store: off (no --work-root); every start measures"
         : "named-config store: " + work_root.string();
     // A start puts live heat in its run directory; explain has none, so it shows that default under a stand-in one.
@@ -987,8 +984,8 @@ int main(int argc, char** argv) {
             return 0;
         }
         Options opts;
-        bool detection = false, schema = false, validation = false;
-        bool explanation = false, json = false;
+        bool detection = false, schema = false;
+        bool json = false;
         std::vector<fs::path> positional;
         for (int i = 1; i < argc; ++i) {
             const std::string arg = argv[i];
@@ -1005,26 +1002,10 @@ int main(int argc, char** argv) {
                 detection = true;
             else if (arg == "--schema")
                 schema = true;
-            else if (arg == "--validate")
-                validation = true;
-            else if (arg == "--explain")
-                explanation = true;
             else if (arg == "--json")
                 json = true;
             else if (arg == "--sys-root")
                 opts.sys_root = need_arg("--sys-root");
-            else if (arg == "--site")
-                opts.site = need_arg("--site");
-            else if (arg == "--profile")
-                opts.profile = need_arg("--profile");
-            else if (arg == "--configs")
-                opts.configs.emplace_back(need_arg("--configs"));
-            else if (arg == "--model-root")
-                opts.model_root = need_arg("--model-root");
-            else if (arg == "--calibration")
-                opts.calibration_cache = need_arg("--calibration");
-            else if (arg == "--set")
-                opts.sets.push_back(need_arg("--set"));
             else if (!arg.empty() && arg.front() == '-')
                 throw std::runtime_error("unknown option " + arg);
             else
@@ -1036,7 +1017,7 @@ int main(int argc, char** argv) {
         if (const auto refusal =
                 bc::serving::sdk_refusal("/proc/self/exe", bc::serving::current_sdk_environment()))
             throw std::runtime_error(*refusal);
-        const int modes = int(detection) + int(schema) + int(validation) + int(explanation);
+        const int modes = int(detection) + int(schema);
         if (modes != 1)
             throw std::runtime_error("choose one mode (see --help)");
         if (schema) {
@@ -1045,44 +1026,22 @@ int main(int argc, char** argv) {
             std::cout << bc::serving::json_schema().dump(2) << '\n';
             return 0;
         }
-        if (detection) {
-            if (!positional.empty() || !opts.site.empty() || !opts.profile.empty() || !opts.sets.empty() ||
-                !opts.calibration_cache.empty())
-                throw std::runtime_error("--detect takes only --sys-root and --json");
-            auto facts = bc::serving::detect(opts.sys_root);
-            if (json) {
-                std::cout << facts.dump(2) << '\n';
-            } else {
-                auto host = facts.at("host");
-                std::cout << "host: " << host.at("mem_total_mib") << " MiB RAM, "
-                          << host.at("mem_available_mib") << " MiB available, " << host.at("swap_total_mib")
-                          << " MiB swap, " << host.at("shm_available_mib") << " MiB /dev/shm available, "
-                          << host.at("cpu_count") << " CPUs\n";
-                for (const auto& g : facts.at("gpus"))
-                    std::cout << "HIP " << g.at("hip_ordinal") << "  " << g.at("arch").get<std::string>() << " "
-                              << g.at("bdf").get<std::string>() << "  " << g.at("vram_total_mib")
-                              << " MiB VRAM  " << g.at("current_link_speed").get<std::string>() << " x"
-                              << g.at("current_link_width") << '\n';
-            }
-            return 0;
-        }
-        if (validation) {
-            if (positional.empty() || positional.size() > 2 || !opts.site.empty() || !opts.profile.empty())
-                throw std::runtime_error("--validate expects <site.toml> [profile.toml]");
-            opts.site = positional[0];
-            if (positional.size() == 2)
-                opts.profile = positional[1];
-        } else if (!positional.empty()) {
-            throw std::runtime_error("unexpected file; use --site or --profile");
-        }
-        auto result = bc::serving::resolve(opts, bc::serving::detect(opts.sys_root));
-        if (validation) {
-            std::cout << "valid: " << result.hash << '\n';
+        if (!positional.empty())
+            throw std::runtime_error("--detect takes only --sys-root and --json");
+        auto facts = bc::serving::detect(opts.sys_root);
+        if (json) {
+            std::cout << facts.dump(2) << '\n';
         } else {
-            if (json)
-                std::cout << result.manifest.dump(2) << '\n';
-            else
-                explain(result);
+            auto host = facts.at("host");
+            std::cout << "host: " << host.at("mem_total_mib") << " MiB RAM, "
+                      << host.at("mem_available_mib") << " MiB available, " << host.at("swap_total_mib")
+                      << " MiB swap, " << host.at("shm_available_mib") << " MiB /dev/shm available, "
+                      << host.at("cpu_count") << " CPUs\n";
+            for (const auto& g : facts.at("gpus"))
+                std::cout << "HIP " << g.at("hip_ordinal") << "  " << g.at("arch").get<std::string>() << " "
+                          << g.at("bdf").get<std::string>() << "  " << g.at("vram_total_mib")
+                          << " MiB VRAM  " << g.at("current_link_speed").get<std::string>() << " x"
+                          << g.at("current_link_width") << '\n';
         }
         return 0;
     } catch (const std::exception& error) {

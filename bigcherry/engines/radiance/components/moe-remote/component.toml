@@ -230,8 +230,8 @@ manifest = "/spec/processes/helper_common/cpu/affinity"
 # Names crossing the Radiance build/runtime boundary. The core coupling gate
 # checks literals and source inventory; RUM02-07 own the eventual migration.
 [coupling]
-upstream-headers = ["rad_abi.h", "rad_abi_layout.h", "rad_block_moe_q.h", "rad_build.h", "rad_core.h", "rad_device.h", "rad_encoding.h", "rad_format.h", "rad_linear.h"]
-upstream-files = ["abi/rad_abi.h", "arch/common/rad_block_moe_q.h", "core/build/rad_build.h", "core/rad_core.h", "arch/common/rad_linear.h", "abi/rad_abi_layout.h", "abi/rad_device.h", "abi/rad_encoding.h", "abi/rad_format.h", "libr4d/CMakeLists.txt", "libr4d/r4d_fwht.h", "libr4d/r4d_q8.h"]
+upstream-headers = ["rad_abi.h", "rad_abi_layout.h", "rad_block_moe_q.h", "rad_build.h", "rad_core.h", "rad_device.h", "rad_encoding.h", "rad_format.h", "rad_internal.h", "rad_linear.h"]
+upstream-files = ["abi/rad_abi.h", "arch/common/rad_block_moe_q.h", "core/build/rad_build.h", "core/rad_core.h", "core/rad_internal.h", "core/plugin/registry.h", "core/runtime/ctx.h", "arch/common/rad_linear.h", "abi/rad_abi_layout.h", "abi/rad_device.h", "abi/rad_encoding.h", "abi/rad_format.h", "libr4d/CMakeLists.txt", "libr4d/r4d_fwht.h", "libr4d/r4d_q8.h"]
 upstream-source-globs = []
 patch-provided-files = []
 protocol-flags = ["--role", "--settings-fd"]

@@ -37,6 +37,8 @@ void bc_plan_memory_note(rad::Config& cfg, const std::vector<rad::VramFacts>& fa
 void bc_plan_memory_helper_cap(int64_t bytes);
 /* Publish rank demand only after the rank split, before configuring pools. */
 void bc_plan_memory_note_ranks(const std::vector<rad::Config>& rank_cfg, const std::vector<int>& actual_rank_devices);
+/* The tokens the final per-rank split caches (0: not known); the rank receipt carries them. */
+void bc_plan_memory_note_cache(int64_t tokens);
 
 /* After plan(): with --plan-memory, writes the plan and exits (status 0, or 2 when nothing was recorded or FILE cannot be
  * written). Otherwise returns 0 and start-up goes on. */

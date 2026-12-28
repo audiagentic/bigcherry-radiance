@@ -669,8 +669,7 @@ void test_native_installed_start_gate() {
     // package intentionally has no named configs, so resolution refuses
     // with a named-config error after the installed-prefix gate.
     const int valid = run_cli(serve,
-                              {"serve", "qwen27b-tp3-long-q8", "--run-dir", run.string(), "--site",
-                               (d.path / "missing-site.toml").string()},
+                              {"serve", "qwen27b-tp3-long-q8", "--run-dir", run.string()},
                               log);
     check(valid != 0 && read_file(log).find("release refusal") == std::string::npos &&
               read_file(log).find("sdk-check") == std::string::npos,
@@ -680,11 +679,13 @@ void test_native_installed_start_gate() {
     // or source plugins from an unverified runtime home.
     for (const std::vector<std::string> bypass :
          {std::vector<std::string>{"--engine-binary", "/bin/true"},
-          std::vector<std::string>{"--set", "engine.radiance_home=\"/tmp/not-the-install\""}}) {
+          std::vector<std::string>{"--set", "engine.radiance_home=/tmp/other"},
+          std::vector<std::string>{"--site", "site.toml"}, std::vector<std::string>{"--profile", "profile.toml"}}) {
         std::vector<std::string> args = {"serve", "qwen27b-tp3-long-q8", "--run-dir", run.string()};
         args.insert(args.end(), bypass.begin(), bypass.end());
         const int rc = run_cli(serve, args, log);
-        check(rc != 0 && read_file(log).find("installed release refusal") != std::string::npos,
+        const auto reason = bypass.front() == "--engine-binary" ? "installed release refusal" : bypass.front();
+        check(rc != 0 && read_file(log).find(reason) != std::string::npos,
               "installed release allowed substituting a different runtime: " + read_file(log));
     }
 

@@ -83,7 +83,7 @@ Json config_as_layout(const Json& c, const fs::path& model_root, const fs::path&
         if (c.contains(t) && !c.at(t).empty()) settings[t] = c.at(t);
     // @layouts/heat/... is a config-only reference to the runtime data
     // sibling of prefix/configs. Resolve it from the defining config's file,
-    // not the caller's cwd; a site/profile/--set may still override the seed.
+    // not the caller's cwd.
     if (settings.contains("handoff") && settings.at("handoff").contains("heat") &&
         settings.at("handoff").at("heat").is_string()) {
         const std::string seed = settings.at("handoff").at("heat").get<std::string>();
@@ -101,7 +101,7 @@ Json config_as_layout(const Json& c, const fs::path& model_root, const fs::path&
                 (fs::absolute(heat_source).parent_path().parent_path() / rel).lexically_normal().string();
         }
     }
-    // The model is the config's lowest setting (engine.model; a site, profile or --set still wins). A relative path is
+    // The model is the layout's engine.model. A relative path is
     // under the model root; without one the config cannot be served, which the resolver says when it is selected.
     const fs::path model = c.at("model").get<std::string>();
     if (model.is_absolute()) settings["engine"]["model"] = model.string();

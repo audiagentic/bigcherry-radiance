@@ -338,6 +338,7 @@ int main(int argc, char** argv) {
                 for (const auto& [key, value] : given.items())
                     if (key != "port") m[key] = value;   // the port is the file's
             }
+            m["kept_path"] = admission.at("host").value("prefix_cache_save", std::string());
         }
     } else if (!settings_fd_text.empty()) {
         // A helper started by the owner: its typed settings arrive as one sealed descriptor, never a manifest.
@@ -524,6 +525,12 @@ int main(int argc, char** argv) {
             for (measure_no = 1; std::getline(seen, line);) ++measure_no;
             std::ofstream(log, std::ios::app) << "measure " << measure_no << '\n';
         }
+        // A measuring engine whose budget does not take a zero host pool (NCK27).
+        if (std::getenv("TEST_FAKE_REFUSE_ZERO_POOL") && m.value("host_pool_mib", 9216) == 0) {
+            std::printf("E host memory plan refused (fake: no host pool)\n");
+            std::fflush(stdout);
+            return 4;
+        }
         if (fake_env("TEST_FAKE_FAIL_NTH_MEASURE", 0) == measure_no) {
             std::printf("fake measuring engine refused measure %lld\n", static_cast<long long>(measure_no));
             std::fflush(stdout);
@@ -590,6 +597,9 @@ int main(int argc, char** argv) {
                       {"resident_other_bytes", resident_other_bytes}};
         if (requested_ngram == "auto")
             ranks["ngram_placement"] = ngram;
+        // The final split's cache tokens (NCK27), when a case asks.
+        if (std::getenv("TEST_FAKE_CACHE_TOKENS"))
+            ranks["cache_tokens"] = fake_env("TEST_FAKE_CACHE_TOKENS", 0);
         // As the engine does for a config that states no max-model-len: the length it decided.
         if (std::getenv("TEST_FAKE_CONTEXT_TOKENS"))
             ranks["context_tokens"] = fake_env("TEST_FAKE_CONTEXT_TOKENS", 0);
@@ -609,6 +619,9 @@ int main(int argc, char** argv) {
                 rank["expert_plane_bytes"] = room;
                 rank["expert_unit_bytes"] = fake_env("TEST_FAKE_EXPERT_UNIT", 0);
             }
+            // Each rank's own final pool holds all of its experts (NCK27).
+            if (std::getenv("TEST_FAKE_HELD_EXPERTS"))
+                rank["engine_expert_bytes"] = rank["engine_expert_resident_bytes"] = 1;
             for (const auto& bdf : cards) {
                 rank["bdf"] = bdf;
                 ranks["gpu"].push_back(rank);
@@ -620,6 +633,9 @@ int main(int argc, char** argv) {
                     static_cast<long long>(engine_resident_mib));
         return 0;
     }
+    // RSC38: the file this serving start was handed for its kept RAM cache (never consumed here).
+    if (m.contains("keep_dump") && m.contains("kept_path"))
+        std::ofstream(m.at("keep_dump").get<std::string>()) << m.at("kept_path").get<std::string>();
     if (m.contains("stderr_at_start")) std::fputs(m.at("stderr_at_start").get<std::string>().c_str(), stderr);
     if (m.contains("exit_at_start")) return m.at("exit_at_start").get<int>();
     std::signal(SIGINT, m.value("ignore_sigint", false) ? SIG_IGN : on_stop);
@@ -698,11 +714,25 @@ int main(int argc, char** argv) {
                                                       "' is served here (serving: " + served_model + ")"}}}}).dump());
             } else
             reply(fd, 200, json({{"choices", json::array({{{"text", answer}}})}}).dump());
+        } else if (req.rfind("POST /admin/prefix-cache/save", 0) == 0 && m.contains("save_ms")) {
+            // RSC66: the on-demand save of the kept file, written as the engine writes it (.tmp, then renamed).
+            const std::string kept = m.value("kept_path", std::string());
+            std::ofstream(kept + ".tmp") << "saved";
+            std::this_thread::sleep_for(std::chrono::milliseconds(m.at("save_ms").get<int>()));
+            std::rename((kept + ".tmp").c_str(), kept.c_str());
+            reply(fd, 200, "{}");
+        } else if (req.rfind("POST /admin/prefix-cache/save", 0) == 0 && m.value("save_never", false)) {
+            while (!g_stop) std::this_thread::sleep_for(std::chrono::milliseconds(20));   // writes nothing
         } else {
             reply(fd, 404, "{}");
         }
         ::close(fd);
     }
     std::printf("fake engine: stopping\n");
+    // The shutdown's own save: the file is written only when the engine was given the time.
+    if (m.contains("stop_ms")) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(m.at("stop_ms").get<int>()));
+        std::ofstream(m.at("stop_marker").get<std::string>()) << "done";
+    }
     return 0;
 }

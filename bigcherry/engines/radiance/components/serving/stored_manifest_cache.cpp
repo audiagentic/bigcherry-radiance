@@ -180,8 +180,7 @@ Json static_key_inputs(const StaticResolutionInputs& in) {
     // One projection for BOTH the new writer and stored replay. The owner
     // supplies original resolved operator/config/variant values; S8's derived
     // host pool/KV and the per-start POSIX transport never enter static
-    // identity. Explicit CLI memory overrides remain in operator_sets, and
-    // changed site/config bytes remain in file_digests.
+    // identity. Changed configuration bytes remain in file_digests.
     Json static_values = in.effective_values;
     for (const auto& [key, fallback] : in.defaults.items()) {
         const size_t dot = key.find('.');
@@ -213,7 +212,6 @@ Json static_key_inputs(const StaticResolutionInputs& in) {
     }
     Json inputs = {{"version", 4},
                    {"effective_values", std::move(static_values)},
-                   {"operator_sets", in.operator_sets},
                    {"ordered_devices", in.ordered_devices},
                    {"model_artifact", in.model_digest},
                    {"power_profile", in.power_profile},

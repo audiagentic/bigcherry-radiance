@@ -1,8 +1,8 @@
 #include "rad_abi.h"
 #include <cstring>
-#include "r4d_args.h"
+#include "exchange.h"
 #include "ar_tunables.h"
-// RCS29 collectives: the all-reduce units' launch configuration, libr4d's r4d_cfg_ar and the ts_* readers (r4d_rows.cpp), over the same tAr table (ar_tunables.h). Same resolution
+// RCS29 collectives: the all-reduce units' launch configuration, libr4d's r4d_cfg_ar and ts_min reader (r4d_rows.cpp) and the readers of our ts_* axes, over the tAr table of ar_tunables.h. Same resolution
 // as there (tune_i): a parameter the caller supplies (the core's tuned point, RADIANCE_TUNE, rad-kbench) wins; an absent one takes the table's default. Four-rank collectives
 // of every size take drain 1 (a full system fence before the flag), as libr4d's. Pinned against r4d_rows.cpp by
 // tools/tests/release/test_collective_rows_in_libexchange.py. Removal: RUM42 step 3.

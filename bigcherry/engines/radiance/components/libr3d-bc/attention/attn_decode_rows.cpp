@@ -1,6 +1,6 @@
 // H256 GQA6 packed page-16 prefill and decode, plus H128 GQA4 FP8 decode.
 // The private r4d_attn_paged_h256_gqa6 unit omits launchers for four unregistered geometries.
-// Except for the native H256 GQA6 decode launch and scratch, descriptors match libr4d after macro expansion
+// Except for the native H256 GQA6 launch and scratch callbacks, descriptors match libr4d after macro expansion
 // (strings, constraints, priority, tunable, launch, scratch, operand shape, capabilities); tAttnSplit is the shared table of attn_tunables.h. Concurrent 1 is libr4d's answer
 // (no stateful prefix matches); chain 2 for the rows libr4d's kChained and the KV registry's BC_KV_CHAIN (bc_kv_rows.h) name, 0 otherwise.
 // tools/tests/release/test_attn_decode_rows_in_libr3d_bc.py compares this table and the answers with libr4d's, field by field.
@@ -11,6 +11,9 @@
 
 extern "C" int64_t bc_packed_decode_g6_scratch(const RadArgs*);
 extern "C" int bc_packed_decode_g6(const RadArgs*, RadStream);
+
+extern "C" int64_t bc_packed_prefill_g6_scratch(const RadArgs*);
+extern "C" int bc_packed_prefill_g6(const RadArgs*, RadStream);
 
 namespace {
 
@@ -36,7 +39,7 @@ const RadKernelInfo kRows[] = {
      "H256/GQA6/page16",
      "bf16_i8",
      RAD_DOMAIN_DEVICE, R4D_PRIO_ATTN_PREFILL, k_attn_prefill_h256_gqa6_b16i8, (int)(sizeof(k_attn_prefill_h256_gqa6_b16i8) / sizeof(k_attn_prefill_h256_gqa6_b16i8[0])), nullptr, 0, nullptr, nullptr, nullptr,
-     r4d_rad_attn_prefill_h256_gqa6_page16_b16i8, r4d_rad_attn_prefill_h256_gqa6_page16_b16i8_scratch, nullptr, nullptr, r4d_shape_attn_paged, nullptr, nullptr, RAD_KERNEL_CAP_DYNAMIC_PREFILL_SPLIT},
+     bc_packed_prefill_g6, bc_packed_prefill_g6_scratch, nullptr, nullptr, r4d_shape_attn_paged, nullptr, nullptr, RAD_KERNEL_CAP_DYNAMIC_PREFILL_SPLIT},
     {"attn_decode_h256_gqa6_b16i8_bc", "attn_paged", "attn",
      "Resident packed KV decode attention",
      "H256/GQA6/page16",

@@ -1,7 +1,10 @@
+#include "callback_boundary.h"
 #include "front.h"
 #include "front_catalog.h"
+#include "keep_disk.h"
 #include "session_control.h"
 #include "session_limits.h"
+#include "sha256.h"
 
 #include <httplib.h>
 #include <arpa/inet.h>
@@ -51,7 +54,7 @@ struct Options {
     std::map<std::string, std::string> defaults;
     std::string host = "127.0.0.1", key_env;
     int port = 8080;
-    bool power = false;
+    bool power = false, keep = true, disk = false, overflow = false;
     std::chrono::milliseconds wait = Timing{}.health_timeout, idle{};
 
     Options(int argc, char** argv) {
@@ -69,6 +72,16 @@ struct Options {
             else if (arg == "--model-root") root = fs::absolute(v);
             else if (arg == "--configs") dirs.push_back(fs::absolute(v));
             else if (arg == "--swap-wait") wait = duration(v);
+            else if (arg == "--keep-cache") {
+                if (v != "ram" && v != "disk" && v != "off")
+                    throw std::invalid_argument("front: --keep-cache is ram, disk or off");
+                keep = v == "ram";
+                disk = v == "disk";
+            } else if (arg == "--keep-cache-overflow") {
+                if (v != "disk" && v != "drop")
+                    throw std::invalid_argument("front: --keep-cache-overflow is disk or drop");
+                overflow = v == "disk";
+            }
             else if (arg == "--idle-stop") idle = duration(v);
             else if (arg == "--hold") {
                 std::istringstream words(v);
@@ -80,9 +93,19 @@ struct Options {
                     throw std::invalid_argument("front: expected unique model=config");
             } else throw std::invalid_argument("front: unknown option " + arg);
         }
+        if (overflow && !keep) throw std::invalid_argument("front: disk overflow requires --keep-cache ram");
         if (run.empty() || work.empty() || !fs::is_directory(root))
             throw std::invalid_argument("front: need --run-dir, --work-root and --model-root");
     }
+
+    // RSC38: where the models keep their RAM cache over a swap. In shared memory, one folder a front run folder, so
+    // two fronts never read each other's files.
+    fs::path kept() const {
+        return fs::path("/dev/shm") /
+               ("bc-front-" + std::to_string(getuid()) + "-" + sha256_hex(run.string()).substr(0, 16));
+    }
+
+    fs::path disk_folder() const { return work / "cache" / "kept" / kept().filename(); }
 
     Access access() const {
         in_addr addr{};
@@ -108,11 +131,20 @@ struct Descriptor {
     ~Descriptor() { close(fd); }
 };
 
+// Whether the client has left. A check that throws counts as a departure.
+struct Client {
+    callback::Guarded<bool()> closed;
+    bool gone() const {
+        const auto answer = closed.invoke("front.client");
+        return !answer || answer.value();
+    }
+};
+
 struct Ticket {
     std::condition_variable changed;
     bool admitted = false;
     std::string error;
-    std::function<bool()> disconnected;
+    Client client;
     httplib::Client engine;
     explicit Ticket(int port) : engine("127.0.0.1", port) {}
 };
@@ -178,9 +210,9 @@ class Front {
     }
 
     void relay(const Route& route, const std::string& path, const std::string& body,
-               const std::function<bool()>& disconnected, httplib::Response* res, httplib::DataSink* sink) {
+               const Client& client, httplib::Response* res, httplib::DataSink* sink) {
         Ticket ticket(route.port);
-        ticket.disconnected = disconnected;
+        ticket.client = client;
         std::unique_lock lock(mutex);
         const Id id = ++serial;
         jobs.emplace(id, &ticket);
@@ -202,7 +234,7 @@ class Front {
                     apply(queue.dispatch(Clock::now()));
                     if (ticket.admitted || !ticket.error.empty()) break;
                     guard.unlock();
-                    if (disconnected() || (sink && !sink->write(": waiting\n\n", 11))) return;
+                    if (client.gone() || (sink && !sink->write(": waiting\n\n", 11))) return;
                     guard.lock();
                 }
             }
@@ -212,7 +244,7 @@ class Front {
                 return fail(why);
             }
         }
-        if (disconnected()) return;
+        if (client.gone()) return;
         httplib::Request request;
         request.method = "POST";
         request.path = path;
@@ -234,7 +266,7 @@ class Front {
                     upstream_error.append(data, std::min(size, limit - upstream_error.size()));
                     return upstream_error.size() < limit;
                 }
-                return !disconnected() && sink->write(data, size);
+                return !client.gone() && sink->write(data, size);
             };
         }
         {
@@ -302,11 +334,11 @@ class Front {
             if (!d.route) return error(res, d.status, "unknown or ambiguous model: " + Json(d.names).dump());
             doc["model"] = d.route->model;
             if (!doc.value("stream", false))
-                return relay(*d.route, req.path, doc.dump(), req.is_connection_closed, &res, nullptr);
+                return relay(*d.route, req.path, doc.dump(), Client{req.is_connection_closed}, &res, nullptr);
             res.set_chunked_content_provider("text/event-stream",
-                [this, route = *d.route, path = req.path, body = doc.dump(), closed = req.is_connection_closed]
+                [this, route = *d.route, path = req.path, body = doc.dump(), client = Client{req.is_connection_closed}]
                 (size_t, httplib::DataSink& sink) {
-                    relay(route, path, body, closed, nullptr, &sink);
+                    relay(route, path, body, client, nullptr, &sink);
                     sink.done();
                     return true;
                 });
@@ -327,6 +359,9 @@ class Front {
                                    "--work-root", opt.work, "--model-root", opt.root});
         for (const auto& dir : opt.dirs) words.insert(words.end(), {"--configs", dir.string()});
         if (opt.power) words.push_back("--allow-power-apply");
+        if (opt.disk || opt.overflow)
+            words.insert(words.end(), {"--keep-cache-disk-dir", opt.disk_folder().string()});
+        if (opt.keep) words.insert(words.end(), {"--keep-cache-dir", opt.kept().string()});
         std::vector<char*> argv;
         for (auto& w : words) argv.push_back(w.data());
         argv.push_back(nullptr);
@@ -421,6 +456,7 @@ public:
         if (flock(lockfd.fd, LOCK_EX | LOCK_NB)) throw std::runtime_error("front already running");
         if (session::control(opt.run, "status", 2s))
             throw std::runtime_error("front: session already running, run bc-serve stop --run-dir " + opt.run.string());
+        keep::prepare(opt.kept(), opt.disk_folder(), opt.keep, opt.disk || opt.overflow);
         Descriptor changes(inotify_init1(IN_CLOEXEC | IN_NONBLOCK));
         if (inotify_add_watch(changes.fd, opt.run.c_str(), IN_MOVED_TO) < 0)
             throw std::runtime_error("front: cannot watch run directory");
@@ -468,7 +504,7 @@ public:
                     if (!ticket->admitted) continue;
                     // httplib clears an earlier stop when send starts. Cover
                     // cancellation between the final check and the actual send.
-                    if (ticket->error.empty() && ticket->disconnected()) ticket->error = "client disconnected";
+                    if (ticket->error.empty() && ticket->client.gone()) ticket->error = "client disconnected";
                     if (!ticket->error.empty()) ticket->engine.stop();
                     next = std::min(next, Clock::now() + 2s);
                 }

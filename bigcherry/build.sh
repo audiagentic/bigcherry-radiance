@@ -2,14 +2,14 @@
 set -euo pipefail
 usage() {
     echo "Usage: $0 --rocm DIR --out DIR [--targets LIST]   (a semicolon list; default: all, see below)" >&2
-    echo "Default targets: gfx1201" >&2
+    echo "Default targets: gfx1201;gfx12-generic;gfx11-generic;gfx1100;gfx1150;gfx1151;gfx1152;gfx10-3-generic;gfx1030;gfx906;gfx908" >&2
     exit 2
 }
 bc=$(cd -- "$(dirname -- "$0")" && pwd -P)
 src=$(dirname -- "$bc")
 rocm=
 out=
-targets='gfx1201'
+targets='gfx1201;gfx12-generic;gfx11-generic;gfx1100;gfx1150;gfx1151;gfx1152;gfx10-3-generic;gfx1030;gfx906;gfx908'
 while (($#)); do
     [[ -n ${2:-} ]] || usage
     case "$1" in
@@ -60,6 +60,7 @@ engine=(-DRAD_GPU_TARGETS="$targets" -DCMAKE_BUILD_TYPE=Release -DRAD_BUILD_TEST
     -DBC_SERVING_V2_CMAKE="$bc/"engines/radiance/components/serving/bc_serving_v2.cmake
     -DCMAKE_PROJECT_radiance_INCLUDE="$bc/"engines/radiance/components/moe-remote/native_build.cmake
 )
+rm -f -- "$out/$home/"kernels/libr3d.so "$out/$home/"kernels/libr2d.so "$out/$home/"kernels/libgeneric_gfx1030.so
 cmake -S "$src" -B "$out" "${common[@]}" "${engine[@]}"
 cmake --build "$out" --target all
 cmake --install "$out" --prefix "$prefix"
@@ -98,8 +99,8 @@ options=("-DCMAKE_PREFIX_PATH=$prefix"
 )
 cmake -S "$bc/"engines/radiance/components/libr2d -B "$dir" "${common[@]}" "${options[@]}"
 cmake --build "$dir"
-stage "$dir" kernels/libr2d.so
-stage "$dir" kernels/libgeneric_gfx1030.so
+stage "$dir" kernels/libr2d.so keep
+stage "$dir" kernels/libgeneric_gfx1030.so keep
 dir="$out/components/"libr3d-bc
 options=("-DCMAKE_PREFIX_PATH=$prefix"
     -DRADIANCE_SRC="$src"
@@ -121,7 +122,7 @@ options=("-DCMAKE_PREFIX_PATH=$prefix"
 )
 cmake -S "$bc/"engines/radiance/components/libr3d -B "$dir" "${common[@]}" "${options[@]}"
 cmake --build "$dir"
-stage "$dir" kernels/libr3d.so
+stage "$dir" kernels/libr3d.so keep
 dir="$out/components/"serving
 options=("-DCMAKE_PREFIX_PATH=$prefix"
     -DRADIANCE_SRC="$src"

@@ -108,7 +108,7 @@ bool drop_unconsumed_histogram(nlohmann::json& spec, nlohmann::json& derived_pro
 
 /* One manifest-writing step of a native start, as the owner runs it in-process. */
 struct NativeWriterRequest {
-    Options options;                      // the resolver options (site, profile, --set list, calibration cache, run dir, ...)
+    Options options;                      // the resolver options (layout, calibration cache, run dir, ...)
     InspectedConfig inspected;            // the config as the inspector parsed it from the same sealed YAML bytes
     std::optional<NativeConfigSnapshot> snapshot;   // required
     NativeEngineSettings settings{};        // the matched parser's engine settings
@@ -134,6 +134,7 @@ struct NativeWriterRequest {
     uint64_t engine_resident_units = 0;   // spec.handoff.placement.engine_resident_units (RUM36); 0 = left out
     std::optional<int64_t> host_pool_limit_mib;
     bool allow_pool_retry = false;
+    bool ordinary_host_pool = false;  // a zero pool failed in this start: leave the all-resident fact out (NCK27)
     bool want_s8_replay_evidence = false; // measured only: also return the exact P1/P2 record S8 consumed
 };
 
@@ -166,5 +167,9 @@ void write_manifest_file(const std::filesystem::path& path, const std::string& t
 /* A fresh UUID v4 (the kernel's), and the SHA-256 of a file's bytes. */
 std::string new_instance_id();
 std::string file_sha256(const std::filesystem::path& file);
+
+// The calibrated checkpoint policy of this config is "resumable": its RAM cache is never saved to a file, as the save can
+// outlast the stop grace (RSC38 keeps nothing for it over a swap).
+bool calibrated_resumable_checkpoints(const Resolved& r, const std::filesystem::path& calibration_cache);
 
 }  // namespace bc::serving

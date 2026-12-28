@@ -14,11 +14,15 @@ An empty batch cancels only its unused tail reservation; a rejected cancel
 faults the ledger and stops the step loop (RAD_E_STATE). A promoted batch
 inherits its admission.
 
-The existing rank barrier publishes the issued ticket. Each rank installs
-that value on its Ctx; Ctx explicitly passes it to
-bc_moe_remote_before_pass before every run_pass (no thread-local storage). The ordered device setter
-remains outside tape capture. Trunk and MTP/history/draft passes share the
-parent's immutable ticket.
+The rank barrier publishes the immutable ticket for the parent. Each rank
+arms the ticket on its compute stream immediately before entering the model
+step. Encoder passes and sampler-only releases skip this call. Multimodal
+text prefill still needs a ticket. A failed call skips the model step and
+reports a ticket error. The setter remains outside tape capture.
+
+Weight stagers and residency sync update weight state. KV streaming can
+clear cache maps on the same stream. None of those operations uses the
+ticket cell, completion slot or mailbox. Burst end follows the stream drain.
 
 A parent retires in admission order only after all three predicates hold:
 

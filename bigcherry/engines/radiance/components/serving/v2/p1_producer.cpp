@@ -165,6 +165,10 @@ json produce_p1(const bc::serving::ManifestInputs& manifest_inputs, const json& 
   native.unowned_expert_resident_bytes = unowned_bytes - unowned_experts_beyond_vram(
       native.engine_plan, unowned_bytes, static_cast<int64_t>(native.engine_plan.vram.cards.size()),
       integral(request.at("kv_backing_floor_ppm"), "kv_backing_floor_ppm"));
+  // NCK27: the plan's one expert budget is what every rank would get alike. A rank's final pool can be larger (uneven
+  // ranks); when the engine reports that each holds all of its experts, none is left for the host pool.
+  if (engine_only && routed && every_rank_holds_its_experts(ranks))
+    native.unowned_expert_resident_bytes = unowned_bytes;
   namespace fp = r3::worker_footprint;
   const fp::Shape shape{model.layers, model.experts, model.hidden, model.intermediate,
                         cs.top_k, r3::moe_shm::kActGroup};

@@ -57,7 +57,7 @@ struct S8HelperRoom {
   int64_t owned_experts = 0; // actual owner-map set, never inferred by Python
 };
 
-// A setting's value when no calibration record applies, and where it came from (site.toml, layouts.toml, a seed).
+// A setting's value when no calibration record applies, and where it came from (a layout or a seed).
 struct S8Setting {
   int64_t value = 0;
   std::string source;
@@ -129,6 +129,10 @@ Result<int64_t> host_pool_room_mib(const MeasuredResourceInputs &r, int64_t rank
 // unowned_experts_beyond_vram) needs none: 0. A pool derived from the embedding, staging and margin there would be filled with experts the card could hold.
 std::optional<int64_t> derived_host_pool_mib(const MeasuredResourceInputs &inputs, int64_t engine_ranks);
 
+// Whether the measured inputs prove that the cards keep every expert the engine owns (no helpers). The one proof that
+// chooses a zero host pool, and that lets a plan's common expert budget be below its floor with that pool (NCK27).
+bool every_expert_resident(const MeasuredResourceInputs &inputs);
+
 // The measuring manifest declares a host-KV budget; S8 writes the actual
 // measured retained-token tier, which may be smaller. The pool and reserve
 // remain exact. Never silently expand host KV beyond its admitted budget.
@@ -140,6 +144,12 @@ Status require_measured_host_tiers(const HostResources &admitted,
 Status require_measured_host_room(const HostResources &host, int64_t engine_ranks,
                                   int64_t checkpoint_slot_bytes, const MeasuredResourceInputs &inputs,
                                   uint64_t helper_resident_mib);
+
+// The host bytes that check holds against the room (RSC38 counts them when it decides what to keep over a swap);
+// nullopt for inputs the check calls invalid.
+std::optional<int64_t> measured_host_demand(const HostResources &host, int64_t engine_ranks,
+                                            int64_t checkpoint_slot_bytes, const MeasuredResourceInputs &inputs,
+                                            uint64_t helper_resident_mib);
 
 // Reusable engine VRAM admission: no hidden tolerance (including the observed
 // 2026-11 R9700 1,036,288-byte shortfall).

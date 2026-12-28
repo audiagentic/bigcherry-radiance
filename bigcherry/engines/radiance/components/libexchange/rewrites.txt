@@ -1,1 +1,4 @@
+# shared-native: exchange
+# also-source: ../kernelcommon/rad_ar_entry.h
+# gfx11 has no s_wait_storecnt.
 asm volatile("s_wait_storecnt 0x0" ::: "memory") ==> asm volatile("s_waitcnt_vscnt null, 0x0" ::: "memory")

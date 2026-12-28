@@ -1,6 +1,7 @@
 #include "session.h"
 #include "effective.h"
 #include "effective_features.h"
+#include "keep_disk.h"
 #include "learned_placement.h"
 #include "power_transaction.h"
 
@@ -53,6 +54,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <future>
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -1001,6 +1003,15 @@ std::optional<uint64_t> start_time(pid_t pid) {
     return p->start;
 }
 
+bool saving_cache(const Json& record) {
+    const auto state = record.value("state", std::string());
+    const pid_t owner = record.value("owner_pid", 0);
+    if (state == "stopped" || state == "failed" || owner <= 0 || ::kill(owner, 0) != 0) return false;
+    for (const auto& event : record.value("events", Json::array()))
+        if (event.value("kind", std::string()) == "saving_cache") return true;
+    return false;
+}
+
 std::vector<Json> alive_recorded(const Json& record) {
     std::vector<Json> alive;
     for (const auto& p : record.value("processes", Json::array())) {
@@ -1407,7 +1418,11 @@ class Owner {
                 record_["handoff_shm"] = name; // journal name even if the planner fails after helpers start
                 event("segment_selected");
             };
+            // RSC38: size the start as if the kept files were free memory; the ones in its way go before an engine.
+            hooks.make_room = [this](const v2::Manifest& draft, const fs::path& sys_root) { room_for_measuring(draft, sys_root); };
+            kept_credit_.emplace(keep::total(kept_files()));
             plan_ = s_.plan.require("session.plan", s_.run_dir, hooks);
+            kept_credit_.reset();
             if (s_.power_hook.begin_manifest && !power_admitted_)
                 throw PlanFailed("planner returned without DURABLE authenticated pre-measure power admission");
             if (s_.power_hook.verify_serving)
@@ -1570,7 +1585,14 @@ class Owner {
                 }
                 recorder_ready_ = true;
                 record_["recorder"] = recorder_capture::unavailable("capture_incomplete");
+                served_ = true;
                 if (event("running")) remember_start();
+                // The engine takes the file when it loads it. One still here did not match and must not come back.
+                if (!keep_file_.empty()) {
+                    std::error_code error;
+                    if (fs::remove(keep_file_, error))
+                        std::cerr << "bc-serve: the kept cache did not match this engine and was removed\n";
+                }
                 start_calibration_watch();
                 while (service(timing_.poll)) {
                     poll_calibration_watch();
@@ -1644,13 +1666,19 @@ class Owner {
         // Missing end totals are evidence of absence, never a zero-filled snapshot.
         if (recorder_ready_)
             capture_final_recorder();
+        // RSC66: a kept cache on disk can take longer to write than the stop grace. Write it now, then allow the
+        // shutdown's own write that long on top.
+        std::chrono::milliseconds save_time{0};
+        if (served_ && code == 0 && failures.empty() && !keep_file_.empty() && keep_file_ == s_.keep_cache_disk_file)
+            save_time = save_before_stop();
         // Stop every child, the engine first, each bounded; a survivor is never reported stopped.
         bool exited = true;
         if (!children_.empty()) {
             event("stopping");
             for (auto it = children_.rbegin(); it != children_.rend(); ++it) {
                 if (!stop_child(it->pid, SIGINT,
-                                it->role.rfind("helper", 0) == 0 ? timing_.helper_stop() : timing_.stop_grace)) {
+                                it->role.rfind("helper", 0) == 0 ? timing_.helper_stop()
+                                                                 : timing_.stop_grace + save_time)) {
                     exited = false;
                     failures.push_back(
                         it->role + " (pid " + std::to_string(it->pid) +
@@ -1795,6 +1823,13 @@ class Owner {
     // The quality engine verifies the parent's retained sealed admission after exec.
     // Keep it alive through the finite run and child cleanup, just like plan_.admission.
     std::optional<EngineInputs> quality_inputs_;
+    std::vector<keep::Kept> kept_;                      // RSC38: the folder's files, oldest first, this config's last
+    std::optional<ReclaimableHostMemory> kept_credit_;  // their bytes count as free while a plan is made
+    bool kept_read_ = false, keeping_ = false;
+    fs::path keep_file_;                                // what this serving start hands the engine; empty = nothing
+    bool served_ = false;                               // the engine reached running
+    std::future<std::optional<HttpReply>> saving_;      // the save asked for before the stop
+    std::shared_ptr<PinnedManifest> kept_admission_;    // held until the engine child is gone
     Json record_;
     Json effective_;
     fs::path history_path_;
@@ -2092,6 +2127,45 @@ class Owner {
         publish_waits(true);
     }
 
+    // RSC66: ask the engine to write its kept cache while it still serves, with no stop deadline running, and say how
+    // long that took: this file's size over the rate it was written at. Given up only where no file starts to appear
+    // within the stop grace (an engine that cannot save); zero then, and on any refusal.
+    std::chrono::milliseconds save_before_stop() {
+        const fs::path tmp = keep_file_.string() + ".tmp";
+        const auto seen = [&] {
+            std::error_code a, b;
+            return std::pair{fs::file_size(tmp, a), fs::file_size(keep_file_, b)};
+        };
+        const auto before = seen();
+        const auto start = Clock::now();
+        event("saving_cache");
+        // Held by the owner: a given-up request ends when the engine, stopped below, closes its socket.
+        saving_ = std::async(std::launch::async, [port = plan_.port] {
+            return http(port, "POST", "/admin/prefix-cache/save", "{}", std::chrono::hours(24));
+        });
+        bool writing = false;
+        while (saving_.wait_for(50ms) != std::future_status::ready) {
+            writing = writing || seen() != before;
+            if (exited_child() || (!writing && Clock::now() - start > timing_.stop_grace)) {
+                std::cerr << "bc-serve: the engine did not save the cache before the stop; its shutdown has the stop "
+                             "grace only\n";
+                return {};
+            }
+        }
+        const auto reply = saving_.get();
+        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start);
+        if (!reply || reply->status != 200) {
+            std::cerr << "bc-serve: the engine refused to save the cache before the stop\n";
+            return {};
+        }
+        const auto seconds = std::chrono::ceil<std::chrono::seconds>(took).count();
+        std::cerr << "bc-serve: cache saved before the stop in " << seconds << " s; the engine's stop gets that long "
+                  << "on top of its grace\n";
+        record_["stop_wait_s"] = record_.value("stop_wait_s", int64_t{0}) + seconds;
+        event("cache_saved", {{"seconds", seconds}});
+        return took;
+    }
+
     bool event(const std::string& kind, const Json& detail = Json::object()) {
         Json e = {{"at", utc_now()}, {"kind", kind}};
         for (auto it = detail.begin(); it != detail.end(); ++it)
@@ -2211,6 +2285,112 @@ class Owner {
         stop_clients_.clear();
     }
 
+    // RSC38. The kept files of the folder, read once; a folder that cannot be trusted turns keeping off for this run.
+    std::vector<keep::Kept>& kept_files() {
+        if (!kept_read_ && (!s_.keep_cache_file.empty() || !s_.keep_cache_disk_file.empty())) {
+            try {
+                if (!s_.keep_cache_disk_file.empty())
+                    keep::open_folder(s_.keep_cache_disk_file.parent_path(), s_.keep_cache_disk_file);
+                // Only the RAM folder can give memory back to this start.
+                if (!s_.keep_cache_file.empty())
+                    kept_ = keep::open_folder(s_.keep_cache_file.parent_path(), s_.keep_cache_file);
+                keeping_ = true;
+            } catch (const std::exception& error) {
+                std::cerr << "bc-serve: conversations are not kept: " << error.what() << "\n";
+            }
+            kept_read_ = true;
+        }
+        return kept_;
+    }
+    // Spill the oldest RAM file when permitted, otherwise discard it.
+    void drop_kept(const keep::Kept& file) {
+        if (!s_.keep_cache_disk_file.empty()) {
+            keep::spill(file.path, s_.keep_cache_disk_file.parent_path());
+            return;
+        }
+        std::error_code error;
+        if (!fs::remove(file.path, error) || error)
+            throw PlanFailed("cannot drop the kept cache " + file.path.string() + ": " + error.message());
+        std::cerr << "bc-serve: kept cache " << file.path.filename().string() << " (" << file.bytes
+                  << " bytes) dropped: this start needs the memory\n";
+    }
+    // Drop for the measuring pass what it needs for real. Where the pool does not fit even without the files, the
+    // planner refuses it and nothing is dropped.
+    void room_for_measuring(const v2::Manifest& draft, const fs::path& sys_root) {
+        if (!kept_credit_ || kept_.empty() || resources::preflight_host_pool(draft, detect(sys_root))) return;
+        for (;;) {
+            kept_credit_.reset();
+            if (kept_.empty() || !resources::preflight_host_pool(draft, detect(sys_root))) break;
+            drop_kept(kept_.front());
+            kept_.erase(kept_.begin());
+        }
+        kept_credit_.emplace(keep::total(kept_));
+    }
+    // Before the serving engine: hand it this config's file only when the next stop can write it and this start can
+    // hold it beside itself; otherwise remove it, so that no older conversation comes back later.
+    void choose_keep_file(const v2::HostResources& host, uint64_t slot_bytes, uint64_t free, std::optional<int64_t> demand,
+                          bool shared_memory) {
+        keep_file_.clear();
+        if (!keeping_) return;
+        std::error_code error;
+        // Shared memory: the file option changes the engine's memory plan (the RAM cache becomes a copy of its own).
+        // Resumable checkpoints: the save can outlast the stop grace.
+        if (shared_memory || plan_.resumable_checkpoints) {
+            fs::remove(s_.keep_cache_file, error);
+            fs::remove(s_.keep_cache_disk_file, error);
+            std::cerr << "bc-serve: conversations of this config are not kept: "
+                      << (shared_memory ? "a card shares memory with the CPU"
+                                        : "its resumable checkpoints are too much to save within the stop grace")
+                      << "\n";
+            return;
+        }
+        if (!s_.keep_cache_disk_file.empty()) {
+            const auto slots = static_cast<uint64_t>(host.checkpoint_slots.value_or(0));
+            const auto mib = static_cast<uint64_t>(host.kv_mib);
+            uint64_t bytes = 0;
+            if (mib && mib <= UINT64_MAX / (1024 * 1024) && demand && *demand >= 0) {
+                const auto kv = mib * (1024 * 1024);
+                if (!slots || slot_bytes <= (UINT64_MAX - kv) / slots) bytes = kv + slot_bytes * slots;
+            }
+            keep_file_ = keep::place(s_.keep_cache_file, s_.keep_cache_disk_file, free,
+                                     bytes ? static_cast<uint64_t>(*demand) : 0, bytes);
+            if (keep_file_.empty()) {
+                const auto room = [](const fs::path& file) -> std::string {
+                    std::error_code failed;
+                    if (file.empty()) return "off";
+                    const auto space = fs::space(file.parent_path(), failed);
+                    return failed ? "unknown" : std::to_string(space.available >> 20) + " MiB";
+                };
+                std::cerr << "bc-serve: conversations of this run are not kept: "
+                          << (!host.kv_mib ? std::string("the RAM cache is off")
+                              : !bytes     ? std::string("what this start needs is not known")
+                                           : "a save can take " + std::to_string(bytes >> 20) + " MiB; RAM folder free " +
+                                                 room(s_.keep_cache_file) + ", disk folder free " +
+                                                 room(s_.keep_cache_disk_file))
+                          << "\n";
+            }
+            return;
+        }
+        const auto size = fs::file_size(s_.keep_cache_file, error);
+        const uint64_t own = error ? 0 : size;
+        std::string why;
+        if (!host.kv_mib) why = "the RAM cache is off";
+        else if (!demand) why = "what this start needs is not known";
+        else {
+            const uint64_t bytes = static_cast<uint64_t>(host.kv_mib) * (1024 * 1024) +
+                                   slot_bytes * static_cast<uint64_t>(host.checkpoint_slots.value_or(0));
+            const auto folder = fs::space(s_.keep_cache_file.parent_path(), error);
+            why = error ? "the folder's free space is not known"
+                        : keep::refuse_save(bytes, own, free, static_cast<uint64_t>(*demand), folder.available);
+        }
+        if (why.empty()) {
+            keep_file_ = s_.keep_cache_file;
+            return;
+        }
+        fs::remove(s_.keep_cache_file, error);
+        std::cerr << "bc-serve: conversations of this run are not kept: " << why << "\n";
+    }
+
     void recheck_native_host_room(uint64_t helper_resident_mib) {
         if (!plan_.native_launch || !plan_.pinned_manifest)
             throw PlanFailed("native serving pre-exec requires admitted launch inputs and a sealed manifest");
@@ -2224,16 +2404,39 @@ class Owner {
             throw PlanFailed("native serving pre-exec requires a measured native plan");
         plan_.native_launch->root.require_matches(native->identity.resolution_root);
         const auto& sys_root = plan_.native_launch->sys_root;
-        const auto live = measure_session_live_room(admitted, detect(sys_root), sys_root);
-        if (!live)
-            throw PlanFailed(v2::render_human("native serving pre-exec room", live.error()));
-        auto inputs = *spec.plan.resource_inputs;
-        inputs.mem_available_bytes = live.value().mem_available_bytes;
-        inputs.cgroup_headroom_bytes = live.value().cgroup_headroom_bytes;
-        inputs.pin_available_bytes = live.value().pin_available_bytes;
-        if (const auto refusal = v2::require_measured_host_room(
-                spec.resources.host, spec.processes.engine.scheduler.tp,
-                spec.plan.engine_memory->expected.checkpoints.slot_bytes, inputs, helper_resident_mib)) {
+        const auto tp = spec.processes.engine.scheduler.tp;
+        const auto slot_bytes = spec.plan.engine_memory->expected.checkpoints.slot_bytes;
+        for (;;) {
+            const Json facts = detect(sys_root);
+            const auto live = measure_session_live_room(admitted, facts, sys_root);
+            if (!live)
+                throw PlanFailed(v2::render_human("native serving pre-exec room", live.error()));
+            auto inputs = *spec.plan.resource_inputs;
+            inputs.mem_available_bytes = live.value().mem_available_bytes;
+            inputs.cgroup_headroom_bytes = live.value().cgroup_headroom_bytes;
+            inputs.pin_available_bytes = live.value().pin_available_bytes;
+            const auto refusal = v2::require_measured_host_room(spec.resources.host, tp, slot_bytes, inputs, helper_resident_mib);
+            const auto room = static_cast<uint64_t>(std::min(inputs.mem_available_bytes, inputs.cgroup_headroom_bytes));
+            const auto demand = v2::measured_host_demand(spec.resources.host, tp, slot_bytes, inputs, helper_resident_mib);
+            if (!refusal) {
+                const auto& cards = spec.processes.engine.device.gpus;
+                bool shared_memory = false;
+                for (const auto& card : facts.at("gpus"))
+                    if (card.value("shares_host_memory", false) &&
+                        std::find(cards.begin(), cards.end(), card.at("bdf").get<std::string>()) != cards.end())
+                        shared_memory = true;
+                kept_files();
+                choose_keep_file(spec.resources.host, slot_bytes, room, demand, shared_memory);
+                return;
+            }
+            // RSC38: kept conversations give way before a start is refused, oldest first and this config's own last. Only
+            // when memory is what is short: a file holds none of what a pin limit counts.
+            if (refusal->code == v2::ConfigErrorCode::admission_refused && demand &&
+                room < static_cast<uint64_t>(*demand) && !kept_files().empty()) {
+                drop_kept(kept_.front());
+                kept_.erase(kept_.begin());
+                continue;
+            }
             const std::string why = v2::render_human("native serving pre-exec room", *refusal);
             if (refusal->code == v2::ConfigErrorCode::admission_refused) room_refusal_ = why;   // not bad facts
             throw PlanFailed(why);
@@ -2466,6 +2669,14 @@ class Owner {
         native_launch->root.require_matches(native->identity.resolution_root);
         note_engine_cards(manifest.value().spec.processes.engine.device.gpus);
         EngineInputs inputs{plan_.config, plan_.admission};
+        if (!quality && !keep_file_.empty()) {
+            auto admission = engine_admission_from_manifest(manifest.value(), false);
+            if (!admission) throw PlanFailed(v2::render_human("native engine admission", admission.error()));
+            admission.value().prefix_cache_save = keep_file_.string();
+            kept_admission_ = std::make_shared<PinnedManifest>(engine_admission_to_json(admission.value()).dump());
+            inputs.admission = kept_admission_;
+            argv = engine_argv(argv.front(), inputs);
+        }
         if (quality) {
             // A KL run: the same engine and YAML, its own admission naming the run's files.
             EngineAdmission::Quality run;
@@ -3323,13 +3534,13 @@ void attach_inspected_config(Options& options, const std::string& name, const fs
         throw PlanFailed("config " + name + ": no " + name + ".yaml in the config sources (--configs DIR, "
                          "BIGCHERRY_CONFIGS) and no --native-config");
     fs::path home;
-    if (const auto layered = layered_string(options, "engine", "radiance_home")) home = *layered;
+    if (const auto layered = session_string(options, "engine", "radiance_home")) home = *layered;
     if (home.empty() && !engine_binary.empty()) home = derive_build_runtime_home(self, engine_binary);
     if (home.empty() && self.parent_path().filename() == "bin" &&
         self.parent_path().parent_path().filename() == "radiance_home")
         home = self.parent_path().parent_path();
     if (home.empty())
-        throw PlanFailed("config " + name + ": the runtime home is unknown (engine.radiance_home from --set, a profile or the site file, or this build's own radiance_home)");
+        throw PlanFailed("config " + name + ": the runtime home is unknown (missing radiance_home in this build)");
     const fs::path engine = engine_binary.empty() ? home.parent_path() / "bin" / "radiance" : engine_binary;
     // The YAML's relative paths resolve under the admission's resolution root, else the model root.
     const fs::path root = resolution_root.empty() ? options.model_root : resolution_root;
@@ -3342,8 +3553,8 @@ void attach_inspected_config(Options& options, const std::string& name, const fs
                                                          name, file, home, options.sys_root, hooks,
                                                          runtime_overrides, report);
     // The runtime home is the machine's fact the inspection used: the resolver takes it as its own setting.
-    if (!layered_string(options, "engine", "radiance_home"))
-        options.sets.push_back("engine.radiance_home=" + Json(options.inspected->radiance_home.string()).dump());
+    if (!session_string(options, "engine", "radiance_home"))
+        options.decisions.emplace_back("engine.radiance_home", options.inspected->radiance_home.string());
 }
 
 NativeConfigInspection inspect_and_reconcile_native_config(
@@ -3358,26 +3569,6 @@ NativeConfigInspection inspect_and_reconcile_native_config(
 
 namespace {
 
-std::vector<std::string> resolver_args(const Options& o) {
-    std::vector<std::string> a;
-    if (o.sys_root != "/")
-        a.insert(a.end(), {"--sys-root", o.sys_root.string()});
-    if (!o.site.empty())
-        a.insert(a.end(), {"--site", o.site.string()});
-    if (!o.profile.empty())
-        a.insert(a.end(), {"--profile", o.profile.string()});
-    for (const auto& c : o.configs)
-        a.insert(a.end(), {"--configs", c.string()});
-    if (!o.model_root.empty())
-        a.insert(a.end(), {"--model-root", o.model_root.string()});
-    if (!o.run_dir.empty())
-        a.insert(a.end(), {"--run-dir", o.run_dir.string()});
-    if (!o.calibration_cache.empty())
-        a.insert(a.end(), {"--calibration", o.calibration_cache.string()});
-    for (const auto& s : o.sets)
-        a.insert(a.end(), {"--set", s});
-    return a;
-}
 
 std::string tail_text(const std::string& s, size_t n) {
     return s.size() > n ? s.substr(s.size() - n) : s;
@@ -3788,7 +3979,7 @@ std::optional<NamedCache> named_cache(const EnginePlanInputs& in, const NativeCo
                                       const NativeConfigSnapshot* native = nullptr,
                                       bool before_rekey = false) {
     if (in.named_config.empty())
-        return std::nullopt; // preserve the existing --set/layout serve path
+        return std::nullopt;
     const Json& values = resolved.values;
     const std::string name = values.at("layout").at("name").get<std::string>();
     if (name != in.named_config)
@@ -3796,18 +3987,7 @@ std::optional<NamedCache> named_cache(const EnginePlanInputs& in, const NativeCo
     StaticResolutionInputs static_inputs;
     static_inputs.effective_values = values;
     static_inputs.defaults = schema_defaults();
-    // Preserve operator CLI overrides separately from measured-derived values.
-    // RSC12's named layout selection already appears in effective_values.
-    for (const std::string& set : in.options.sets) {
-        const std::string key = set.substr(0, set.find('='));
-        // engine.radiance_home is the installed build's own path (main.cpp adds it as a --set on every start); which
-        // build runs the plan is provenance, never part of the key.
-        if (key != "layout.name" && key != "handoff.shm" && key != "engine.radiance_home")
-            static_inputs.operator_sets.push_back(set);
-    }
-    // What was measured is reused by the next start of this config from any run directory, whichever build
-    // runs it: the key names the inputs that decide the plan, never the engine, helper or bc-serve build. The
-    // store sits in the work root (--work-root, passed explicitly: no environment is read here); without one
+    // The store sits in the work root (--work-root, passed explicitly: no environment is read here); without one
     // nothing is stored and every start measures.
     const std::string model_path = values.at("engine").at("model").get<std::string>();
     static_inputs.model_digest = before_rekey ? stat_model_identity_before_rekey(model_path) : container_identity(model_path);
@@ -3840,8 +4020,6 @@ std::optional<NamedCache> named_cache(const EnginePlanInputs& in, const NativeCo
     };
     for (size_t i = 0; i < in.options.configs.size(); ++i)
         file("config/" + std::to_string(i), in.options.configs[i]);
-    file("site", in.options.site);
-    file("profile", in.options.profile);
     file("calibration_cache", in.options.calibration_cache);
     file("calibration_records", in.calibration_records_file);
     if (native)   // the authored bytes: any edit re-seals the stored measurement (replay would run the old ones)
@@ -4106,8 +4284,8 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
                 if (ranked.empty()) {
                     std::cerr << "bc-serve: learned placement: nothing learned for this model yet; placing by " << heat << '\n';
                 } else {
-                    in.options.sets.push_back("handoff.heat=" + Json(ranked.string()).dump());
-                    in.options.sets.push_back("handoff.heat_form=\"hot-first\"");
+                    in.options.decisions.emplace_back("handoff.heat", ranked.string());
+                    in.options.decisions.emplace_back("handoff.heat_form", "hot-first");
                     native_resolved = resolve(in.options, facts, &settings);
                     std::cerr << "bc-serve: learned placement: placing by " << ranked.string() << '\n';
                 }
@@ -4240,7 +4418,7 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         // these ranks, or there is nothing to carry and this start measures.
         try {
             if (carried->host_pool_mib != initial_pool)
-                round_options.sets.push_back("memory.host_pool_mib=" + std::to_string(carried->host_pool_mib));
+                round_options.decisions.emplace_back("memory.host_pool_mib", carried->host_pool_mib);
             const Resolved carried_resolved = resolve(round_options, detect(round_options.sys_root), &settings);
             check_plan_for_configuration(carried_resolved.values,
                                          decode_engine_plan(carried->plan_json, "carried plan"));
@@ -4264,7 +4442,7 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         }
     }
     // memory.host_kv_mib = auto sized the tier to nothing: every later round of this start measures without one.
-    std::vector<std::string> kv_off_sets;
+    decltype(in.options.decisions) kv_off_sets;
     // Power is admitted once per start, whatever happens to a carried plan.
     bool power_asked = false, power_admitted = false;
     // RUM36 slice 2: the first measure of a fresh start is the ordinary one (no experts reserved on the engine ranks). When
@@ -4293,12 +4471,12 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
     // RSC51: a fresh start may begin with the pool the last measurement of this config needed. `predicted` stays set
     // while the pool being measured is that prediction.
     bool prediction_asked = bool(carried), predicted = false;
-    // Every restart goes through this; the configured pool adds no --set.
+    // Every restart goes through this; a configured pool needs no retry decision.
     const auto restart_with_pool = [&](int64_t pool) {
-        round_options.sets = in.options.sets;
-        round_options.sets.insert(round_options.sets.end(), kv_off_sets.begin(), kv_off_sets.end());
+        round_options.decisions = in.options.decisions;
+        round_options.decisions.insert(round_options.decisions.end(), kv_off_sets.begin(), kv_off_sets.end());
         if (pool != initial_pool)
-            round_options.sets.push_back("memory.host_pool_mib=" + std::to_string(pool));
+            round_options.decisions.emplace_back("memory.host_pool_mib", pool);
         measuring_pool = pool;
         measured_pools = {pool};
         host_pool_limit_mib.reset();
@@ -4310,6 +4488,14 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         return -1;
     };
     bool budget_replanned = false;
+    // NCK27: a zero pool this start chose itself and that did not hold is not chosen again; the round budget starts over.
+    bool ordinary_pool = false;
+    const auto drop_zero_pool = [&](const std::string& why) {
+        ordinary_pool = true;
+        std::cerr << "bc-serve: WARNING a zero host pool does not hold (" << why
+                  << "); keeping the ordinary host pool for this start\n";
+    };
+    const auto chose_zero_pool = [&] { return !ordinary_pool && measuring_pool == 0 && initial_pool != 0; };
     for (int round = 0; round <= kMaxHostPoolChanges; ++round) {
     try {
         const Json round_facts = detect(round_options.sys_root);
@@ -4335,11 +4521,11 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         draft_request.expected_plan_key = plan_key(frozen_key);
         draft_request.manifest_name = draft.filename().string();
         if (!handoff.empty()) {
-            draft_request.options.sets.insert(draft_request.options.sets.end(), {"handoff.shm=" + handoff});
+            draft_request.options.decisions.emplace_back("handoff.shm", handoff);
             const auto requested_histogram = round_values.at("handoff").value("histogram", std::string{});
             if (!requested_histogram.empty() && requested_histogram != "off") {
                 const fs::path histogram = fs::absolute(run_dir) / ("histogram-measuring-" + attempt_id);
-                draft_request.options.sets.push_back("handoff.histogram=" + Json(histogram.string()).dump());
+                draft_request.options.decisions.emplace_back("handoff.histogram", histogram.string());
             }
         }
         NativeWriterOutcome drafted;
@@ -4400,7 +4586,7 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
                 if (pool && *pool > 0 && *pool != initial_pool) {
                     try {
                         Options trial = round_options;
-                        trial.sets.push_back("memory.host_pool_mib=" + std::to_string(*pool));
+                        trial.decisions.emplace_back("memory.host_pool_mib", *pool);
                         NativeEngineSettings unused = settings;
                         (void)resolve(trial, round_facts, &unused);
                         resolves = true;
@@ -4467,6 +4653,9 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         if (measuring.phase)
             require_callback(measuring.phase.invoke("session.hooks.phase", true, measuring_helpers.size()),
                              "hooks.phase");
+        if (measuring.make_room)
+            require_callback(measuring.make_room.invoke("session.hooks.make_room", verified.parsed, in.options.sys_root),
+                             "kept caches before a measuring pass");
         MeasuringHelpers group(measuring);
         // Whether the helpers come up or one refuses, what each reported about its card is recorded.
         std::vector<fs::path> helper_logs;
@@ -4522,8 +4711,16 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
                                     engine_reason(measurement_log) + "; see " + measurement_log.string();
             // The engine's one source of this exit is its VRAM fit (rad0011, bc_plan_memory.cpp: static weights, staging
             // and the expert floor). The floor follows from the host pool, so a predicted pool can cause it.
-            if (WIFEXITED(measuring_status) && WEXITSTATUS(measuring_status) == kEngineRoomRefusalExit)
+            if (WIFEXITED(measuring_status) && WEXITSTATUS(measuring_status) == kEngineRoomRefusalExit) {
+                if (chose_zero_pool()) {
+                    drop_zero_pool("the measuring engine refused it");
+                    require_retired_transport();
+                    restart_with_pool(initial_pool);
+                    round = -1;
+                    continue;
+                }
                 throw HostPoolRefused(why);
+            }
             throw PlanFailed(why);
         }
         release_measuring_helpers(group, baseline, in, measuring);
@@ -4588,8 +4785,9 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         NativeWriterRequest final_request = writer_base;
         final_request.host_pool_limit_mib = host_pool_limit_mib;
         final_request.allow_pool_retry = round < kMaxHostPoolChanges;
+        final_request.ordinary_host_pool = ordinary_pool;
         final_request.options = round_options;
-        if (!handoff.empty()) final_request.options.sets.push_back("handoff.shm=" + handoff);
+        if (!handoff.empty()) final_request.options.decisions.emplace_back("handoff.shm", handoff);
         final_request.unmeasured = false;
         final_request.engine_resident_units = engine_units;
         final_request.engine_binary = absolute_engine;
@@ -4627,9 +4825,9 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
             if (!kv_off_sets.empty())
                 throw PlanFailed("native v3 host KV tier did not stay off");
             require_retired_transport();
-            kv_off_sets = {"memory.host_kv_mib=0"};
+            kv_off_sets = {{"memory.host_kv_mib", 0}};
             carried.reset();  // a carried plan reserved the tier's staging
-            round_options.sets.insert(round_options.sets.end(), kv_off_sets.begin(), kv_off_sets.end());
+            round_options.decisions.insert(round_options.decisions.end(), kv_off_sets.begin(), kv_off_sets.end());
             --round;  // not a host-pool change
             continue;
         }
@@ -4637,12 +4835,17 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
             const int64_t pool = finished.derived_pool_mib;
             if (finished.host_pool_limit_mib) host_pool_limit_mib = finished.host_pool_limit_mib;
             std::cerr << finished.notes;
+            if (chose_zero_pool() && pool > 0) {
+                drop_zero_pool("the measurement made with it needs " + std::to_string(pool) + " MiB");
+                measured_pools = {measuring_pool};
+                round = 0;
+            }
             if (round == kMaxHostPoolChanges || !measured_pools.insert(pool).second)
                 throw PlanFailed("native v3 host pool did not converge (last " + std::to_string(pool) + " MiB)");
             require_retired_transport();
-            round_options.sets = in.options.sets;
-            round_options.sets.insert(round_options.sets.end(), kv_off_sets.begin(), kv_off_sets.end());
-            round_options.sets.push_back("memory.host_pool_mib=" + std::to_string(pool));
+            round_options.decisions = in.options.decisions;
+            round_options.decisions.insert(round_options.decisions.end(), kv_off_sets.begin(), kv_off_sets.end());
+            round_options.decisions.emplace_back("memory.host_pool_mib", pool);
             measuring_pool = pool;
             predicted = false;
             std::cerr << "plan: native v3 measured inputs need a " << pool
@@ -4841,6 +5044,7 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         out.helpers = helper_starts({processes, after_facts}, frozen_runtime_home, helper_binary,
                                     final_snapshot.parsed, false);
         out.native_helper_resident_mib = measured_helpers_mib;
+        out.resumable_checkpoints = calibrated_resumable_checkpoints(r, in.options.calibration_cache);
         out.handoff_shm = handoff;
         out.summary["plan_measurement_attempt"] = attempt_id;
         if (!engine_first_unplannable.empty()) out.summary["engine_first_unplannable"] = engine_first_unplannable;
@@ -4988,12 +5192,8 @@ static EngineStart replay_stored_manifest(const EnginePlanInputs& given, const f
     if (!in.options.inspected)
         throw PlanFailed("replay: the admitted YAML was not read");
     in.options.configs.clear();   // the admitted YAML bytes are the one source
-    const auto has_set = [&](const std::string& key) {
-        return std::any_of(in.options.sets.begin(), in.options.sets.end(),
-                           [&](const std::string& setting) { return setting.starts_with(key + "="); });
-    };
-    if (!has_set("layout.name"))
-        in.options.sets.push_back("layout.name=" + Json(name).dump());
+    if (!session_string(in.options, "layout", "name"))
+        in.options.decisions.emplace_back("layout.name", name);
     if (m.spec.handoff) {
         const std::string shm = m.spec.handoff->transport.shm;
         if (shm.rfind("/r3-serve-", 0) != 0 || shm.size() > 220U)
@@ -5001,7 +5201,7 @@ static EngineStart replay_stored_manifest(const EnginePlanInputs& given, const f
     }
     // The original operator/config/variant inputs must be reconstructed
     // identically on first write and replay. A prior run's transport and
-    // S8 allocations are authenticated artifacts, never operator --sets.
+    // S8 allocations are authenticated artifacts, never operator inputs.
     const Json fresh = detect(in.options.sys_root);
     Resolved resolved = resolve(in.options, fresh);
     // What is on disk now; compared again before the children start.
@@ -5217,6 +5417,7 @@ static EngineStart replay_stored_manifest(const EnginePlanInputs& given, const f
     out.native_launch = std::move(native_launch);
     out.native_launch->root.require_matches(native_snapshot->resolution_root());
     out.native_helper_resident_mib = native_helper_resident_mib;
+    out.resumable_checkpoints = calibrated_resumable_checkpoints(resolved, in.options.calibration_cache);
     if (fs::canonical(home) != native_runtime_home ||
         engine_identity(engine, native_runtime_home) != build_at_admission)
         throw PlanFailed("replay: engine or runtime build changed during admission");

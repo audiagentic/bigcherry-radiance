@@ -16,13 +16,12 @@ namespace bc::serving::session {
 
 struct StaticResolutionInputs {
     nlohmann::json effective_values;        // RSC12 resolved values; transport and S8 budgets are projected out
-    std::vector<std::string> operator_sets; // original CLI overrides, excluding layout selection and transport
     nlohmann::json ordered_devices;         // BDF, architecture, ordinal, total VRAM; no free/claimable room
     std::string model_digest; // container_identity(): the container's size, header and tables, never its path or mtime
     std::string power_profile;
     nlohmann::json native_options = nlohmann::json::object(); // native YAML: stated option -> value text, plan-neutral ones removed
     nlohmann::json defaults = nlohmann::json::object(); // schema_defaults(): members at these do not count as inputs
-    std::map<std::string, std::string> file_digests; // role -> content identity (never a path): config, site, calibration, heat, lab evidence
+    std::map<std::string, std::string> file_digests; // role -> content identity (never a path): config, calibration, heat, lab evidence
 };
 
 // The options a native YAML states that decide the plan: every stated option but the plan-neutral ones (native_plan_neutral.h).
@@ -37,7 +36,7 @@ std::string complete_file_identity(const std::filesystem::path& path);
 std::string complete_file_identity_bytes(std::string_view bytes);
 
 std::string static_resolution_key(const StaticResolutionInputs& in);
-// One SHA-256 per named static input (effective values, operator sets, devices, model, power profile, each
+// One SHA-256 per named static input (effective values, devices, model, power profile, each
 // file), under the same projection as the key. Stored beside the key so a later miss can name which input moved
 // without keeping any input's content.
 std::map<std::string, std::string> static_input_digests(const StaticResolutionInputs& in);

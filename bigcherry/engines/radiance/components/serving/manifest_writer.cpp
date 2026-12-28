@@ -16,7 +16,6 @@
 #include "rank_demand.h"
 #include "serving_codec.h"
 #include "sha256.h"
-#include "third_party/toml.hpp"
 #include "v2/manifest.h"
 #include "v2/p1_producer.h"
 #include "v2/s8_rules.h"
@@ -87,7 +86,7 @@ Json helper_common(const Json& values) {
         if (value.is_boolean() || value.is_number_integer() || value.is_string()) v = value;
         else if (value.is_array() && (value.empty() || leaf == "lanes/small_lanes")) v = value;
         else fail("helper_profile.yaml: leaf " + leaf + " has a value of no supported kind");
-        // A row naming a resolver key takes the resolved value (layout, site file or --set), not the table's default.
+        // A row naming a resolver key takes the resolved value (layout or session owner), not the table's default.
         if (row.contains("from")) {
             if (!row.at("from").is_string()) fail("helper_profile.yaml: leaf " + leaf + ": from must be a string");
             const std::string from = row.at("from").get<std::string>();
@@ -185,6 +184,15 @@ int64_t kv_backing_floor_ppm_of(const Resolved& r, const fs::path& cache) {
     return ppm && ppm->is_number_integer() ? ppm->get<int64_t>() : 0;
 }
 
+/* The card cache the RAM cache and the snapshot room are sized by: what the final per-rank split caches, when the receipt
+ * says (NCK27); else the common split's count, as older measurements have. The plan's own count stays: the plan check
+ * compares it. */
+int64_t card_cache_tokens(const CachedPlan& measured) {
+    const Json& receipt = measured.rank_demand;
+    const int64_t final_split = receipt.is_object() ? receipt.value("cache_tokens", int64_t{0}) : 0;
+    return final_split > 0 ? final_split : measured.plan.host_kv_tier.pool_tokens;
+}
+
 /* What the RSC03 host ledger plans from: the measured consumers and checkpoint store, the host pool the launcher runs
  * with, and the calibrated margin and checkpoint share. The tier's own fields are the caller's. */
 LedgerInputs ledger_inputs_of(const Resolved& r, const CachedPlan& measured, const Json& calibration) {
@@ -227,8 +235,9 @@ LedgerInputs ledger_inputs_of(const Resolved& r, const CachedPlan& measured, con
     }
     li.retention_keep = r.values.at("service").at("retention") == "keep";
     const v2::PlanHostKvTier& paged = measured.plan.host_kv_tier;
-    if (paged.block_tokens > 0 && paged.slot_bytes > 0 && paged.pool_tokens > 0)
-        li.checkpoints.cache_vram_bytes = host_bytes_mul(static_cast<uint64_t>((paged.pool_tokens + paged.block_tokens - 1) / paged.block_tokens),
+    const int64_t cached = card_cache_tokens(measured);
+    if (paged.block_tokens > 0 && paged.slot_bytes > 0 && cached > 0)
+        li.checkpoints.cache_vram_bytes = host_bytes_mul(static_cast<uint64_t>((cached + paged.block_tokens - 1) / paged.block_tokens),
                                                          static_cast<uint64_t>(paged.slot_bytes), "VRAM KV blocks x host bytes");
     return li;
 }
@@ -266,7 +275,7 @@ HostKvDemand host_kv_demand(const Resolved& r, const CachedPlan& measured, uint6
     const v2::PlanHostKvTier& tier = measured.plan.host_kv_tier;
     return {static_cast<uint64_t>(tier.slot_bytes), static_cast<uint64_t>(tier.block_tokens),
             measured.plan.checkpoints.slot_bytes ? slots : 0,
-            r.values.at("service").at("max_context").get<uint64_t>(), static_cast<uint64_t>(tier.pool_tokens)};
+            r.values.at("service").at("max_context").get<uint64_t>(), static_cast<uint64_t>(card_cache_tokens(measured))};
 }
 
 /* memory.host_kv_mib expression: the tier's size (ledger.h, size_host_kv). The room is what the ledger leaves with the
@@ -300,7 +309,7 @@ HostKvSize measured_host_kv(const Resolved& r, const CachedPlan& measured, const
                                    std::string(v2::kOwnerDefault_host_kv_auto));
     // The limiting term, by name: it goes to the start-up line and the manifest's provenance.
     size.why += "; host room: " + ledger.explain.at("host_kv_why").get<std::string>() +
-                "; system reserve " + std::to_string(li.reserve_mib) + " MiB (memory.host_system_reserve and calibrated/site floors)";
+                "; system reserve " + std::to_string(li.reserve_mib) + " MiB (memory.host_system_reserve and calibration)";
     if (size.mib) {
         // As S8 will derive it from the retention target, so the manifest carries this very number.
         const int64_t context = r.values.at("service").at("max_context");
@@ -395,10 +404,10 @@ Json helpers_of(const Resolved& r) {
 Json static_provenance(bool measured, bool engine_only) {
     Json p = Json::object();
     p[""] = record("schema_default", "serving contract v1", "policy", "exact");
-    p["/spec/intent/model"] = record("site", "site.toml:engine.model", "policy", "exact");
+    p["/spec/intent/model"] = record("detected", "native layout:engine.model", "policy", "exact");
     p["/spec/intent/layout"] = record("profile", "layout selection (layout definitions)", "policy", "exact");
-    p["/spec/intent/service"] = record("profile", "serving profile (bc-serve --profile)", "policy", "exact");
-    p["/spec/intent/power"] = record("cli", "bc-serve --power-profile", "policy", "exact");
+    p["/spec/intent/service"] = record("profile", "session mode", "policy", "exact");
+    p["/spec/intent/power"] = record("profile", "x-bigcherry.power.profile", "policy", "exact");
     p["/spec/facts"] = record("detected", "bc-serve detect: kfd+sysfs+proc+statvfs+cgroup", "fact", "exact");
     p["/spec/calibration"] = record("calibrated", "calibration seeds and cache selected by layout and objective", "tuned", "measured",
                                     Json::array({"/spec/intent/layout", "/spec/intent/service/objective"}));
@@ -410,12 +419,12 @@ Json static_provenance(bool measured, bool engine_only) {
     p["/spec/handoff/transport/shm"] = record("derived", "launcher shared-memory name", "derived", "exact");
     p["/spec/handoff/transport"] = record("profile", "flashnext launcher transport literals (interim hand-picked tunables; RSC08: derive or calibrate)", "derived", "estimate");
     p["/spec/handoff/placement"] = record("derived", "layout and heat policy", "derived", "exact", Json::array({"/spec/intent/layout"}));
-    p["/spec/handoff/telemetry"] = record("site", "site.toml:handoff", "policy", "exact");
+    p["/spec/handoff/telemetry"] = record("detected", "native layout:handoff", "policy", "exact");
     p["/spec/handoff/kernels"] = record("profile", "flashnext launcher kernel literals (interim hand-picked tunables; RSC08: derive or calibrate)", "derived", "estimate");
     }
     p["/spec/processes/engine/device"] = record("derived", "layout engine card", "derived", "exact", Json::array({"/spec/facts/gpus", "/spec/intent/layout"}));
-    p["/spec/processes/engine/runtime"] = record("site", "site.toml:engine runtime; architecture catalogue", "policy", "exact");
-    p["/spec/processes/engine/server"] = record("site", "site.toml:engine port", "policy", "exact");
+    p["/spec/processes/engine/runtime"] = record("detected", "native layout:engine runtime; architecture catalogue", "policy", "exact");
+    p["/spec/processes/engine/server"] = record("detected", "native layout:engine port", "policy", "exact");
     p["/spec/processes/engine/scheduler"] = record("profile", "bc-serve resolver defaults and serving intent (interim)", "derived", "estimate", Json::array({"/spec/intent/service"}));
     p["/spec/processes/engine/execution"] = record("profile", "serving profile", "policy", "exact");
     if (!engine_only)
@@ -476,8 +485,7 @@ const Json* covering(const Json& p, std::string pointer) {
     }
 }
 
-/* Records for the manifest: the static records say how each section is produced; a leaf the operator set (--set, the site
- * file, the serving profile) gets its own record from Resolved::provenance, so an override is never filed under the
+/* Records for the manifest: the static records say how each section is produced; a leaf with an explicit layout or session value gets its own record from Resolved::provenance, so an override is never filed under the
  * section's default origin. Class stays the class the leaf has at its position (the covering record's). */
 Json provenance_of(const ManifestInputs& in, const Json& derived_policy_provenance, bool engine_only) {
     const Resolved& r = in.resolved;
@@ -495,7 +503,7 @@ Json provenance_of(const ManifestInputs& in, const Json& derived_policy_provenan
         if (engine_only && (pointer.rfind("/spec/handoff", 0) == 0 || pointer.rfind("/spec/processes/helper_common", 0) == 0)) continue;
         const Json& rp = r.provenance.at(key);
         const std::string origin = rp.at("origin").get<std::string>();
-        if (origin != "cli" && origin != "site" && origin != "profile" && origin != "native") continue;
+        if (origin != "cli" && origin != "profile" && origin != "native") continue;
         const Json* base = covering(p, pointer);
         if (!base) continue;
         p[pointer] = record(origin == "native" ? "detected" : origin.c_str(),
@@ -861,7 +869,7 @@ NativeWriterOutcome write_native_manifest(const NativeWriterRequest& request) {
         // only needs tier staging enabled, regardless of the eventual requested amount.
         if (v.at("memory").at("host_kv_mib").get<uint64_t>() > 0) {
             Options probe = opts;
-            probe.sets.push_back("memory.host_kv_mib=" + std::to_string(kHostKvProbeMib));
+            probe.decisions.emplace_back("memory.host_kv_mib", kHostKvProbeMib);
             in.resolved = resolve(probe, facts, &settings);
             in.resolved.provenance["memory.host_kv_mib"]["source"] =
                 "measuring-start staging probe; final fixed/expression target is capped after measurement";
@@ -983,7 +991,7 @@ NativeWriterOutcome write_native_manifest(const NativeWriterRequest& request) {
             outcome.notes = host_kv_choice + "bc-serve: " + line + "; measuring without a host tier\n";
             return outcome;
         }
-        opts.sets.push_back("memory.host_kv_mib=" + std::to_string(size.mib));
+        opts.decisions.emplace_back("memory.host_kv_mib", size.mib);
         r = resolve(opts, facts, &settings);
         r.provenance["memory.host_kv_mib"] =
             Json{{"origin", "derived"}, {"source", line}, {"lifecycle", "startup-only"}};
@@ -1037,6 +1045,8 @@ NativeWriterOutcome write_native_manifest(const NativeWriterRequest& request) {
         in.live_pin_bytes = live_pin();
         sources["pin_available_bytes"] = *in.live_pin_bytes;
         s10.p1_record = v2::produce_p1(in, facts, opts.sys_root, sources);
+        // A missing fact is the ordinary calculation, so the sealed plan replays unchanged.
+        if (request.ordinary_host_pool) s10.p1_record.at("resource_inputs").erase("unowned_expert_resident_bytes");
         // The plan echoes the host pool it was measured with; S8 derives the pool from what was measured. When they
         // differ, the plan is for another pool and the launcher measures once more with the derived one (that
         // configuration has its own cache key, so this happens once per configuration).
@@ -1080,7 +1090,10 @@ NativeWriterOutcome write_native_manifest(const NativeWriterRequest& request) {
                             " MiB host pool; the measured inputs need " + std::to_string(*derived) + " MiB\n";
             return outcome;
         }
-        if (plan->plan.vram.experts < plan->plan.vram.expert_floor)
+        // NCK27: the one budget the plan holds for all ranks can be below the floor while each rank's own final pool
+        // holds all of its experts. With no host pool that proof, and only that, stands in for the floor.
+        if (plan->plan.vram.experts < plan->plan.vram.expert_floor &&
+            !(plan->plan.host_pool_mib == 0 && v2::every_expert_resident(measured_inputs)))
             throw std::runtime_error("cannot seal measurement: " + std::to_string(plan->plan.vram.experts) +
                                      " expert bytes below configured floor " + std::to_string(plan->plan.vram.expert_floor));
     }
@@ -1154,6 +1167,12 @@ void write_manifest_file(const fs::path& path, const std::string& text) {
     }
     const int dfd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY);
     if (dfd >= 0) { ::fsync(dfd); ::close(dfd); }
+}
+
+bool calibrated_resumable_checkpoints(const Resolved& r, const fs::path& calibration_cache) {
+    const Json entries = calibration_entries(r, calibration_cache);
+    const Json* share = calibrated(entries, "checkpoint_share");
+    return share && *share == "resumable";
 }
 
 }  // namespace bc::serving

@@ -1,5 +1,4 @@
-// Muse Glimmer / MiniCPM5-2B attention rows at head_dim 128, eight queries per kv head, page 16 (GLM05): the global prefill and decode rows of libr4d's
-// r4d_attn_paged_gqa8 (built in units/attn_gqa8.hip, libr4d's text through the shim, no rewrite), the window prefill rows of r4d_attn_paged_h128_gqa8w, and the
+// Global GQA8 attention uses r4d_attn_paged_gqa8 and the
 // query-row body of r4d_attn_paged_h256_gqa6 (the gqa-4 kernel with each kv head mapped onto two query groups), which the two halves of a verify of 9 to 16
 // positions need: libr4d serves it under attn_paged_qrow, which the Glimmer block never asks for, so it is registered here under attn_paged as well.
 // The qrow rows add q_len >= 9: below that the decode rows of this file and of the window row answer, and one op group must not hold two rows for a shape.
@@ -10,7 +9,7 @@
 #include "r4d_plugin.h"
 #include "attn_tunables.h"
 
-// libr3d's kernels without O_FOLDQ (attn_h128_i8_prefill.hip, attn_h128_i8_decode.hip).
+// libr3d's kernels without O_FOLDQ (attn_h128_i8_decode.hip).
 extern "C" int bc_rad_attn_decode_h128_gqa8_i8(const RadArgs*, RadStream);
 extern "C" int64_t bc_rad_attn_decode_h128_gqa8_i8_scratch(const RadArgs*);
 
@@ -33,13 +32,6 @@ const RadConstraint kDecI8[] = {
     RAD_CEQ("window", 0), RAD_CEQ("head_dim", 128), RAD_CEQ("gqa", 8), RAD_CEQ("block_size", 16), RAD_CGE("causal", 0), RAD_CLE("q_len", 8),
     RAD_CIN("q_dtype", "bf16"), RAD_CIN("kv_dtype", "i8"),
 };
-const RadConstraint kPrefWI8[] = {
-    /* Decode sizes are libr3d's decode row (GLM11 M1): this library is listed first, so this row would take them.
-       That row is causal only: a non-causal windowed drafter of this shape would land on libr3d's slower window row. */
-    RAD_CGE("q_len", 9),
-    RAD_CGE("window", 1), RAD_CEQ("head_dim", 128), RAD_CEQ("gqa", 8), RAD_CEQ("block_size", 16), RAD_CEQ("causal", 1),
-    RAD_CIN("q_dtype", "bf16"), RAD_CIN("kv_dtype", "i8"),
-};
 const RadConstraint kQrowI8[] = {
     RAD_CGE("window", 0), RAD_CEQ("head_dim", 128), RAD_CEQ("gqa", 8), RAD_CEQ("block_size", 16), RAD_CGE("causal", 0), RAD_CGE("q_len", 9), RAD_CLE("q_len", 16),
     RAD_CIN("q_dtype", "bf16"), RAD_CIN("kv_dtype", "i8"),
@@ -55,11 +47,6 @@ const RadKernelInfo kRows[] = {
      "bf16 query, i8 kv cache (int8 K and V, one f16 scale each per token and head), bf16 out, f16 partials",
      RAD_DOMAIN_DEVICE, R4D_PRIO_ATTN_DECODE, kDecI8, (int)(sizeof(kDecI8) / sizeof(kDecI8[0])), tAttnSplit, (int)(sizeof(tAttnSplit) / sizeof((tAttnSplit)[0])), nullptr, nullptr, nullptr,
      bc_rad_attn_decode_h128_gqa8_i8, bc_rad_attn_decode_h128_gqa8_i8_scratch, nullptr, nullptr, nullptr},
-    {"attn_prefill_h128_gqa8w_i8_bc", "attn_paged", "attn", "paged causal attention with a sliding window, query-tiled (prefill / chunked prefill)",
-     "head_dim 128, 8 queries per kv head, paged block 16, varlen, window >= 1 from the launch argument",
-     "bf16 query, i8 kv cache (int8 K and V, one f16 scale each per token and head), bf16 out",
-     RAD_DOMAIN_DEVICE, R4D_PRIO_ATTN_PREFILL, kPrefWI8, (int)(sizeof(kPrefWI8) / sizeof(kPrefWI8[0])), nullptr, 0, nullptr, nullptr, nullptr,
-     r4d_rad_attn_prefill_h128_gqa8w_i8, nullptr, nullptr, nullptr, nullptr},
     {"attn_qrow_h128_gqa8_i8_bc", "attn_paged", "attn", "paged attention, any window, causal or not, split-KV (draft block); q at any row pitch",
      "head_dim 128, 8 queries per kv head as two groups of 4 a kv head, paged block 16, q_len <= 16",
      "bf16 query (any row pitch, a multiple of 4), i8 kv cache (int8 K and V, one f16 scale each per token and head), bf16 out, f16 partials",

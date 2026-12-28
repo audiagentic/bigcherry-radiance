@@ -1,20 +1,11 @@
-// libr3d-bc's gated-residual rows. hc_read_bf16_bc is libr4d's (RCS29 S12): its launcher, scratch size and shape hooks are libr4d's r4d_hc_bf16 unit, built as
-// units/hc_pristine.hip (the text unchanged through bc_gfx11_compat.h alone, extern "C" names with the suffix _p). Descriptor fields are libr4d's
-// (test_hc_rows_in_libr3d_bc.py).
-// hc_read_e4m3_bc and hc_write_read_e4m3_bc are upstream libr3d's rows with libr3d's unit, hooks and constraints (GLM11 C1). They are registered here
-// because libr3d is listed after libgeneric_gfx11 in the gfx1100 kernel lists, so without them those bands would not reach libr3d's rows.
-// Chain 1 is libr3d's answer for both; libr4d and libr3d answer concurrent as registry.cpp states.
+// Use libr3d gated residuals ahead of the generic library on gfx1100.
 #include <cstring>
 #include "rad_abi.h"
 #include "r4d_plugin.h"
 #include "r4d_args.h"
 
 extern "C" {
-int r4d_rad_hc_read_p(const RadArgs*, RadStream);
-int r4d_rad_hc_write_read_p(const RadArgs*, RadStream);
-int64_t r4d_rad_hc_read_scratch_p(const RadArgs*);
-// The E4M3 gated-residual read and write/read for gfx1100 are upstream libr3d's unit (libr3d/r3dh_hc_read.hip, compiled here as it is) with
-// libhalo's weight hooks (layout.cpp) and libr3d's shapes (shapes.cpp). Signatures as libr3d/r3d_plugin.h states them.
+// BF16 and E4M3 share libr3d launchers. E4M3 also uses the halo weight hooks.
 int r3d_rad_hc_read(const RadArgs*, RadStream);
 int r3d_rad_hc_write_read(const RadArgs*, RadStream);
 int64_t r3d_rad_hc_read_scratch(const RadArgs*);
@@ -43,7 +34,7 @@ const RadKernelInfo kRows[] = {
      "any M; n a multiple of 128 and at most 7552; hc 2..4; any lowrank; group 0 or 128",
      "bf16 stream and mixing matrices, f32 gain, bf16 out, E4M3 + f32 scale for the optional twin",
      RAD_DOMAIN_DEVICE, R4D_PRIO_ONLY, k_hc_read_bf16, (int)(sizeof(k_hc_read_bf16) / sizeof(k_hc_read_bf16[0])), nullptr, 0, nullptr, nullptr, nullptr,
-     r4d_rad_hc_read_p, r4d_rad_hc_read_scratch_p, nullptr, nullptr, r4d_shape_hc_read, nullptr, nullptr, 0},
+     r3d_rad_hc_read, r3d_rad_hc_read_scratch, nullptr, nullptr, r3d_shape_hc_read, nullptr, nullptr, 0},
     {"hc_read_e4m3_bc", "hc_read", "norm",
      "the gated residual's read with E4M3 mixing matrices (libr3d's unit)",
      "any M; n a multiple of 512 and at most 7552; hc 2..4; lowrank a multiple of 64 up to 512; group 0 or 128",
@@ -59,6 +50,7 @@ const RadKernelInfo kRows[] = {
 };
 
 const char* const kChainedRows[] = {
+    "hc_read_bf16_bc",
     "hc_read_e4m3_bc",
     "hc_write_read_e4m3_bc",
 };

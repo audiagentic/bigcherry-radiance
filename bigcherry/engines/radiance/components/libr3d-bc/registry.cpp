@@ -34,7 +34,7 @@ int bc_attn_h128_gqa8_row_count();
 const RadKernelInfo* bc_attn_h128_gqa8_row_at(int);
 int bc_attn_h128_gqa8_owns(const RadKernelInfo*);
 int bc_attn_h128_gqa8_chain(const RadKernelInfo*);
-// attention/attn_h128_gqa16_rows.cpp: the libr4d h128 gqa-16 attention rows (global prefill and decode, and the any-window row), Muse Glimmer at two ranks (GLM02).
+// attention/attn_h128_gqa16_rows.cpp: packed global and window attention.
 int bc_attn_h128_gqa16_row_count();
 const RadKernelInfo* bc_attn_h128_gqa16_row_at(int);
 int bc_attn_h128_gqa16_owns(const RadKernelInfo*);
@@ -44,7 +44,7 @@ int bc_quant_vit_row_count();
 const RadKernelInfo* bc_quant_vit_row_at(int);
 int bc_quant_vit_owns(const RadKernelInfo*);
 int bc_quant_vit_chain(const RadKernelInfo*);
-// kv/kv_store_rows.cpp: libr4d's KV-store rows kv_store_fp8, kv_store_page16_b16i8 and the fused qk_norm_rope_gate_kv_store_page16_b16i8 (RCS29 S08e part 3).
+// kv/kv_store_rows.cpp: packed KV stores, including fused QK normalization and rotary.
 int bc_kv_store_row_count();
 const RadKernelInfo* bc_kv_store_row_at(int);
 int bc_kv_store_owns(const RadKernelInfo*);
@@ -59,12 +59,12 @@ int bc_fused_quant_row_count();
 const RadKernelInfo* bc_fused_quant_row_at(int);
 int bc_fused_quant_owns(const RadKernelInfo*);
 int bc_fused_quant_chain(const RadKernelInfo*);
-// dense/dense_gdn_rows.cpp: libr4d's dense bf16 / w2a8 GEMM rows, gdn rows and prefetch (RCS29 S09).
+// dense/dense_gdn_rows.cpp: W2A8 GEMM and recurrent GDN with chained prefetch.
 int bc_dense_gdn_row_count();
 const RadKernelInfo* bc_dense_gdn_row_at(int);
 int bc_dense_gdn_owns(const RadKernelInfo*);
 int bc_dense_gdn_chain(const RadKernelInfo*);
-// residual/hc_rows.cpp: libr4d's gated-residual rows from a plain-shim copy of the unit (RCS29 S12).
+// residual/hc_rows.cpp: upstream libr3d gated residuals ahead of the generic rows.
 int bc_hc_row_count();
 const RadKernelInfo* bc_hc_row_at(int);
 int bc_hc_owns(const RadKernelInfo*);
@@ -88,25 +88,22 @@ int bc_w4_gemv_row_count();
 const RadKernelInfo* bc_w4_gemv_row_at(int);
 int bc_w4_gemv_owns(const RadKernelInfo*);
 int bc_w4_gemv_chain(const RadKernelInfo*);
-// attention/packed_rows.cpp: the packed 16/8 cache rows at head 256, page 4 (RSC46); after the IQR rows.
+// attention/packed_rows.cpp: the packed 16/8 cache rows at head 256, page 4 (RSC46); after W4 GEMV.
 int bc_packed_row_count();
 const RadKernelInfo* bc_packed_row_at(int);
 int bc_packed_owns(const RadKernelInfo*);
 int bc_packed_chain(const RadKernelInfo*);
-int bc_iqr_row_count();                  // ../kernel-shared/iqr/iqr_rows.cpp: the owned IQR GEMM rows, gfx1100's here
-const RadKernelInfo* bc_iqr_row_at(int);
 #ifdef BC_GROUPED_QUANT_AND_GDP
 constexpr int kOwnRows = grouped_quant_and_gdp::count;
 #else
 constexpr int kOwnRows = 0;
 #endif
 extern "C" int rad_kernel_count(void);
-// The rows moved from libr4d, after the own row (and the grouped rows, where built): the int8 GEMM rows, then the routed-experts IQR rows, then the int8 routed-experts rows, then the paged-prefill attention rows, then the attention decode rows, then the Flash-Next gqa-12 attention rows, then the vision attention and int8 quantiser rows, then the KV-store rows, then the bf16 routed-experts rows, then the fused quantiser rows, then the dense GEMM / gdn / prefetch rows, then the gated-residual rows.
+// Keep registration order stable across the family tables.
 const RadKernelInfo* moved_row_at(int j) {
-    // The last three tables are the helper's rows, the S13 audit's rows and the DeepSeek rows: everything before them is the chain below.
-    const int before = rad_kernel_count() - kOwnRows - bc_moe_helper_row_count() - bc_wfmt_row_count() - bc_w4_gemv_row_count() - bc_iqr_row_count() - bc_packed_row_count();
+    // Helper, weight format, W4 GEMV and packed rows follow the tables below.
+    const int before = rad_kernel_count() - kOwnRows - bc_moe_helper_row_count() - bc_wfmt_row_count() - bc_w4_gemv_row_count() - bc_packed_row_count();
     if (j >= rad_kernel_count() - kOwnRows - bc_packed_row_count()) return bc_packed_row_at(j - (rad_kernel_count() - kOwnRows - bc_packed_row_count()));
-    if (j >= before + bc_moe_helper_row_count() + bc_wfmt_row_count() + bc_w4_gemv_row_count()) return bc_iqr_row_at(j - before - bc_moe_helper_row_count() - bc_wfmt_row_count() - bc_w4_gemv_row_count());
     if (j >= before + bc_moe_helper_row_count() + bc_wfmt_row_count()) return bc_w4_gemv_row_at(j - before - bc_moe_helper_row_count() - bc_wfmt_row_count());
     if (j >= before + bc_moe_helper_row_count()) return bc_wfmt_row_at(j - before - bc_moe_helper_row_count());
     if (j >= before) return bc_moe_helper_row_at(j - before);
@@ -159,7 +156,7 @@ extern "C" int rad_kernel_schema_count(void) { return bc_schemas().count; }
 // one in under a --kernels list that names none. Without this, a list with no libr3 resolves those bands to no kernel.
 extern "C" int rad_plugin_uses_generic(void) { return 1; }
 extern "C" const RadOpSchema* rad_kernel_schema_at(int i) { return i >= 0 && i < bc_schemas().count ? bc_schemas().items[i] : nullptr; }
-extern "C" int rad_kernel_count(void) { return kOwnRows + bc_i8a8_row_count() + bc_moe_iqr_row_count() + bc_moe_w4i8_row_count() + bc_attn_prefill_row_count() + bc_attn_decode_row_count() + bc_attn_h128_gqa8_row_count() + bc_attn_h128_gqa16_row_count() + bc_quant_vit_row_count() + bc_kv_store_row_count() + bc_moe_bf16_row_count() + bc_fused_quant_row_count() + bc_dense_gdn_row_count() + bc_hc_row_count() + bc_moe_helper_row_count() + bc_wfmt_row_count() + bc_w4_gemv_row_count() + bc_iqr_row_count() + bc_packed_row_count(); }
+extern "C" int rad_kernel_count(void) { return kOwnRows + bc_i8a8_row_count() + bc_moe_iqr_row_count() + bc_moe_w4i8_row_count() + bc_attn_prefill_row_count() + bc_attn_decode_row_count() + bc_attn_h128_gqa8_row_count() + bc_attn_h128_gqa16_row_count() + bc_quant_vit_row_count() + bc_kv_store_row_count() + bc_moe_bf16_row_count() + bc_fused_quant_row_count() + bc_dense_gdn_row_count() + bc_hc_row_count() + bc_moe_helper_row_count() + bc_wfmt_row_count() + bc_w4_gemv_row_count() + bc_packed_row_count(); }
 extern "C" const RadKernelInfo* rad_kernel_at(int i) {
 #ifdef BC_GROUPED_QUANT_AND_GDP
     if (i >= 0 && i < kOwnRows) return &grouped_quant_and_gdp::rows[i];

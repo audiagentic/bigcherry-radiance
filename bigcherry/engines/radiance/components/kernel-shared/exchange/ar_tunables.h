@@ -1,7 +1,7 @@
 // libr4d's all-reduce launch tunables (RCS29 collectives): tAr, the wide launch's axes, and tArLane, the narrow launch beside compute, with the values arrays they name, as libr4d
-// declares them (r4d_rows.cpp), verbatim but for NELEM spelled out. Each translation unit that includes this header has its own copy (internal linkage). The launchers
+// declares them (r4d_rows.cpp), verbatim but for NELEM spelled out, with the three-rank two-shot's own ts_* axes in front. Each translation unit that includes this header has its own copy (internal linkage). The launchers
 // read the chosen point through r4d_cfg_ar (config.cpp). tools/tests/release/test_collective_rows_in_libexchange.py compares both tables (key, values, default, doc, count)
-// with libr4d's.
+// with libr4d's plus those axes.
 #pragma once
 #include <cstdint>
 #include "rad_abi.h"
@@ -27,8 +27,7 @@ const int64_t kArTsDuplex[] = { 0, 1 };
 const int64_t kArTsPiecesMin[] = { 0, 524288, 1048576, 2097152, 4194304, 8388608 };
 
 const RadTunable tAr[] = {
-  /* BC_VTP36_TS3P_AXES_AR (rad0032): read by the three-rank exact two-shot only */
-  /* BC_VTP36_TS3O_AXIS_AR (rad0033) */
+  /* The ts_* axes but ts_min are ours, not libr4d's: read by the three-rank exact two-shot only. */
   { "ts_coded_min", kArTsPiecesMin, (int)(sizeof(kArTsPiecesMin) / sizeof(kArTsPiecesMin[0])), 0, "three-rank exact host BF16: minimum elements for coded duplex exchange, 0 disables" },
   { "ts_once", kArTsDuplex, (int)(sizeof(kArTsDuplex) / sizeof(kArTsDuplex[0])), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, (int)(sizeof(kArTsPieces) / sizeof(kArTsPieces[0])), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },
@@ -45,8 +44,7 @@ const RadTunable tAr[] = {
 };
 
 const RadTunable tArLane[] = {
-  /* BC_VTP36_TS3P_AXES_LANE (rad0032): read by the three-rank exact two-shot only */
-  /* BC_VTP36_TS3O_AXIS_LANE (rad0033) */
+  /* The ts_* axes but ts_min are ours, not libr4d's: read by the three-rank exact two-shot only. */
   { "ts_coded_min", kArTsPiecesMin, (int)(sizeof(kArTsPiecesMin) / sizeof(kArTsPiecesMin[0])), 0, "three-rank exact host BF16: minimum elements for coded duplex exchange, 0 disables" },
   { "ts_once", kArTsDuplex, (int)(sizeof(kArTsDuplex) / sizeof(kArTsDuplex[0])), 0, "host-staged three-rank exact two-shot: 1 = a rank writes its reduced shard once, in its own scratch, and peers assemble from there" },
   { "ts_pieces", kArTsPieces, (int)(sizeof(kArTsPieces) / sizeof(kArTsPieces[0])), 1, "three-rank exact two-shot: pieces a block runs as a pipeline (both link directions at once); 1 = lockstep" },

@@ -1,5 +1,5 @@
-/* rad0017: what BigCherry adds to the all-reduce rendezvous of kernelcommon/rad_ar_entry.h. Upstream's code stays;
- * its hooks call these. Included at file scope; the templates take upstream's own types. */
+/* What the exchange libraries add to the all-reduce rendezvous of kernelcommon/rad_ar_entry.h. Upstream's code stays; the hooks
+ * of rad_ar_entry.h.rw call these. Included at file scope; the templates take upstream's own types. */
 #pragma once
 
 #include <chrono>
@@ -9,6 +9,8 @@
 
 #include <dlfcn.h>
 #include <hip/hip_runtime.h>
+
+#include "core/plugin/bc_shared_slot.h"
 
 /* One rendezvous per tensor-parallel group for the whole process: kernel libraries are dlopened RTLD_LOCAL, and a
  * group's ranks may run different libraries. Null when the host has no shared-slot service (standalone tools),
@@ -23,7 +25,7 @@ Rv* bc_ar_shared_rv(long long group) {
     char why[320] = "the host exports only half of the service";
     if (slot && current_owner) {
         char key[96];
-        std::snprintf(key, sizeof key, "libr4d.ar.rendezvous/v2/group=%lld", group);
+        std::snprintf(key, sizeof key, BC_EXCHANGE_KEY "%lld", group);
         void* storage = nullptr;
         if (slot(key, sizeof(Rv), alignof(Rv), [](void* p) { new (p) Rv(); }, &storage, why, sizeof why) == RAD_OK &&
             storage) {
@@ -69,7 +71,7 @@ int bc_ar_rv_wait(Rv& rv, std::unique_lock<std::mutex>& lk, int epoch, int world
 /* A rank that has published its buffers may have them mapped by peers. In an engine's group their cleanup is handed
  * to the engine before they are published, and taken back once the build succeeds. */
 template <class Inst>
-struct BcArPending_rad0017 {
+struct BcArPending {
     void* rv;
     Inst* in;
     int   dev;
@@ -77,14 +79,14 @@ struct BcArPending_rad0017 {
 };
 
 template <class Inst>
-BcArPending_rad0017<Inst>*& bc_ar_pending() {
-    static thread_local BcArPending_rad0017<Inst>* p = nullptr;
+BcArPending<Inst>*& bc_ar_pending() {
+    static thread_local BcArPending<Inst>* p = nullptr;
     return p;
 }
 
 template <class Inst>
 void bc_ar_free_pending(void* p) {
-    auto* pending = static_cast<BcArPending_rad0017<Inst>*>(p);
+    auto* pending = static_cast<BcArPending<Inst>*>(p);
     int previous = 0;
     const bool restore = hipGetDevice(&previous) == hipSuccess && previous != pending->dev;
     if (hipSetDevice(pending->dev) != hipSuccess)
@@ -104,7 +106,7 @@ int bc_ar_before_publish(Rv& rv, Inst* in, int dev, void (*free_fn)(Inst*)) {
     using DeferFn = int (*)(void*, void*, void (*)(void*));
     static const auto defer = reinterpret_cast<DeferFn>(dlsym(RTLD_DEFAULT, "rad_bc_defer_rank_cleanup"));
     static const auto forget = dlsym(RTLD_DEFAULT, "rad_bc_forget_rank_cleanup");
-    auto* pending = new (std::nothrow) BcArPending_rad0017<Inst>{&rv, in, dev, free_fn};
+    auto* pending = new (std::nothrow) BcArPending<Inst>{&rv, in, dev, free_fn};
     int rc = !pending ? RAD_E_NOMEM : defer && forget ? defer(&rv, pending, bc_ar_free_pending<Inst>) : RAD_E_STATE;
     if (rc != RAD_OK) {
         delete pending;
@@ -134,7 +136,7 @@ int bc_ar_build_failed(Rv& rv, Inst* in, int rc, void (*free_fn)(Inst*)) {
 
 template <class Inst>
 void bc_ar_build_done() {
-    BcArPending_rad0017<Inst>*& pending = bc_ar_pending<Inst>();
+    BcArPending<Inst>*& pending = bc_ar_pending<Inst>();
     if (!pending) return;
     using ForgetFn = void (*)(void*, void*);
     static const auto forget = reinterpret_cast<ForgetFn>(dlsym(RTLD_DEFAULT, "rad_bc_forget_rank_cleanup"));
