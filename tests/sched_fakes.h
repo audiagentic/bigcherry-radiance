@@ -230,6 +230,9 @@ struct FakeKV : IKVManager {
 
     uint64_t ensure_fail_id = 0;
     int ensure_error = RAD_OK;
+    /* One ensure() call, counted from 0, fails with a device error, as a failed loan recall would. */
+    int64_t ensure_calls = 0, ensure_fault_call = -1;
+    uint64_t ensure_faulted_id = 0;
     bool waiting_for_fleet = false;
     int ensure_admission(uint64_t id, int64_t n, int64_t keep, bool* waiting) override {
         *waiting = waiting_for_fleet;
@@ -237,6 +240,7 @@ struct FakeKV : IKVManager {
     }
     int ensure(uint64_t id, int64_t n) override {
         if (id == ensure_fail_id && ensure_error < 0) return ensure_error;
+        if (ensure_calls++ == ensure_fault_call) { ensure_faulted_id = id; return RAD_E_DEVICE; }
         auto it = seqs.find(id);
         if (it == seqs.end()) return RAD_E_NOTFOUND;
         Seq& q = it->second;
