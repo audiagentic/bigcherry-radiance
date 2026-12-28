@@ -22,6 +22,7 @@
  *   window > 0   causal: additionally pos - j < window; non-causal: |pos - j| < window, which is
  *                the two-sided reading libr4d's h128 kernel documents.
  */
+#include "rad_builder.h"
 #include "ref_common.h"
 #include "rad_yarn.h"
 #include "ref_ops.h"
@@ -324,6 +325,8 @@ static int attn_paged_impl(const RadArgs* a, const RadTensor* sinks, int oi,
                     return RAD_E_UNSUPPORTED;
         }
     }
+    if (rad_kvq_from_name(p_str(a, "kv_dtype", nullptr)) != RAD_KVQ_NONE)
+        return RAD_E_UNSUPPORTED;   /* the host oracle reads native layouts */
     if (numel(o) < rows * q_heads * head_dim) return RAD_E_SHAPE;
     if (kv->rank == 4 && kv->shape[2] != block_size) return RAD_E_SHAPE;
     /* The rotated int4 / int6 caches: dense rows of rad_kvr_row_bytes, each key's scales in its own
@@ -608,6 +611,8 @@ int ref_attn_paged_rel(const RadArgs* a, RadStream) {
             if (b0 < 0 || b1 < b0 || b1 > rows) return RAD_E_SHAPE;
         }
     }
+    if (rad_kvq_from_name(p_str(a, "kv_dtype", nullptr)) != RAD_KVQ_NONE)
+        return RAD_E_UNSUPPORTED;   /* the relative host oracle reads native layouts */
     const int64_t q_len = cus ? 0 : rows / n_seq;
     if (numel(o) < rows * q_heads * head_dim) return RAD_E_SHAPE;
     /* The bias operands: r at attn_paged's q pitch, rel_proj a [d_rel, extent] matrix, sinks one
@@ -1036,6 +1041,8 @@ int ref_attn_na3d(const RadArgs* a, RadStream) {
  * shape would write every token after the first from the wrong rows, so `row_stride` reads the
  * operand. */
 int ref_kv_store(const RadArgs* a, RadStream) {
+    if (rad_kvq_from_name(p_str(a, "kv_dtype", nullptr)) != RAD_KVQ_NONE)
+        return RAD_E_UNSUPPORTED;   /* a packed row needs its matching writer */
     if (!have(a, 4)) return RAD_E_INVAL;
     const RadTensor *k = &a->t[0], *v = &a->t[1], *sm = &a->t[2], *kv = &a->t[3];
 
