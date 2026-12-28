@@ -41,7 +41,8 @@
  * kWideFactor times longer, the same partial count; past that (prefill), one workgroup a row and no
  * scratch. The scratch hook sizes the partials; a launch handed too little runs unsplit.
  */
-#include "r4d_common.h"
+/* NCK04_FORMAT */ #include "r4d_common.h"
+#include "r4d_b16_kv.h"
 #include "r4d_q8.h"
 #include "r4d_args.h"
 #include "r4d_chain.h"
@@ -904,7 +905,25 @@ __device__ __forceinline__ void mqa_sparse_h256_fp8_body() {
 
 /* ====================================================================== bf16 path (KT = 16) */
 
-template <bool H8>
+/* NCK04_UNPACK */ template <bool Packed>
+__device__ __forceinline__ r4d_u32x4 nck_value_rad0127(const uint8_t* row, int lane) {
+    if constexpr (!Packed) return *(g_cu32x4)(row + kD * 2 + lane * 16);
+    using F = R4dKvBytes<RAD_KVQ_B16I8>;
+    static_assert(F::group > 0 && F::row16 == F::value_scale16 + 16 * sizeof(_Float16) / F::group);
+    // A lane's eight consecutive values share a scale. Round once entering the BF16 PV tile.
+
+    typedef signed char I8x8 __attribute__((ext_vector_type(8)));
+    static_assert(kD == 32 * sizeof(I8x8) && F::group % sizeof(I8x8) == 0);
+    const int d = lane * sizeof(I8x8);
+    const I8x8 q = *(const I8x8*)(row + kD / 16 * F::value16 + d);
+    const float scale = (float)*(const _Float16*)(row + kD / 16 * F::value_scale16 + 2 * (d / F::group));
+    v8s_t v;
+#pragma unroll
+    for (int i=0; i<8; ++i) v[i] = (short)f32_to_bf16((float)q[i] * scale);
+    return __builtin_bit_cast(r4d_u32x4, v);
+}
+
+template <bool H8, bool Packed>
 __device__ __forceinline__ void mqa_sparse_h256_bf16_body() {
     /* Total LDS: 8448 (s_kv) + (2048 or 4096) (s_x) + 16 (s_ok) = 10512 B (H8) or 12560 B (H16). */
     __shared__ KvTileBf16 s_kv;
@@ -1003,8 +1022,8 @@ __device__ __forceinline__ void mqa_sparse_h256_bf16_body() {
 #pragma unroll
                 for (int j = 0; j < 4; ++j) raw_k[j] = *(g_cu32x4)((kv + (size_t)off[j]) + lane * 16);
 #pragma unroll
-                for (int j = 0; j < 4; ++j)
-                    raw_v[j] = *(g_cu32x4)((kv + (size_t)off[j]) + kD * 2 + lane * 16);
+                /* NCK04_FLAT */ for (int j = 0; j < 4; ++j)
+                    raw_v[j] = nck_value_rad0127<Packed>(kv + (size_t)off[j], lane);
             } else {
 #pragma unroll
                 for (int j = 0; j < 4; ++j) {
@@ -1013,8 +1032,8 @@ __device__ __forceinline__ void mqa_sparse_h256_bf16_body() {
                 }
 #pragma unroll
                 for (int j = 0; j < 4; ++j) {
-                    if ((ok_bits >> j) & 1u)
-                        raw_v[j] = *(g_cu32x4)((kv + (size_t)off[j]) + kD * 2 + lane * 16);
+                    /* NCK04_FLAT_TAIL */ if ((ok_bits >> j) & 1u)
+                        raw_v[j] = nck_value_rad0127<Packed>(kv + (size_t)off[j], lane);
                     else
                         raw_v[j] = (r4d_u32x4){ 0u, 0u, 0u, 0u };
                 }
@@ -1031,7 +1050,7 @@ __device__ __forceinline__ void mqa_sparse_h256_bf16_body() {
 #pragma unroll
                 for (int j = 0; j < 4; ++j) raw_k[j] = *(g_cu32x4)(rp[j] + lane * 16);
 #pragma unroll
-                for (int j = 0; j < 4; ++j) raw_v[j] = *(g_cu32x4)(rp[j] + kD * 2 + lane * 16);
+                /* NCK04_PAGED */ for (int j = 0; j < 4; ++j) raw_v[j] = nck_value_rad0127<Packed>(rp[j], lane);
             } else {
 #pragma unroll
                 for (int j = 0; j < 4; ++j) {
@@ -1040,7 +1059,7 @@ __device__ __forceinline__ void mqa_sparse_h256_bf16_body() {
                 }
 #pragma unroll
                 for (int j = 0; j < 4; ++j) {
-                    if (rp[j]) raw_v[j] = *(g_cu32x4)(rp[j] + kD * 2 + lane * 16);
+                    /* NCK04_PAGED_TAIL */ if (rp[j]) raw_v[j] = nck_value_rad0127<Packed>(rp[j], lane);
                     else       raw_v[j] = (r4d_u32x4){ 0u, 0u, 0u, 0u };
                 }
             }
@@ -1238,7 +1257,7 @@ __device__ __forceinline__ void mqa_sparse_h256_bf16_body() {
     store_output(r, sp, hg, n, head, sl, lane, hh, hv, o, m, lt, s_kv.out);
 }
 
-template <bool FP8, bool H8, class CH>
+/* NCK04_KERNEL */ template <bool FP8, bool H8, class CH, bool Packed>
 __global__ __launch_bounds__(kThreads) R4D_WAVES(H8 ? 6 : 5)
 void mqa_sparse_h256_kernel(Meta M) {
     /* mqa_karg() reloads Meta fields from a copied kernarg base register after the wait, so
@@ -1246,7 +1265,7 @@ void mqa_sparse_h256_kernel(Meta M) {
     if (CH::on) r4d_chain_wait();
     (void)M;
     if constexpr (FP8) mqa_sparse_h256_fp8_body<H8>();
-    else               mqa_sparse_h256_bf16_body<H8>();
+    else               /* NCK04_BODY */ mqa_sparse_h256_bf16_body<H8, Packed>();
     if (CH::on) r4d_chain_done();
 }
 
@@ -1417,11 +1436,11 @@ int split_chunk(long max_sel) {
     return (int)std::max<long>(c, kMinChunk);
 }
 
-template <bool FP8, bool H8>
+/* NCK04_EMIT */ template <bool FP8, bool H8, bool Packed = false>
 int emit_mqa_main(RadStream s, bool chain_main, dim3 grid, Meta m) {
     return chain_main
-        ? R4D_EMIT(s, (mqa_sparse_h256_kernel<FP8, H8, r4dchain>),     grid, dim3(kThreads), 0, m)
-        : R4D_EMIT(s, (mqa_sparse_h256_kernel<FP8, H8, R4dUnchained>), grid, dim3(kThreads), 0, m);
+        ? R4D_EMIT(s, (/* NCK04_CHAIN */ mqa_sparse_h256_kernel<FP8, H8, r4dchain, Packed>),     grid, dim3(kThreads), 0, m)
+        : R4D_EMIT(s, (/* NCK04_PLAIN */ mqa_sparse_h256_kernel<FP8, H8, R4dUnchained, Packed>), grid, dim3(kThreads), 0, m);
 }
 
 } /* namespace */
@@ -1457,12 +1476,14 @@ extern "C" int r4d_rad_mqa_attn_sparse_h256(const RadArgs* a, RadStream s) {
     const char* dt   = r4d_gets(a, "dtype");
 
     bool fp8 = false;
-    if (kvd && *kvd) {
+    /* NCK04_ACCEPT */ const bool mixed = kvd && !std::strcmp(kvd, "bf16_i8");
+    if (mixed && (heads != 16 || bs != 16)) return R4D_NO(RAD_E_UNSUPPORTED);
+    if (!mixed && kvd && *kvd) {
         if (!std::strcmp(kvd, "fp8_ds")) fp8 = true;
         else if (std::strcmp(kvd, "bf16")) return R4D_NO(RAD_E_UNSUPPORTED);
     }
     if (dt && *dt && std::strcmp(dt, "bf16")) return R4D_NO(RAD_E_UNSUPPORTED);
-    if (q->dtype != RAD_BF16 || out->dtype != RAD_BF16 || kv->dtype != (fp8 ? RAD_U8 : RAD_BF16) ||
+    if (q->dtype != RAD_BF16 || out->dtype != RAD_BF16 || /* NCK04_BYTES */ kv->dtype != ((fp8 || mixed) ? RAD_U8 : RAD_BF16) ||
         slots->dtype != RAD_I32 || len->dtype != RAD_I32)
         return R4D_NO(RAD_E_DTYPE);
     if (M < 1 || M > 65535 || heads < 1 || heads > 64 || D != kD || bs < 1) return R4D_NO(RAD_E_SHAPE);
@@ -1509,7 +1530,7 @@ extern "C" int r4d_rad_mqa_attn_sparse_h256(const RadArgs* a, RadStream s) {
         }
         if (((uintptr_t)oq->data & 3) || (oq_r & 3)) return R4D_NO(RAD_E_UNSUPPORTED);
     }
-    const long row = fp8 ? 2 * kD + 4 * (2 * kD / 128) : 2 * kD;
+    /* NCK04_ROW */ const long row = mixed ? kD / 16 * R4dKvBytes<RAD_KVQ_B16I8>::row16 : fp8 ? 2 * kD + 4 * (2 * kD / 128) : 2 * kD;
     if (kv->rank != 4 || kv->shape[0] < 1 || kv->shape[1] != 1 || kv->shape[2] != bs ||
         kv->shape[3] < row || kv->stride[3] != 1 || kv->stride[2] < row ||
         kv->stride[0] < bs * kv->stride[2] || (long)kv->shape[0] * bs > INT_MAX)
@@ -1520,7 +1541,7 @@ extern "C" int r4d_rad_mqa_attn_sparse_h256(const RadArgs* a, RadStream s) {
         return R4D_NO(RAD_E_SHAPE);
     if (len->rank != 1 || len->shape[0] < M || len->stride[0] < 1) return R4D_NO(RAD_E_SHAPE);
     /* Key rows are read 16 bytes at a time (bf16 K/V halves or fp8 K/V + float4 scales). */
-    const long eb = fp8 ? 1 : 2, al = 16;
+    /* NCK04_STRIDE */ const long eb = (fp8 || mixed) ? 1 : 2, al = 16;
     if (((uintptr_t)kv->data % al) || (kv->stride[0] * eb) % al || (kv->stride[2] * eb) % al)
         return R4D_NO(RAD_E_UNSUPPORTED);
 
@@ -1576,7 +1597,9 @@ extern "C" int r4d_rad_mqa_attn_sparse_h256(const RadArgs* a, RadStream s) {
     const dim3 grid(gx, (unsigned)m.splits, (unsigned)hg);
     const bool chain_req = r4d_geti_or(a, "chain", 0) != 0 && M <= 32;
     const bool h8 = heads <= 8;
-    const int rc = fp8
+    /* NCK04_DISPATCH */ const int rc = mixed
+        ? emit_mqa_main<false, false, true>(s, chain_req, grid, m)
+        : fp8
         ? (h8 ? emit_mqa_main<true,  true>(s, chain_req, grid, m)
               : emit_mqa_main<true,  false>(s, chain_req, grid, m))
         : (h8 ? emit_mqa_main<false, true>(s, chain_req, grid, m)
