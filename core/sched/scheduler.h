@@ -182,6 +182,7 @@ struct SchedReq {
      * avoids repeating cache-evicting restore_plan() and full-prompt hashing on every decode step
      * until free KV room actually grows or runners finish. */
     int64_t  restore_wait_free = -1;
+    int64_t  restore_wait_reclaimable = -1;
     /* That attempt's restore came back cut (SchedMetrics::prefix_restore_cuts, counted once the
      * admission happens). */
     bool     restore_cut = false;

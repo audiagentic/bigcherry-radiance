@@ -832,6 +832,7 @@ int Scheduler::add_locked(std::unique_ptr<Request> r) {
     s.host_runs.clear();   /* BC_RSC26_HOST_TOKENS_RESET */
     s.cached_host = 0;
     s.restore_wait_free = -1;
+    s.restore_wait_reclaimable = -1;
     s.restore_cut = false;
     s.media_no_skip = false;
     s.media_skip_checked = false;
@@ -2502,16 +2503,24 @@ int Scheduler::admit_one(SchedReq& s, int64_t budget, int64_t reserve,
         const bool defer_wait = n_deferred_ > 0 && !s.restore_waited;
         const bool hold_for_runners = runners_busy && kv_->can_ever_fit(s.seq_len() + 1);
         const bool whole_only = defer_wait || hold_for_runners;
-        int64_t avail_free = INT64_MAX;
+        int64_t avail_free = INT64_MAX, min_room = INT64_MAX;
         if (hold_for_runners) {
             const auto& cg = pc_->cached_groups();
-            for (int32_t g : cg) avail_free = std::min(avail_free, kv_->free_blocks(g));
+            for (int32_t g : cg) {
+                avail_free = std::min(avail_free, kv_->free_blocks(g));
+                const int64_t reclaimable = kv_->total_blocks(g) - kv_->held_blocks(g) + kv_->cache_only_blocks(g);
+                min_room = std::min(min_room, reclaimable);
+            }
             if (avail_free == INT64_MAX) avail_free = 0;
-            if (!defer_wait && s.restore_wait_free >= 0 && avail_free <= s.restore_wait_free) {
+            if (!defer_wait && s.restore_wait_free >= 0 && avail_free <= s.restore_wait_free &&
+                min_room <= s.restore_wait_reclaimable) {
                 room_wait_ = true;
                 return kAdmitWait;
             }
         }
+        if (hold_for_runners && s.restore_wait_free >= 0)
+            RAD_DEBUG("admit %llu: retry restore free=%lld reclaimable=%lld",
+                      (unsigned long long)r.id, (long long)avail_free, (long long)min_room);
         const RestoreResult rr = pc_->restore(r, whole_only);
         /* BC_RSC26_HOST_TOKENS_TAKE: union with earlier attempts', so a range restored twice counts once. */
         for (const auto& run : pc_->take_restored_runs()) s.host_runs.push_back(run);
@@ -2539,13 +2548,17 @@ int Scheduler::admit_one(SchedReq& s, int64_t budget, int64_t reserve,
                           (unsigned long long)r.id, n_deferred_);
                 return RAD_E_FULL;
             }
-            if (hold_for_runners) s.restore_wait_free = avail_free;
+            if (hold_for_runners) {
+                s.restore_wait_free = avail_free;
+                s.restore_wait_reclaimable = min_room;
+            }
             room_wait_ = true;
-            RAD_DEBUG("admit %llu: the restore waits for active runner(s) to free KV room",
-                      (unsigned long long)r.id);
+            RAD_DEBUG("admit %llu: the restore waits for active runner(s) to free KV room free=%lld reclaimable=%lld",
+                      (unsigned long long)r.id, (long long)avail_free, (long long)min_room);
             return kAdmitWait;
         }
         s.restore_wait_free = -1;
+        s.restore_wait_reclaimable = -1;
         s.restore_cut = rr == RestoreResult::Cut;
         HitCap cap;
         const bool capped = refill_cap(r, &cap);
