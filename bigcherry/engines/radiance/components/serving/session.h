@@ -162,7 +162,7 @@ struct EngineStart {
     nlohmann::json plan_reuse = nlohmann::json::object();
     nlohmann::json phase_ms = nlohmann::json::object();
     std::uint64_t native_helper_resident_mib = 0; // measured by the owner, outside the engine's P1 record
-    bool resumable_checkpoints = false;           // calibrated so: its RAM cache is not saved over a stop (RSC38)
+    bool resumable_checkpoints = false;           // save even a kept RAM file before starting the stop grace
     // A forced placement schedule (`quality` or `serve --lab-experiment`): the placement transactions the helper
     // must have committed when scoring ends or serving stops (steps x repeat); 0 for every other start.
     std::uint64_t forced_transactions = 0;
@@ -206,6 +206,7 @@ struct Hooks {
     // The cards (PCI addresses) an engine child, measuring or serving, is about to take: called before it is launched, so
     // the owner can read their VRAM counters first and wait for them after (Session::card_sys_root).
     Callback<void(const std::vector<std::string>&)> engine_cards;
+    Callback<void()> await_measurement_release;
     Callback<void(const std::string&)> selected_segment; // journal a unique helper segment before measuring
     // RSC38: a measuring pass is about to take real host memory for this draft: kept caches in its way go first.
     Callback<void(const v2::Manifest&, const std::filesystem::path& sys_root)> make_room;

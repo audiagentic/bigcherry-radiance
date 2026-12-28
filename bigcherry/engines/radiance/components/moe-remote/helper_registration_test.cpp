@@ -64,7 +64,7 @@ int main() {
         const auto t0 = std::chrono::steady_clock::now();
         check(await_helpers_registered(s.h(), w, milliseconds(50)) == WaitResult::Timeout, "never registers: times out");
         check(std::chrono::steady_clock::now() - t0 < milliseconds(5000), "bounded by the given bound");
-        check(load(&s.h()->helper_fault) != 0, "timeout raises the sticky helper fault");
+        check(load(&s.h()->helper_fault) == fault_by_helper(0), "timeout raises the sticky helper fault, naming the one helper");
         const auto t1 = std::chrono::steady_clock::now();
         check(await_helpers_registered(s.h(), w, milliseconds(100000)) == WaitResult::Fault, "after the fault nothing waits");
         check(std::chrono::steady_clock::now() - t1 < milliseconds(1000), "fault ends later waits at once");
@@ -81,7 +81,7 @@ int main() {
         const WaitResult r = await_helpers_registered(s.h(), w, milliseconds(20000));
         check(r == WaitResult::Fault, "a dead helper fails the barrier");
         check(std::chrono::steady_clock::now() - t0 < milliseconds(5000), "a dead helper does not wait out the bound");
-        check(load(&s.h()->helper_fault) != 0, "death leaves the sticky fault");
+        check(load(&s.h()->helper_fault) == fault_by_helper(0), "death leaves the sticky fault, naming the one helper");
         w.stop();
     }
     {   // helper dies after it is watched: the watcher raises the fault; the barrier then fails at once. The test waits
@@ -95,7 +95,7 @@ int main() {
         check(w.watching(0), "the watcher holds the helper");
         kill(p, SIGKILL); waitpid(p, nullptr, 0);
         while (!load(&s.h()->helper_fault) && std::chrono::steady_clock::now() < limit) std::this_thread::yield();
-        check(load(&s.h()->helper_fault) != 0, "the watcher raised the fault for the dead helper");
+        check(load(&s.h()->helper_fault) == fault_by_helper(0), "the watcher raised the fault for the dead helper, naming the one helper");
         check(await_helpers_registered(s.h(), w, milliseconds(20000)) == WaitResult::Fault, "a helper that died while watched fails the barrier");
         w.stop();
     }

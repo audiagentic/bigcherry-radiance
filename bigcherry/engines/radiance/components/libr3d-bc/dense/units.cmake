@@ -1,7 +1,4 @@
-# Keep the wrapper path stable because it contributes to the HIP compilation ID.
-set(w ${CMAKE_CURRENT_BINARY_DIR}/units/s09_gemm_w2a8.hip)
-file(GENERATE OUTPUT ${w} CONTENT "#include \"bc_gfx11_i8.h\"\n#include \"../r4d-src/r4d_gemm_w2a8_nt.hip\"\n")
-set(dense_gdn_units "${r4d_rw}/r4d_gdn_recurrent_update_k128_v128_bf16_fp32state.hip" "${w}" "${r4d}/r4d_prefetch.hip")
+set(dense_gdn_units "${r4d_rw}/r4d_gdn_recurrent_update_k128_v128_bf16_fp32state.hip" "${r4d}/r4d_prefetch.hip")
 
 # libr4d's fused gate / norm quantiser unit (RCS29 S10) with the store-counter rule of rewrites.txt applied by the parent rewrite step.
 set(fused_quant_unit "${r4d_rw}/r4d_fused_quant.hip")

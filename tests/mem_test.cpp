@@ -8721,6 +8721,43 @@ static std::vector<VramFacts> nemo_ranks(const Config& c) {
 static int64_t nemo_tokens(size_t i, int64_t mib) {
     return i < 2 ? int64_t{1} << 40 : (mib * (int64_t{1} << 20) - 75770000) / 10404;
 }
+TEST(expert_pairs_keep_top_k_and_use_the_largest_spare_then_rank_order) {
+    CHECK(vram_move_pairs({14,10}, {8,20}, 9) == "10,14");
+    CHECK(vram_move_pairs({26,26,12}, {20,20,34}, 10) == "20,20,24");
+    CHECK(vram_move_pairs({24,16,16,16}, {14,18,20,20}, 8) == "14,18,20,20");
+    CHECK(vram_move_pairs({18,16,16}, {14,20,20}, 8) == "14,18,18");
+    CHECK(vram_move_pairs({18,16,16}, {16,20,20}, 8) == "16,18,16");
+    CHECK(vram_move_pairs({16,16}, {0,0}, 8).empty());
+    CHECK(vram_move_pairs({18,16}, {12,18}, 8) == "16,18");
+}
+TEST(expert_overflow_keeps_the_largest_pool_and_only_spills_the_short_rank) {
+    constexpr int64_t MiB = 1 << 20;
+    for (const char* mode : {"fixed", "spill"}) {
+        Config c = derive_config();
+        c.expert_split_fit = mode;
+        std::vector<VramFacts> facts(2, hand_facts(true));
+        facts[0].expert_count = 60;
+        facts[1].expert_count = 20;
+        for (auto& f : facts) {
+            f.experts = f.expert_count * 200 * MiB;
+            f.expert_least = 10;
+            f.expert_spare = 32 * MiB;
+        }
+        auto trial = [&](int64_t minimum) {
+            return vram_partial_fit(c, {12032 * MiB, 4032 * MiB}, {minimum, 200 * MiB}, 100000,
+                                    [](size_t, int64_t pool) { return pool * 16; }, &facts);
+        };
+        const auto r = trial(200 * MiB);
+        CHECK(r.per_rank && r.partial && !r.fit);
+        CHECK_EQ(r.pool_mib[0], 200);
+        CHECK_EQ(r.weights_mib[0], 4096 + 10800);
+        CHECK_EQ(r.weights_mib[1], 4096 + 4032);
+        CHECK_EQ(r.tokens, 3200);
+        CHECK(r.proposal == (c.expert_split_fit == "spill" ? "52,28" : ""));
+        CHECK_EQ(trial(11000 * MiB).short_rank, 0);
+        CHECK_EQ(trial(-1).short_rank, 0);
+    }
+}
 TEST(experts_first_on_unequal_ranks_counts_from_the_rank_that_binds) {
     constexpr int64_t MiB = 1 << 20, expert = 29 * 3342336ll;
     Config c = derive_config();

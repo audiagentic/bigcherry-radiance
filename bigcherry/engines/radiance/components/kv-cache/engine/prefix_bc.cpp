@@ -261,20 +261,39 @@ void PrefixCache::set_tiers(IdleTiers* t) {
 
 void PrefixCache::host_index(const BlockHash& k, Entry& e) {
     if (e.host_left) return;
-    (e.first_child.valid() ? host_inner_ : host_leaves_).emplace(left_seq_ + 1, k);
+    e.host_used_ns = e.used_ns;
     e.host_left = ++left_seq_;
+    const auto key = host_rank(e);
+    (e.first_child.valid() ? host_inner_ : host_leaves_).emplace(key, k);
+    if (std::get<0>(key)) expirations_.emplace(std::pair{e.returned_until, e.host_left}, k);
 }
 
 void PrefixCache::host_unindex(Entry& e) const {
     if (!e.host_left) return;
-    if (!host_leaves_.erase(e.host_left)) host_inner_.erase(e.host_left);
+    const auto key = host_rank(e);
+    if (!host_leaves_.erase(key)) host_inner_.erase(key);
+    if (std::get<0>(key)) expirations_.erase({e.returned_until, e.host_left});
     e.host_left = 0;
 }
 
 void PrefixCache::host_move(const Entry& e, bool leaf) {
     if (!e.host_left) return;
-    auto node = (leaf ? host_inner_ : host_leaves_).extract(e.host_left);
+    auto node = (leaf ? host_inner_ : host_leaves_).extract(host_rank(e));
     if (!node.empty()) (leaf ? host_leaves_ : host_inner_).insert(std::move(node));
+}
+
+// Age both ends and their parents, including entries temporarily held by a restore.
+void PrefixCache::advance_host_clock() {
+    while (!expirations_.empty() && expirations_.begin()->first.first <= uint64_t(admitted_) + 1) {
+        const auto it = expirations_.begin();
+        const auto& e = map_.at(it->second);
+        auto& index = e.first_child.valid() ? host_inner_ : host_leaves_;
+        auto node = index.extract(host_rank(e));
+        std::get<0>(node.key()) = false;
+        index.insert(std::move(node));
+        expirations_.erase(it);
+    }
+    ++admitted_;
 }
 
 bool PrefixCache::entry_protected(const BlockHash& k, const Entry& e) const {
@@ -375,6 +394,16 @@ void PrefixCache::release_source(const BlockHash& key) {
         for (size_t k = 0; k < entry_groups_.size() && k < blocks.size(); ++k)
             kv_->release_block(entry_groups_[k], blocks[k]);
     quarantine_.erase(q);
+}
+
+void PrefixCache::configure_window(IdleTiers& tier, const bc::kv_cache::Window& window, int64_t tokens) {
+    // Mirror the scheduler's initial reserve without changing its pre-trim state.
+    int64_t reserve = 0;
+    for (size_t i = 0; i < groups_.size(); ++i) {
+        const int64_t per = std::max<int64_t>(1, blocks_per_entry(i));
+        reserve = std::max(reserve, (kv_->total_blocks(groups_[i]) / 4 + per - 1) / per);
+    }
+    tier.configure_window(window, block_size_ > 0 ? tokens / block_size_ : 0, reserve);
 }
 
 void PrefixCache::note_reserve(int32_t group, int64_t blocks) {
@@ -575,26 +604,10 @@ struct PrefixCache::FrontWalk final : bc::kv_cache::Candidates {
 };
 
 bool PrefixCache::oldest_host_leaf(BlockHash* key) const {
-    /* Passed over: only leaves with a job out or protected just now, as many as there are such. */
-    for (const auto& [left, k] : host_leaves_) {
+    for (const auto& [rank, k] : host_leaves_) {
         if (held_.count(k) || (reclaim_spare_ && reclaim_spare_->count(k)) || handed(k) || reserved(k) ||
-            !tiers_->host_only(k))                     /* last: it takes the tier's lock */
-            continue;
+            !tiers_->host_only(k)) continue;
         *key = k;
-        return true;
-    }
-    return false;
-}
-
-/* The host-only leaf that left VRAM last, passing over those that would themselves take k's place. One below k never
- * would: an entry is reused at least as often as what follows it. */
-bool PrefixCache::newest_host_leaf(const Entry& k, BlockHash* key) {
-    for (auto it = host_leaves_.rbegin(); it != host_leaves_.rend(); ++it) {
-        const BlockHash& h = it->second;
-        if (held_.count(h) || (reclaim_spare_ && reclaim_spare_->count(h)) || handed(h) || reserved(h) ||
-            !tiers_->host_only(h) || method().admits(value_of(map_.find(h)->second), value_of(k)))
-            continue;
-        *key = h;
         return true;
     }
     return false;
@@ -745,8 +758,8 @@ int64_t PrefixCache::discard(const BlockHash& k, int64_t* resident) {
 
 /* An exclusive method's host has a permanent part, its capacity less the overlap the method keeps in step with VRAM.
  * An entry leaving VRAM takes a place there freely while there is one; after that the method says whether it replaces
- * the oldest host-only leaf, and the loser is removed: an entry others follow stays all the same, and the end that left
- * VRAM last goes for it. */
+ * the least valuable eligible leaf. A parent must stay while it has children, even if a cancelled
+ * restore stamped one of its children later. In that case the eligible leaf gives up its place. */
 bool PrefixCache::admit(const BlockHash& k, Entry& e, int64_t* freed) {
     if (!tiers_->exclusive()) return true;
     const int64_t cap = tiers_->host_capacity(), permanent = cap - std::min(cap, overlap_target());
@@ -757,26 +770,21 @@ bool PrefixCache::admit(const BlockHash& k, Entry& e, int64_t* freed) {
         (ranks || (oldest_host_leaf(&old) && old != k))) {
         /* Ranked: an entry others follow may cost its own conversation its end; one at the end may not. */
         if (ranks ? ranked_leaf(e.first_child.valid() ? nullptr : &k, &old)
-                  : method().admits(value_of(e), value_of(map_.find(old)->second))) {
+                  : e.first_child.valid() || method().admits(value_of(e), value_of(map_.find(old)->second))) {
 #else
     if (tiers_->host_only_entries() >= permanent &&
         oldest_host_leaf(&old) && old != k) {
-        if (method().admits(value_of(e), value_of(map_.find(old)->second))) {
+        if (e.first_child.valid() || method().admits(value_of(e), value_of(map_.find(old)->second))) {
 #endif
             tiers_->note_host_drop();
             (void)discard(old, nullptr);
-        } else if (e.first_child.valid()) {
-            /* What follows k is of no use without it, and a chain leaves its end first: k stays and an end goes. */
-            if (newest_host_leaf(e, &old)) {
-                tiers_->note_host_drop();
-                (void)discard(old, nullptr);
-            }
         } else if (!held_.count(k)) {
+            advance_host_clock();  // refused departures also age the protected rows
             (void)discard(k, freed);
             return false;
         }
     }
-    ++admitted_;
+    advance_host_clock();
 #ifdef BC_KV_RANKED_CUTS   /* rad0133 (experiment kv-conversation) */
     tiers_->note_admitted();
 #endif
@@ -798,6 +806,8 @@ uint32_t PrefixCache::reuse_of(const Entry& e) const { return aged(e.reuse, e.re
 void PrefixCache::set_reuse(Entry& e, uint32_t count) {
     e.reuse = (uint8_t)std::min<uint32_t>(255, count);
     e.reuse_epoch = reuse_epoch();
+    if (count && tiers_ && tiers_->exclusive())
+        e.returned_until = uint64_t(admitted_) + tiers_->host_capacity();
 }
 
 void PrefixCache::note_adopted(const std::vector<int32_t>& tokens, const std::vector<MMContentKey>& mm,
@@ -809,7 +819,13 @@ void PrefixCache::note_adopted(const std::vector<int32_t>& tokens, const std::ve
     for (int64_t b = std::max<int64_t>(0, from) / block_size_; b < n; ++b) {
         const auto it = map_.find(hs[(size_t)b]);
         if (it == map_.end()) continue;
-        if (tiers_) set_reuse(it->second, reuse_of(it->second) + 1u);
+        if (tiers_) {
+            auto& entry = it->second;
+            const bool indexed = entry.host_left != 0;
+            if (indexed) host_unindex(entry);
+            set_reuse(entry, reuse_of(entry) + 1u);
+            if (indexed) host_index(hs[(size_t)b], entry);
+        }
         if (it->second.early_from != 0) {
             const auto live = early_live_.find(it->second.early_from);
             early += live != early_live_.end() && live->second == it->second.early_epoch;
@@ -1109,6 +1125,7 @@ void PrefixCache::bc_clear() {
     ghost_.clear();
     std::fill(ghost_ring_.begin(), ghost_ring_.end(), BlockHash{});
     ghost_at_ = 0;
+    expirations_.clear();
     host_leaves_.clear();
     host_inner_.clear();
     drop_wait_.clear();

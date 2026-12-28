@@ -258,6 +258,46 @@ static void Lane_DrainAndRequestIdentity() {
 // A model shape for the layout tests (the shipped paths read theirs from the container).
 static constexpr LayoutShape fixture_shape() { return LayoutShape{kHidden, kTopK, kExperts, kMaxRows, kActGroup, 640}; }
 
+/* RUM31: the request error names the helper that failed or refused, and no helper for an engine fault. */
+static void FaultReason_NamesTheCause() {
+    const Topology t{2,1};
+    Layout l{};
+    check(wire::layout_for(fixture_shape(),48,t,&l)==Refusal::None,"fault reason layout");
+    std::vector<uint8_t> store(size_t(l.bytes)+kPage);
+    void* base=reinterpret_cast<void*>((reinterpret_cast<uintptr_t>(store.data())+kPage-1)&~uintptr_t(kPage-1));
+    Header* h=static_cast<Header*>(base);
+    char why[96];
+    const auto reset=[&] {
+        check(wire::init(base,size_t(l.bytes),fixture_shape(),48,t,kManifest)==Refusal::None,"fault reason init");
+        h->helper_pid[0]=100; h->helper_pid[1]=101;
+    };
+    const auto says=[&](const char* text) { return helper_fault_reason(base,why,sizeof why) && !std::strcmp(why,text); };
+
+    reset();
+    check(!helper_fault_reason(base,why,sizeof why),"no fault names nobody");
+    raise_fault(h);                      /* the engine first ... */
+    raise_fault(h,fault_by_helper(0));   /* ... then the helpers that follow it */
+    raise_fault(h,fault_by_helper(1));
+    check(!helper_fault_reason(base,why,sizeof why),"an engine fault names no helper");
+    reset();
+    raise_fault(h,fault_by_helper(1));
+    raise_fault(h,fault_by_helper(0));
+    raise_fault(h);
+    check(says("remote MoE helper 1 (pid 101) failed"),"the first failed helper is named");
+
+    for (const bool engine_first : {false,true}) {
+        reset();
+        const uint32_t lane=lane_of(slot_of(1,0,t.ranks),kSmallClasses,h->counts.slots);
+        Request* q=lane_request(base,lane,1);
+        q->status=-22;
+        h->lane[lane].request_sequence=1; h->lane[lane].done_sequence=1;
+        if (engine_first) raise_fault(h);
+        check(says("remote MoE helper 1 (pid 101) refused a request (status -22)"),"a refused request names its helper");
+        h->lane[lane].consumed_sequence=1;
+        check(!helper_fault_reason(base,why,sizeof why),"a consumed slot's old status is not reported");
+    }
+}
+
 static void SharedMapping_ReleaseAcquire() {
     const Topology t{1,2};
     Layout l{};
@@ -385,6 +425,7 @@ int main() {
     Digest_DeterministicAndSeparated();
     CombineChunkWait_FirstBlockAlwaysPolls();
     Lane_DrainAndRequestIdentity();
+    FaultReason_NamesTheCause();
     SharedMapping_ReleaseAcquire();
     std::puts("r3_moe_shm_test: PASS");
     return 0;

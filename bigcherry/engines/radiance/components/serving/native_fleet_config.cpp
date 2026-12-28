@@ -84,6 +84,11 @@ std::string authored_cache_method(const EngineConfig& cfg) {
     else
         return {};
 }
+template <class EngineConfig>
+std::string authored_overlap_size(const EngineConfig& cfg) {
+    if constexpr (requires { cfg.overlap_size; }) return cfg.overlap_size;
+    return {};
+}
 }  // namespace
 
 // Use the same YAML-to-JSON conversion as the sealed power profile; duplicates retain their full YAML path.
@@ -261,6 +266,7 @@ std::optional<int> inspect_native_fleet_config_command(int argc, char** argv) {
                                       {"prefill_governor", stated("--prefill-governor", cfg.prefill_governor)},
                                       {"tp_ownership", stated("--tp-ownership", cfg.tp_ownership)},
                                       {"expert_split", stated("--expert-split", cfg.expert_split)},
+                                      {"expert_split_fit", stated("--expert-split-fit", cfg.expert_split_fit)},
                                       {"busy_prefill_chunk", stated("--busy-prefill-chunk",
                                           cfg.busy_prefill_chunk < 0 ? "auto" : cfg.busy_prefill_chunk == 0 ? "off" :
                                           std::to_string(cfg.busy_prefill_chunk))},
@@ -289,6 +295,8 @@ std::optional<int> inspect_native_fleet_config_command(int argc, char** argv) {
         };
         if (const std::string method = authored_cache_method(cfg); !method.empty())
             report["engine"]["settings"]["kv_cache_method"] = method;
+        if (const std::string size = authored_overlap_size(cfg); !size.empty())
+            report["engine"]["settings"]["overlap_size"] = size;
         std::cout << report.dump() << '\n';
         return 0;
     } catch (const std::exception& error) {

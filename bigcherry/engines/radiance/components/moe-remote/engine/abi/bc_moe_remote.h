@@ -18,6 +18,7 @@
  * the arch plugins at dlopen; a NULL generation means "no remote hand-off" and every query answers it. */
 #ifndef BC_MOE_REMOTE_H
 #define BC_MOE_REMOTE_H
+#include <stddef.h>
 #include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
@@ -104,6 +105,8 @@ typedef struct BcMoeRemotePlugin {
      * (layer_needed is 0) the name of a read-only op the plugin provides, which the block declares with params owner,
      * layer, M, top_k, expert_base and n_expert, reading the layer's routed expert ids once per pass; NULL: none. */
     const char* (*route_observer)(void* self, int layer);
+    /* RUM31: 1 and the request error's text when a helper caused the fault, 0 when none did. */
+    int (*fault_reason)(void* self, char* out, size_t n);
 } BcMoeRemotePlugin;
 typedef int (*BcMoeRemoteOpenFn)(const BcMoeRemoteOpenArgs* args, BcMoeRemotePlugin* out);
 #define BC_MOE_REMOTE_OPEN_SYMBOL "bc_moe_remote_plugin_open"
@@ -151,6 +154,8 @@ int bc_moe_remote_bind(BcMoeRemoteGeneration* g, BcMoeRemoteTicket ticket, int64
 int bc_moe_remote_cancel(BcMoeRemoteGeneration* g, BcMoeRemoteTicket ticket);
 int bc_moe_remote_host_done(BcMoeRemoteGeneration* g, BcMoeRemoteTicket ticket);
 void bc_moe_remote_fault(BcMoeRemoteGeneration* g);
+/* 1 and the text in out[n] when a helper caused the engine's fault (RUM31); 0 otherwise. */
+int bc_moe_remote_fault_reason(BcMoeRemoteGeneration* g, char* out, size_t n);
 int bc_moe_remote_finish_admission(BcMoeRemoteGeneration* g);
 int bc_moe_remote_wait_finished(BcMoeRemoteGeneration* g, int64_t timeout_ms);
 /* The stop budget the plugin declared (BcMoeRemotePlugin::stop_budget_ms); 0 for no generation. */

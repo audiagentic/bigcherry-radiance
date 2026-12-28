@@ -10,6 +10,7 @@
  * There is no flag that supplies an expected plan: only the manifest does. A start without --manifest or --plan-memory
  * does nothing here. */
 #pragma once
+#include <string>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -38,6 +39,7 @@ void bc_plan_memory_helper_cap(int64_t bytes);
 /* Publish rank demand only after the rank split, before configuring pools. */
 void bc_plan_memory_note_ranks(const std::vector<rad::Config>& rank_cfg, const std::vector<int>& actual_rank_devices);
 /* The tokens the final per-rank split caches (0: not known); the rank receipt carries them. */
+void bc_plan_memory_propose(const std::string& split, const std::string& reason);
 void bc_plan_memory_note_cache(int64_t tokens);
 
 /* After plan(): with --plan-memory, writes the plan and exits (status 0, or 2 when nothing was recorded or FILE cannot be

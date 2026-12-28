@@ -1,9 +1,4 @@
-// Recurrent GDN, its conv fusion, the W2A8 draft projection and chained prefetch.
-// Priority, constraints, strings, operand shapes, layout hooks
-// and the fusion hook (r4d_fuse_gdn_conv_recurrent_update, libr4d's own, from r4d_fuse.cpp) are libr4d's, field for field. The GEMM tunables and the geometry
-// legality callback r4d_tune_valid_gemm are libr4d's text (r4d_rows.cpp): the callback is compared with the pinned source by tools/tests/release/test_dense_gdn_rows_in_libr3d_bc.py,
-// the tables key by key. Concurrent 1 is libr4d's answer for every row here (no stateful prefix matches); chain 2 for the rows libr4d's chain list names. The other rows of
-// these families (the w4/w5/w8 quantised GEMMs, the bf16x12 and logits rows, the gdn tree variants, ...) stay in libr3 (docs/design/radiance-libr3-row-disposition.md).
+// GDN and prefetch use libr4d descriptors and callbacks. W2A8 comes from upstream libr3d.
 #include <cstdint>
 #include <cstring>
 #include "rad_abi.h"
@@ -20,44 +15,10 @@ extern "C" void r4d_gdn_dims(int* head_k, int* head_v, int* chunk) {
 
 namespace {
 
-const int64_t kGemmWv[]  = { 1, 2, 4 };
-const int64_t kGemmSk[]  = { 0, 1, 2, 4, 5, 8, 10, 16, 20, 32 };
-const int64_t kGemmMb[]  = { 0, 1, 2, 3, 4 };
-const int64_t kGemmNpw[] = { 1, 2, 4 };
-const int64_t kGemmNt[]  = { 0, 1 };
-const RadTunable tGemmSkinny[] = {
-  { "wv",  kGemmWv,  (int)(sizeof(kGemmWv) / sizeof(kGemmWv[0])),  1, "waves per block; wv*sk*32 must stay inside the block bound" },
-  { "sk",  kGemmSk,  (int)(sizeof(kGemmSk) / sizeof(kGemmSk[0])),  0, "split-K segment count, reduced in LDS. 0 = the shape's own ladder" },
-  { "mb",  kGemmMb,  (int)(sizeof(kGemmMb) / sizeof(kGemmMb[0])),  0, "16-row tiles one block covers; grid.y is ceil(ceil(M/16)/mb). 0 = all of them" },
-  { "npw", kGemmNpw, (int)(sizeof(kGemmNpw) / sizeof(kGemmNpw[0])), 1, "N tiles per wave; widens the block to hide a dequantise, at MT*npw accumulators" },
-  { "nt",  kGemmNt,  (int)(sizeof(kGemmNt) / sizeof(kGemmNt[0])),  1, "non-temporal weight loads" },
-};
 const int64_t kPrefetchNb[] = { 64, 32, 128, 256, 16, 24, 48 };
 const RadTunable tPrefetch[] = {
   { "nb", kPrefetchNb, (int)(sizeof(kPrefetchNb) / sizeof(kPrefetchNb[0])), 64, "workgroups of 256 lanes reading the weight" },
 };
-
-int r4d_tune_valid_gemm(const RadParam* p, int n_p, const RadParam* c, int n_c) {
-    long long wv = 1, sk = 0;
-    for (int i = 0; i < n_c; ++i) {
-        if (c[i].kind != RAD_P_INT) continue;
-        if      (!std::strcmp(c[i].key, "wv")) wv = c[i].ival;
-        else if (!std::strcmp(c[i].key, "sk")) sk = c[i].ival;
-    }
-    if (sk <= 0) return 1;                       /* the law decides, legally */
-    if (wv * sk * 32 > 1024) return 0;
-
-    long long K = 0;
-    const char* dt = nullptr;
-    for (int i = 0; i < n_p; ++i) {
-        if (p[i].kind == RAD_P_INT && !std::strcmp(p[i].key, "K")) K = p[i].ival;
-        else if (p[i].kind == RAD_P_STR && !std::strcmp(p[i].key, "dtype")) dt = p[i].sval;
-    }
-    if (K <= 0) return 1;                        /* K is not pinned in this band: cannot say */
-    const long long unit = !dt ? 128 : !std::strcmp(dt, "bf16") ? 16
-                         : !std::strcmp(dt, "bf16x12") ? 32 : 128;
-    return (K % (sk * unit)) == 0;
-}
 
 const RadConstraint k_gdn_recurrent_update_k128_v128_bf16_fp32state[] = {
     RAD_CEQ("head_k", 128), RAD_CEQ("head_v", 128),
@@ -67,9 +28,6 @@ const RadConstraint k_gdn_conv_recurrent_update_k128_v128_bf16[] = {
     RAD_CEQ("head_k", 128), RAD_CEQ("head_v", 128), RAD_CEQ("conv_width", 4), RAD_CGE("q_len", 1), RAD_CLE("q_len", 8),
 };
 
-const RadConstraint k_gemm_w2a8_nt[] = {
-    RAD_CDIV("K", 128), RAD_CDIV("N", 16), RAD_CEQ("group", R4D_W2_GROUP), RAD_CIN("dtype", "w2a8"),
-};
 const RadConstraint k_prefetch[] = {
     RAD_CGE("bytes", 1),
 };
@@ -87,12 +45,6 @@ const RadKernelInfo kRows[] = {
      "bf16 x / conv state / a,b / out, bf16 or f32 conv weights; the state cache is f32 or f16. Byte-identical to gdn_conv_update followed by gdn_recurrent_update",
      RAD_DOMAIN_DEVICE, R4D_PRIO_ONLY, k_gdn_conv_recurrent_update_k128_v128_bf16, (int)(sizeof(k_gdn_conv_recurrent_update_k128_v128_bf16) / sizeof(k_gdn_conv_recurrent_update_k128_v128_bf16[0])), nullptr, 0, nullptr, nullptr, nullptr,
      r4d_rad_gdn_conv_recurrent_update, nullptr, nullptr, nullptr, nullptr, nullptr, r4d_fuse_gdn_conv_recurrent_update, 0},
-    {"gemm_w2a8_nt_bc", "gemm_nt_q", "gemm",
-     "skinny GEMM with a 2-bit weight and an 8-bit activation -- the DFlash2 draft head",
-     "N a multiple of 16; K divisible by SK*128; weight pre-permuted into fragment order, one packed block per 128 K; activation and its group sums from quant_act_i8's asum form",
-     "int8 A with an f32 per-row scale, UNSIGNED 2-bit W with an f16 scale and integer zero per 128 K, bf16 C, int32 accumulate per group",
-     RAD_DOMAIN_DEVICE, R4D_PRIO_GEMM_SKINNY, k_gemm_w2a8_nt, (int)(sizeof(k_gemm_w2a8_nt) / sizeof(k_gemm_w2a8_nt[0])), tGemmSkinny, (int)(sizeof(tGemmSkinny) / sizeof((tGemmSkinny)[0])), r4d_tune_valid_gemm, nullptr, nullptr,
-     r4d_rad_gemm_w2a8, nullptr, r4d_rad_layout_w2a8, r4d_rad_relayout_w2a8, nullptr, nullptr, nullptr, 0},
     {"prefetch_bc", "prefetch", "misc",
      "read a weight's leading bytes, 16 a lane over 64 workgroups, so the next kernel streaming the weight finds them in the 64 MB on-die cache; meant for a second lane beside a collective",
      "any weight, any stored form; `bytes` clamped to what the tensor states",
@@ -103,7 +55,6 @@ const RadKernelInfo kRows[] = {
 
 const char* const kChainedRows[] = {
     "gdn_conv_recurrent_update_k128_v128_bf16_bc",
-    "gemm_w2a8_nt_bc",
     "prefetch_bc",
 };
 

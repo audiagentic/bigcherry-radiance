@@ -311,6 +311,7 @@ int main() {
     // Exercise the sealed inspector bytes through the owner's strict reader and typed extension decoder.
     for (const auto& [setting, expected] : std::vector<std::pair<std::string, Json>>{
              {"    profile-ops: true\n", true}, {"    kv-cache-method: copy-all\n", "copy-all"},
+             {"    kv-cache-method: overlap\n    overlap-size: 1.5x reserve\n", "1.5x reserve"},
              {"0.2", 0.2}, {"4096", 4096}, {"0", 0}, {"1", 1},
              {"0.0", nullptr}, {"1.0", nullptr}, {"-1", nullptr}, {".nan", nullptr},
              {"1e300", nullptr}, {"4294967296", nullptr}, {"true", nullptr}, {"20%", nullptr}}) {
@@ -335,7 +336,8 @@ int main() {
         }
         check(admitted == !expected.is_null(), ("sealed reserve admission disagrees with contract: " + setting).c_str());
         if (admitted) check(parsed.value().at("engine").at(extension ? "x_bigcherry" : "settings")
-            .at(extension ? "memory" : (expected.is_boolean() ? "profile_ops" : "kv_cache_method")) ==
+            .at(extension ? "memory" : (expected.is_boolean() ? "profile_ops" :
+                setting.find("overlap-size") != std::string::npos ? "overlap_size" : "kv_cache_method")) ==
                 (extension ? Json{{"host-system-reserve", expected}} : expected), "inspector changed stated setting");
         if (setting == "0.2") check(!v2::parse_strict_json(buf.str(), "manifest"), "manifest admitted fraction");
     }

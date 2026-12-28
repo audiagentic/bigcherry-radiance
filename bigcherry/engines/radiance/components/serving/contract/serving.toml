@@ -399,6 +399,20 @@ cpp = "EnginePlan"
 doc = "rad0011's measured memory plan, plan_version 1 (spec §5)."
 
 [[field]]
+path = "$defs/enginePlan/expert_split_reason"
+optional = true
+kind = "string"
+min_length = 1
+doc = "Measured shortfall on the requested owners before expert redistribution."
+
+[[field]]
+path = "$defs/enginePlan/effective_expert_split"
+optional = true
+kind = "string"
+min_length = 1
+doc = "Measured ownership override in the original rank order. Omitted when ownership is unchanged."
+
+[[field]]
 path = "$defs/enginePlan/plan_version"
 mismatch = "unsupported_version"
 kind = "integer"
@@ -2417,6 +2431,16 @@ kind = "enum"
 values = ["on"]
 cpp_type = "OptWeightsDiskTier"
 doc = "Engine flag `--weights-disk-tier` (amendment 13). Present means the flag is given."
+
+[[field]]
+path = "/spec/processes/engine/tuning/expert_split_fit"
+optional = true
+radiance_option = "--expert-split-fit"
+radiance_config = "Config.expert_split_fit"
+kind = "enum"
+values = ["spill", "fixed"]
+cpp_type = "ExpertSplitFit"
+doc = "For whole routed experts, spill (default) tries moving excess pairs once to cards with room. Fixed preserves ownership. Either mode keeps only the surplus off card."
 
 [[field]]
 path = "/spec/processes/engine/tuning/expert_split"

@@ -105,7 +105,7 @@ public:
         (void)futex_wake(&h_->burst);
         for (uint32_t lane = 0; lane < h_->counts.lanes; ++lane)
             if (served_[lane]) store(&h_->lane[lane].park, 0u);
-        raise_fault(h_);   /* after the park flags; wakes every engine CPU wait (Header::notify) */
+        raise_fault(h_, fault_by_helper(cfg_.helper_index));   /* after the park flags; wakes every engine CPU wait (Header::notify) */
         join();
     }
 
@@ -365,7 +365,7 @@ private:
                                                  : e == hipErrorNotReady ? OwnStream::Running : OwnStream::Failed;
                                         });
                 }()) {
-                raise_fault(h_);   /* the engine's waits for the chunks and combine.done fail now */
+                raise_fault(h_, fault_by_helper(cfg_.helper_index));   /* the engine's waits for the chunks and combine.done fail now */
                 request_stop();
                 break;
             }

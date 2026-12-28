@@ -1213,6 +1213,13 @@ void measured_plan_cache(Fixture& t) {
         auto opts = t.standard();
         const auto recorded = tresolve(opts, t.facts, &stated);
         assert(recorded.values.at("engine").at("kv_cache_method") == "copy-all");
+        assert(!recorded.values.at("engine").contains("overlap_size"));
+        auto sized = stated;
+        sized.kv_cache_method = "overlap";
+        sized.overlap_size = "responsive";
+        const auto resolved = tresolve(opts, t.facts, &sized);
+        assert(resolved.values.at("engine").at("kv_cache_method") == "overlap");
+        assert(resolved.values.at("engine").at("overlap_size") == "responsive");
         assert(recorded.provenance.at("engine.kv_cache_method").at("origin") == "native");
         assert(sv::plan_key(sv::plan_key_inputs(recorded.values, t.facts, id, "", native)) != std::string());
         opts.decisions.push_back({"engine.kv_cache_method", "copy-all"});

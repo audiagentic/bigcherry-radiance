@@ -1,6 +1,6 @@
 # BigCherry's build of Radiance
 
-**This branch is not upstream Radiance.** It is BC Radiance 2130.8.0: Radiance v2.13.0 with
+**This branch is not upstream Radiance.** It is BC Radiance 2130.9.0: Radiance v2.13.0 with
 BigCherry's patches applied to the engine and BigCherry's own parts in [`bigcherry/`](bigcherry/README.md): kernel
 libraries, the `bc-serve` and `bc-release` tools, helper cards for MoE experts, and the KV cache and scheduling code.
 [What each feature does and how to turn it on](bigcherry/docs/BIGCHERRY_FEATURES.md).
@@ -12,7 +12,7 @@ bigcherry/build.sh --rocm "$ROCM_PATH" --out ../build
 ```
 
 [Details of this branch](bigcherry/README.md) and the
-[BigCherry source of this release](https://github.com/audiagentic/bigcherry/tree/c8b4d733d0187289b3087c51b7e85a35a860493c).
+[BigCherry source of this release](https://github.com/audiagentic/bigcherry/tree/5fc0f0e08358c3d3755aab75f8555e5ac711eb50).
 What follows is upstream's own README.
 
 ---

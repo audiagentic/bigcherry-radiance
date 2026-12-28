@@ -6,20 +6,79 @@
  * up room until the rest of the host is its capacity less the overlap.
  *
  * That rest is the permanent part. While it has room an entry leaving VRAM stays. When it is full the entry replaces
- * the one that left VRAM longest ago only if more requests have come back to it; on a tie the older one stays. A
+ * the lowest ranked removable end. Equal reuse favours the conversation used most recently. A
  * conversation leaves its end first, so one that does not fit gives up its end and keeps its start. */
 #include "cache_method.h"
 
 #include <algorithm>
+#include <string>
 
 namespace bc::kv_cache {
+bool Window::parse(std::string_view value) {
+    *this = {};
+    std::string s(value);
+    for (char& c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    std::string_view v(s);
+    auto trim = [&] {
+        while (!v.empty() && v.front() == ' ') v.remove_prefix(1);
+        while (!v.empty() && v.back() == ' ') v.remove_suffix(1);
+    };
+    trim();
+    if (v == "auto" || v == "reserve") return true;
+    if (v == "responsive") { numerator = 2; return true; }
+    if (v == "all") { unit = All; return true; }
+    numerator = 0;
+    auto digits = [&](bool fractional) {
+        const auto start = v.size();
+        while (!v.empty() && v.front() >= '0' && v.front() <= '9') {
+            int d = v.front() - '0';
+            if (numerator > (INT64_MAX - d) / 10) return false;
+            numerator = numerator * 10 + d;
+            if (fractional) {
+                if (denominator > INT64_MAX / 10) return false;
+                denominator *= 10;
+            }
+            v.remove_prefix(1);
+        }
+        return start != v.size();
+    };
+    if (!digits(false)) return false;
+    const bool decimal = !v.empty() && v.front() == '.';
+    if (decimal) {
+        v.remove_prefix(1);
+        if (!digits(true)) return false;
+    }
+    if (!numerator) return false;
+    trim();
+    if (v == "mib" || (!decimal && v.empty())) { unit = MiB; return true; }
+    if (v.empty()) return false;
+    const char op = v.front();
+    v.remove_prefix(1);
+    trim();
+    if (op == '%') { unit = Percent; return v == "kv"; }
+    return op == 'x' && v == "reserve";
+}
+
+int64_t Window::entries(int64_t reserve, int64_t capacity, int64_t paged, int64_t bytes) const {
+    if (capacity <= 0 || unit == All) return 0;
+    __int128 n = numerator, d = denominator;
+    if (unit == Reserve) n *= reserve;
+    if (unit == Percent) { n *= std::max<int64_t>(0, paged); d *= 100; }
+    if (unit == MiB) { n *= 1048576; d *= std::max<int64_t>(1, bytes); }
+    return std::min<__int128>(capacity, std::max<__int128>(reserve, (n + d - 1) / d));
+}
+
 namespace {
 
 class Overlap : public CacheMethod {
+    Window window_;
+    int64_t capacity_, paged_, bytes_;
 public:
+    Overlap(Window window = {}, int64_t capacity = INT64_MAX, int64_t paged = 0, int64_t bytes = 1)
+        : window_(window), capacity_(capacity), paged_(paged), bytes_(bytes) {}
     std::string_view name() const override { return "overlap"; }
     bool exclusive() const override { return true; }
-    int64_t overlap_target(int64_t reserve_entries) const override { return reserve_entries; }
+    int64_t overlap_target(int64_t reserve_entries) const override { return window_.entries(reserve_entries, capacity_, paged_, bytes_); }
 
     void plan_writeback(const WritebackRequest& q, WritebackPlan& plan) override {
         Candidate c;
@@ -46,7 +105,8 @@ public:
     }
 
     bool admits(const EntryValue& incoming, const EntryValue& incumbent) const override {
-        return incoming.reuse > incumbent.reuse;
+        if (incoming.reuse != incumbent.reuse) return incoming.reuse > incumbent.reuse;
+        return worth_less(incumbent, incoming);
     }
 };
 
@@ -62,7 +122,9 @@ public:
 };
 }  // namespace
 
-std::unique_ptr<CacheMethod> make_overlap() { return std::make_unique<Overlap>(); }
+std::unique_ptr<CacheMethod> make_overlap(Window window, int64_t capacity, int64_t paged, int64_t bytes) {
+    return std::make_unique<Overlap>(window, capacity, paged, bytes);
+}
 
 std::unique_ptr<CacheMethod> make_conversation() { return std::make_unique<Conversation>(); }
 

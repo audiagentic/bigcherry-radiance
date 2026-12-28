@@ -484,15 +484,18 @@ The files are host memory: the oldest ones, and last the starting model's own,
 are dropped when a start needs the room, each with a log line. A start is sized
 as if they were free memory, so they never make the next model's cache smaller.
 The cache in card memory is not kept. Nothing is kept for a model without a RAM
-cache, for a config with resumable checkpoints (`nemochonk-tp3-xtx`: the save
-could outlast the stop grace), for a card that shares memory with the CPU, or
+cache, for a card that shares memory with the CPU, or
 when the folder or host cannot hold the file beside the start. A cache larger
 than the free room of `/dev/shm` is therefore not kept by default (a
 container's is often 32 GiB, less than a 27B model's cache): set
 `--keep-cache-overflow disk` or `--keep-cache disk`, which write under
 `WORK_DIR/cache/kept/`. The room asked for is the cache's capacity plus its
 snapshots, not what it holds now (the 27B's automatic cache is about 65 GiB),
-and a refusal logs both figures. A disk file can take longer to write than the stop grace (measured here: 0.18
+and a refusal logs both figures. A managed RAM file with resumable checkpoints is saved before stop,
+just like a disk file. This can delay a model swap by the time needed to write the
+cache and snapshots. The server logs the save duration. The separate explicit
+`prefix-cache-save` option remains unavailable with resumable checkpoints.
+A disk file can take longer to write than the stop grace (measured here: 0.18
 to 0.35 GiB/s), so a requested stop saves it first, through the engine's
 `POST /admin/prefix-cache/save`, while the engine still runs. The engine's stop
 then gets that save's time on top of its grace, for the shutdown save that adds

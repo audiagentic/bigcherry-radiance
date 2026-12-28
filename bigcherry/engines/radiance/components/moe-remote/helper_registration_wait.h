@@ -24,6 +24,12 @@ inline r3::moe_shm::WaitResult await_helpers_registered(r3::moe_shm::Header* h, 
             if (!watch.watching(i)) return false;
         return n > 0;
     });
-    if (r != WaitResult::Ready) raise_fault(h);   /* sticky: the generation opens, its first remote step fails */
+    if (r != WaitResult::Ready) {   /* sticky: the generation opens, its first remote step fails */
+        uint32_t missing = 0, last = 0;
+        const uint32_t n = load(&h->helper_count);
+        for (uint32_t i = 0; i < n; ++i)
+            if (!watch.watching(i)) { ++missing; last = i; }
+        raise_fault(h, missing == 1 ? fault_by_helper(last) : kFaultEngine);   /* several missing: none is named */
+    }
     return r;
 }

@@ -60,7 +60,7 @@ struct CacheMethodTestAccess {
 
     /* The reuse count as admission reads it, `epochs` of ageing, and the room kept for removed keys. */
     static uint32_t reuse(const PrefixCache& c, const BlockHash& k) { return c.reuse_of(c.map_.at(k)); }
-    static void age(PrefixCache& c, const IdleTiers& t, int64_t epochs) { c.admitted_ += epochs * t.host_capacity(); }
+    static void age(PrefixCache& c, const IdleTiers& t, int64_t epochs) { for (int64_t i = epochs * t.host_capacity(); i > 0; --i) c.advance_host_clock(); }
     static size_t ghost_room(const PrefixCache& c) { return c.ghost_ring_.size(); }
     static size_t surplus(const PrefixCache& c) { return c.surplus_.size(); }
     static int64_t unlisted(const PrefixCache& c) { return c.unlisted_; }
@@ -133,18 +133,42 @@ struct CacheMethodTestAccess {
             if (e.unlisted && !c.early_live_.count(e.early_from))
                 r.add("index", "entry off the LRU with no running publisher, " + hex(key));
         if (t.exclusive()) {
-            size_t out_of_vram = 0;
+            size_t out_of_vram = 0, expiring = 0;
+            BlockHash scan{}, indexed{};
+            bool have = false;
+            std::tuple<bool, uint64_t, int64_t, uint64_t> best{};
             for (const auto& [key, e] : c.map_) {
                 if (e.in_lru) {
                     if (e.host_left) r.add("leaves", "resident entry indexed, " + hex(key));
                     continue;
                 }
                 ++out_of_vram;
+                const bool returned = e.returned_until > uint64_t(c.admitted_);
+                if (returned) {
+                    ++expiring;
+                    const auto pending = c.expirations_.find({e.returned_until, e.host_left});
+                    if (pending == c.expirations_.end() || pending->second != key)
+                        r.add("leaves", "missing expiration " + hex(key));
+                }
+                // Independently scan the entries, including after random restores and holds.
+                if (!e.first_child.valid() && !c.held_.count(key) &&
+                    !(c.reclaim_spare_ && c.reclaim_spare_->count(key)) && !c.handed(key) &&
+                    !c.reserved(key) && t.host_only(key)) {
+                    const auto order = std::tuple{returned, e.used_ns, -int64_t(e.depth), e.host_left};
+                    if (!have || order < best) {
+                        have = true;
+                        best = order;
+                        scan = key;
+                    }
+                }
                 const auto& want = e.first_child.valid() ? c.host_inner_ : c.host_leaves_;
-                const auto at = want.find(e.host_left);
+                const auto at = want.find(c.host_rank(e));
                 if (at == want.end() || at->second != key)
                     r.add("leaves", "entry out of VRAM not where it belongs, " + hex(key));
             }
+            if (have != c.oldest_host_leaf(&indexed) || (have && scan != indexed))
+                r.add("leaves", "ranked index disagrees with scan");
+            if (expiring != c.expirations_.size()) r.add("leaves", "stale expiration");
             if (out_of_vram != c.host_leaves_.size() + c.host_inner_.size())
                 r.add("leaves", std::to_string(out_of_vram) + " entries out of VRAM, " +
                                 std::to_string(c.host_leaves_.size() + c.host_inner_.size()) + " indexed");

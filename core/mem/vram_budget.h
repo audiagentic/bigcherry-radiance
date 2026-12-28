@@ -219,7 +219,8 @@ int vram_budget_trial(const Config& cfg, const std::vector<VramFacts>& per_rank,
  *
  * Ranks that differ, where per_rank allows: each rank is judged by its own facts and its own card. Fit on all: the
  * facts stay, and the rule names the count every rank pages beside all its experts (tokens_in(rank, pool_mib), at
- * most `most`) with each rank's weights and cache pool. Not fit: nothing is lent anywhere.
+ * most `most`) with each rank's weights and cache pool. With a short card the common fallback is
+ * provisional. Whole-expert worlds replace it with vram_partial_fit before resolving the budget.
  *
  * Ranks that differ without per_rank: equal experts take the joint trial, unequal experts are left alone. */
 struct VramExpertsFirst {
@@ -227,7 +228,91 @@ struct VramExpertsFirst {
     bool    per_rank = false;            /* tokens and the pools below are for the per-rank step */
     int64_t tokens = 0;
     std::vector<int64_t> weights_mib, pool_mib;
+    std::string proposal, detail;
+    int64_t short_rank = -1, limiting_rank = -1;
+    bool partial = false;
 };
+/* NCK23. Counts are ownership across all routed layers, not individual slots.
+ * Moving one pair changes both parity tables. Never strand an owner below top-k. */
+inline std::string vram_move_pairs(std::vector<int64_t> owned, const std::vector<int64_t>& fit,
+                                   int64_t top_k) {
+    const int64_t floor = std::max<int64_t>(2, top_k + top_k % 2);
+    if (owned.size() != fit.size()) return {};
+    bool changed = false;
+    for (size_t i = 0; i < owned.size(); ++i)
+        if (owned[i] < floor || owned[i] % 2 || fit[i] < 0 || fit[i] % 2) return {};
+    for (size_t i = 0; i < owned.size(); ++i) {
+        while (owned[i] > std::max(fit[i], floor)) {
+            size_t to = 0;
+            for (size_t j = 1; j < owned.size(); ++j)
+                if (fit[j] - owned[j] > fit[to] - owned[to]) to = j;
+            if (fit[to] - owned[to] < 2) break;
+            owned[to] += 2;
+            owned[i] -= 2;
+            changed = true;
+        }
+    }
+    std::string out;
+    if (changed)
+        for (const auto n : owned) out += (out.empty() ? "" : ",") + std::to_string(n);
+    return out;
+}
+
+/* Only after the existing trial falls short. Budget in whole MiB as the two pools do.
+ * A rank unable to give away a pair still keeps every individual slot that fits. */
+template <class TokensIn>
+inline VramExpertsFirst vram_partial_fit(const Config& cfg, const std::vector<int64_t>& all,
+                                         const std::vector<int64_t>& minimum, int64_t most,
+                                         TokensIn tokens_in, std::vector<VramFacts>* facts) {
+    constexpr int64_t MiB = int64_t{1} << 20;
+    VramExpertsFirst r;
+    r.tokens = most;
+    std::vector<int64_t> owned, fit;
+    int64_t top_k = 2;
+    for (size_t i = 0; i < facts->size(); ++i) {
+        VramFacts f = (*facts)[i];
+        Config c = cfg;
+        if (i < c.devices.size()) c.devices = {cfg.devices[i]};
+        VramBudget b;
+        f.kv_one = minimum[i];
+        f.expert_floor = 0;  // size physical room independently of this round's host pool
+        if (minimum[i] < 0 || vram_budget_trial(c, {f}, &b) != RAD_OK ||
+            b.claimable / MiB < (f.statics + f.expert_spare + MiB - 1) / MiB + minimum[i] / MiB) {
+            r.short_rank = i;
+            r.detail = "claimable MiB " + std::to_string(b.claimable / MiB) +
+                       ", static + spares MiB " + std::to_string((f.statics + f.expert_spare + MiB - 1) / MiB) +
+                       ", minimum cache MiB " + std::to_string(minimum[i] / MiB);
+            return r;
+        }
+        const int64_t room = (b.claimable / MiB - minimum[i] / MiB) * MiB - f.statics;
+        const int64_t unit = (all[i] - f.expert_spare + f.expert_count - 1) / f.expert_count;
+        top_k = std::max(top_k, f.expert_least);
+        owned.push_back(f.expert_count);
+        fit.push_back(vram_budget_suggested_experts(room - f.expert_spare, unit, f.expert_least));
+        if (room < all[i])
+            r.detail += " rank " + std::to_string(i) + " short " +
+                        std::to_string((all[i] - room + MiB - 1) / MiB) + " MiB";
+        const int64_t weights = (f.statics + std::min(room, all[i]) + MiB - 1) / MiB;
+        r.weights_mib.push_back(weights);
+        r.pool_mib.push_back(b.claimable / MiB - weights);
+        const int64_t paged = tokens_in(i, r.pool_mib.back());
+        if (paged < r.tokens) {
+            r.tokens = paged;
+            r.limiting_rank = i;
+        }
+    }
+    r.per_rank = true;
+    r.fit = r.detail.empty();
+    r.partial = !r.fit;
+    if (cfg.expert_split_fit == "spill" && cfg.effective_expert_split.empty())
+        r.proposal = vram_move_pairs(owned, fit, top_k);
+    for (size_t i = 0; i < facts->size(); ++i) {
+        (*facts)[i].kv_one = minimum[i];
+        (*facts)[i].lends = true;
+    }
+    return r;
+}
+
 template <class TokensIn>
 inline VramExpertsFirst vram_experts_first(const Config& cfg, const std::vector<int64_t>& all,
                                            const std::vector<int64_t>& least, int64_t most, bool per_rank,

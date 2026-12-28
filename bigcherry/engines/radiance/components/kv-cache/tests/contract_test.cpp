@@ -903,15 +903,15 @@ void conversation_larger_than_its_room() {
         leave_vram(x);
         CHECK(kept(x, Cache::keys(0, n)) == std::min(n, 10));
     }
-    g_case = "beside an older one it keeps the start that fits, and the older one is whole";
+    g_case = "the newer chain keeps its start and displaces the older end";
     for (const int n : { 4, 5, 9, 10, 11 }) {
         Overlap x(12, 2);
         x.publish(0, 6);
         leave_vram(x);
         x.publish(1, n);
         leave_vram(x);
-        CHECK(kept(x, Cache::keys(0, 6)) == 6);
-        CHECK(kept(x, Cache::keys(1, n)) == std::min(n, 4));
+        CHECK(kept(x, Cache::keys(0, 6)) == std::max(0, 10 - n));
+        CHECK(kept(x, Cache::keys(1, n)) == std::min(n, 10));
     }
     g_case = "a reused one takes the older one's end, and what it still lacks is its own end";
     {
@@ -924,7 +924,7 @@ void conversation_larger_than_its_room() {
         leave_vram(x);
         CHECK(kept(x, Cache::keys(1, 11)) == 10 && kept(x, Cache::keys(0, 6)) == 0);
     }
-    g_case = "conversations behind one system prompt: a new one never costs an older one its entries";
+    g_case = "conversations behind one system prompt: the common stem survives the older branches";
     for (const int own : { 3, 4, 6, 12 }) {
         Overlap x(12, 2);
         x.publish(0, 5);                               /* entry 0 is the shared prompt */
@@ -935,9 +935,9 @@ void conversation_larger_than_its_room() {
             t.insert(t.end(), rest.begin(), rest.end());
             x.publish_tokens(t);
             leave_vram(x);
-            CHECK(kept(x, Cache::keys(0, 5)) == 5);
+            CHECK(kept(x, Cache::keys(0, 5)) >= 1);
             const std::vector<BlockHash> hs = Cache::chain(t);
-            CHECK(kept(x, hs) >= 1);
+            CHECK(kept(x, hs) == std::min(10, 1 + own));
         }
     }
 }
@@ -1095,21 +1095,21 @@ void overlap_method() {
         x.tick();
         CHECK(x.pc.trim(8) == 2 && x.tiers.host_only_entries() == 2);
     };
-    g_case = "a full permanent part: a tie keeps the older; a conversation that came back replaces it";
+    g_case = "a full permanent part: a tie keeps the newer; a conversation that came back replaces it";
     {
         Overlap x(4, 2);
         fill(x);
         x.publish(1, 2);
         CHECK(x.tick().size() == 2);
         CHECK(x.pc.trim(8) == 2);
-        CHECK(x.pc.indexed(a[0]) && x.pc.indexed(a[1]) && !x.pc.indexed(b[0]) && !x.pc.indexed(b[1]));
+        CHECK(x.pc.indexed(b[0]) && x.pc.indexed(b[1]) && !x.pc.indexed(a[0]) && !x.pc.indexed(a[1]));
         CHECK(x.slots() == 2);
         invariants(x);
-        x.publish(1, 2);                               /* back: remembered by its keys */
+        x.publish(0, 2);                               /* back: remembered by its keys */
         CHECK(x.tick().size() == 2);
         CHECK(x.pc.trim(8) == 2);
-        CHECK(x.pc.indexed(b[0]) && x.pc.indexed(b[1]) && !x.pc.indexed(a[0]) && !x.pc.indexed(a[1]));
-        CHECK(x.tiers.stats().host_drops == 2);
+        CHECK(x.pc.indexed(a[0]) && x.pc.indexed(a[1]) && !x.pc.indexed(b[0]) && !x.pc.indexed(b[1]));
+        CHECK(x.tiers.stats().host_drops == 4);
         invariants(x);
     }
     /* A fills all four while there is no reserve; then the reserve is two. */
@@ -1292,13 +1292,32 @@ void overlap_method() {
         CHECK(counts(1, 2));
         invariants(x);
     }
+    g_case = "refused arrivals age a RAM tier full of returns";
+    {
+        Overlap x(12, 2);
+        x.publish(0, 10);
+        x.adopt(0, 10);
+        leave_vram(x);
+        CHECK(kept(x, Cache::keys(0, 10)) == 10);
+        for (int i = 1; i <= 60; ++i) {
+            x.publish(i, 4);
+            leave_vram(x);
+            if (i >= 4) {
+                CHECK(kept(x, Cache::keys(i, 4)) == 4);
+                CHECK(kept(x, Cache::keys(0, 10)) == 0);
+            }
+            CHECK(x.tiers.host_only_entries() <= 10);
+            invariants(x);
+        }
+    }
     g_case = "a removed key gains one when another request brings it back, none when the one that had it does";
     for (const int64_t mine : { 0, 1, 2 }) {           /* entries the publishing request had before */
         Overlap x(4, 2);
-        fill(x);
         x.publish(1, 2);
+        leave_vram(x);
+        x.publish(0, 2);
         x.tick();
-        CHECK(x.pc.trim(8) == 2 && !x.pc.indexed(b[0]));   /* B ties with A and goes */
+        CHECK(x.pc.trim(8) == 2 && !x.pc.indexed(b[0]));   /* B is older and goes */
         x.publish_tokens(Cache::prompt(1, 2), mine * kBlock);
         CHECK(CacheMethodTestAccess::reuse(x.pc, b[0]) == (mine > 0 ? 0u : 1u));
         CHECK(CacheMethodTestAccess::reuse(x.pc, b[1]) == (mine > 1 ? 0u : 1u));
@@ -1325,8 +1344,9 @@ void overlap_method() {
     {
         Overlap x(4, 2);
         PCBinding<PrefixCache> binding(&x.pc);
-        fill(x);
         x.publish(1, 2);
+        leave_vram(x);
+        x.publish(0, 2);
         x.tick();
         CHECK(x.pc.trim(8) == 2 && !x.pc.indexed(b[0]));
         Request r;
@@ -1350,12 +1370,12 @@ void overlap_method() {
         x.publish(1, 2);
         x.adopt(1, 2);
         x.tick();
-        CHECK(x.pc.trim(8) == 2 && !x.pc.indexed(b[0]));
+        CHECK(x.pc.trim(8) == 2 && !x.pc.indexed(a[0]));
         CacheMethodTestAccess::age(x.pc, x.tiers, epochs);
-        x.publish(1, 2);
-        const uint32_t want = (epochs == 0 ? 1u : 0u) + 1u;    /* what it had, halved per epoch, and this return */
-        CHECK(CacheMethodTestAccess::reuse(x.pc, b[0]) == want);
-        CHECK(CacheMethodTestAccess::reuse(x.pc, b[1]) == want);
+        x.publish(0, 2);
+        const uint32_t want = (3u >> (epochs + 1)) + 1u;    /* what it had, halved per epoch, and this return */
+        CHECK(CacheMethodTestAccess::reuse(x.pc, a[0]) == want);
+        CHECK(CacheMethodTestAccess::reuse(x.pc, a[1]) == want);
     }
     g_case = "an entry refused a place stays when others follow it, and an end goes for it";
     {
@@ -2059,6 +2079,25 @@ static void sweep_long_tail() {
 }
 
 int main() {
+    kvc::Window window;
+    for (const char* bad : {"", "-1", "0", "1.5", "1.x reserve", "NaN", "1e3", "1% ram", "10MiB junk",
+                            "99999999999999999999", "1.00000000000000000000x reserve"})
+        CHECK(!window.parse(bad));
+    CHECK(window.parse("reserve") && window.entries(5, 40, 110, 1024) == 5);
+    CHECK(window.parse("responsive") && window.entries(5, 40, 110, 1024) == 10);
+    CHECK(window.parse("1.5x reserve") && window.entries(5, 40, 110, 1024) == 8);
+    CHECK(window.parse("10% kv") && window.entries(5, 40, 110, 1024) == 11);
+    CHECK(window.entries(5, 40, 111, 1024) == 12);
+    CHECK(window.entries(5, 40, 10, 1024) == 5);
+    CHECK(window.entries(5, 3, 110, 1024) == 3);
+    CHECK(window.entries(5, 0, 110, 1024) == 0);
+    CHECK(window.parse("1.5 MiB") && window.entries(0, 40, 110, 1048576) == 2);
+    CHECK(window.parse("2048") && window.entries(5, 40, 110, 1024) == 40);
+    CHECK(window.parse("all") && window.method("overlap") == "copy-all");
+    IdleTiers tier;
+    tier.note_reclaim_wait(101);
+    tier.note_reclaim_wait(202);
+    CHECK(tier.window_stats().waits == 2 && tier.window_stats().wait_ns == 303);
     sweep_long_tail();
     writeback_decisions();
     victims();

@@ -1044,6 +1044,17 @@ const std::vector<ConfigOpt>& config_opts() {
                 "                                    and KV/state layout (default off)",
                 &Config::handoff_mixed_quant),
 
+        opt_custom("--overlap-size", "SIZE",
+                "overlap window: auto, reserve, responsive, all, Nx reserve, N% kv or NMiB",
+                [](const char*, const char* v, Config* c, ParseCtx*) {
+                    if (!bc::kv_cache::Window{}.parse(v)) {
+                        RAD_ERR("invalid --overlap-size value: %s", v);
+                        return false;
+                    }
+                    c->overlap_size = v;
+                    return true;
+                },
+                [](const Config& c) { return c.overlap_size.empty() ? std::string("auto") : c.overlap_size; }),
         opt_custom("--kv-cache-method", "NAME",
                 "which entries the host KV tier copies and gives up, and which\n"
                 "                                    leave VRAM: copy-all (default) or overlap",
@@ -1897,10 +1908,12 @@ const std::vector<ConfigOpt>& config_opts() {
                 "glm5next). A rank given few enough to hold them all in VRAM\n"
                 "streams none over its link. The ranks with the most take the\n"
                 "cards with the widest links. Empty (default): the even split", &Config::expert_split, "even"),
+        opt_str_enum("--expert-split-fit", "MODE", "whole expert ownership: spill pairs to a card with room or keep fixed",
+                &Config::expert_split_fit, { "spill", "fixed" }, "spill or fixed"),
         opt_str_enum("--kv-cache-priority", "MODE",
                 "routed models with no --kv-cache-tokens: `experts-first` (default) keeps every expert on its\n"
-                "                                    card and the cache takes the rest, or one session when they do not\n"
-                "                                    all fit; `kv-first` gives the cache what the experts' floor leaves",
+                "                                    card if possible; --expert-split-fit controls overflow. With\n"
+                "                                    `kv-first` the cache takes what the experts' floor leaves",
                 &Config::kv_cache_priority, { "experts-first", "kv-first" }, "experts-first or kv-first"),
         opt_str_enum("--per-card-budget", "MODE",
                 "under an uneven --expert-split on cards of different capacity,\n"
@@ -2049,6 +2062,10 @@ int config_parse(int argc, char** argv, Config* c, bool dry_run) {
     /* Both variables are read as the tools read them (rad_home() and rad_hierarchy_from_env() in
      * tools/iface.cpp), so a plugin validated with rad-kbench or rad-tune serves the same way. Set
      * but empty is unset, as for RADIANCE_KERNELS: an empty home would load no plugin at all. */
+    if (!c->overlap_size.empty() && c->kv_cache_method != "overlap") {
+        RAD_ERR("--overlap-size requires --kv-cache-method overlap");
+        return RAD_E_INVAL;
+    }
     if (c->radiance_home.empty()) {
         const char* h = getenv("RADIANCE_HOME");
         const bool set = h && *h;

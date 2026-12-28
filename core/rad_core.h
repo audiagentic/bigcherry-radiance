@@ -1397,6 +1397,7 @@ struct Config {
      * keeps everything until the memory is needed. */
     int64_t prefix_cache_ttl = 3600;
     /* BC_RSC26_TIER_VERIFY_CONFIG: --kv-tier-verify. 0 off, 1 every host-tier entry, n one host slot in n. */
+    std::string overlap_size;
     std::string kv_cache_method;              /* the host tier's cache method; empty is the default */
     int32_t kv_tier_verify = 0;
     /* Older expired conversations are discarded as usual; when the last cached conversation would
@@ -1788,6 +1789,8 @@ struct Config {
      * (core/mem/vram_budget.h, VramBudget::per_card); `off` (the default) keeps the smallest card's
      * budget for every rank. Equal cards are unaffected either way. */
     std::string per_card_budget = "off";
+    bool expert_helpers = false;
+    std::string expert_split_fit = "spill", effective_expert_split, requested_expert_split, expert_split_reason; /* NCK23: authored mode and measured override */
     std::string kv_cache_priority = "experts-first"; /* NCK27: who gets the card when no cache size is stated */
     /* --weight-sidecar FILE: a container whose entries replace the model container's of the same
      * name and logical shape in another encoding (Engine::open_weight_sidecar); empty is none. */

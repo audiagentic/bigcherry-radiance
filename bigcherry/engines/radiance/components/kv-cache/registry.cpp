@@ -6,7 +6,7 @@ struct Entry {
     std::string_view name;
     std::unique_ptr<CacheMethod> (*make)();
 };
-constexpr Entry kMethods[] = {{"copy-all", make_copy_all}, {"overlap", make_overlap}};
+constexpr Entry kMethods[] = {{"copy-all", make_copy_all}, {"overlap", [] { return make_overlap(); }}};
 }  // namespace
 
 const std::vector<std::string_view>& cache_method_names() {

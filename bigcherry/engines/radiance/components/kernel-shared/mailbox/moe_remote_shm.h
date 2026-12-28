@@ -1230,10 +1230,51 @@ inline bool lane_quiesced(const Header* h, uint32_t lane, uint64_t closure, bool
     return !seq || (__atomic_load_n(&l.done_epoch, __ATOMIC_ACQUIRE) == __atomic_load_n(&l.consumed_epoch, __ATOMIC_ACQUIRE) &&
                     load(&l.done_slot) == load(&l.consumed_slot));
 }
+/* helper_fault says who raised it first (RUM31): 0 none, 1 the engine, 2 + i helper i. The first cause wins, so a helper
+ * that only follows a fault and stops is not blamed. Every other reader tests zero or not zero. */
+constexpr uint32_t kFaultEngine = 1u;
+constexpr uint32_t fault_by_helper(uint32_t helper) { return 2u + helper; }
 /* Raise helper_fault (sticky) and wake every CPU waiter. */
-inline void raise_fault(Header* h) {
-    __atomic_store_n(&h->helper_fault, 1u, __ATOMIC_SEQ_CST);
+inline void raise_fault(Header* h, uint32_t cause = kFaultEngine) {
+    uint32_t none = 0;
+    (void)__atomic_compare_exchange_n(&h->helper_fault, &none, cause, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
     notify(h);
+}
+/* A helper that refused a request: its status is written on the card, and the engine traps on it without any fault
+ * raised. The open request slots are read once. */
+struct RefusedRequest { uint32_t helper; int32_t status; };
+inline bool refused_request(void* base, RefusedRequest* out) {
+    Header* h = static_cast<Header*>(base);
+    for (uint32_t lane = 0; lane < h->counts.lanes; ++lane) {
+        const uint32_t seq = load(&h->lane[lane].request_sequence);
+        if (!seq || load(&h->lane[lane].done_sequence) != seq || load(&h->lane[lane].consumed_sequence) == seq) continue;
+        const Request* q = lane_request(base, lane, seq);
+        const int32_t status = q ? __atomic_load_n(&q->status, __ATOMIC_ACQUIRE) : 0;
+        const uint32_t i = slot_helper(lane % h->slot_count, h->rank_count);
+        if (!status || i >= h->helper_count) continue;
+        *out = {i, status};
+        return true;
+    }
+    return false;
+}
+/* The request error's text when a helper caused the engine's fault; false when none did. A helper that raised the fault is
+ * named as failed; otherwise one that refused a request is named as having refused it. */
+inline bool helper_fault_reason(void* base, char* out, size_t n) {
+    Header* h = static_cast<Header*>(base);
+    const auto pid = [&](uint32_t i) { return __atomic_load_n(&h->helper_pid[i], __ATOMIC_ACQUIRE); };
+    const uint32_t cause = load(&h->helper_fault);
+    if (cause >= fault_by_helper(0) && cause - fault_by_helper(0) < h->helper_count) {
+        const uint32_t i = cause - fault_by_helper(0);
+        std::snprintf(out, n, "remote MoE helper %u (pid %d) failed", i, pid(i));
+        return true;
+    }
+    RefusedRequest refused{};
+    if (refused_request(base, &refused)) {
+        std::snprintf(out, n, "remote MoE helper %u (pid %d) refused a request (status %d)", refused.helper,
+                      pid(refused.helper), refused.status);
+        return true;
+    }
+    return false;
 }
 
 enum class WaitResult { Ready, Fault, Error, Timeout };

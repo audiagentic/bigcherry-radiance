@@ -708,6 +708,7 @@ const std::map<std::string, std::vector<std::string>>& legal_values() {
         { "--preempt-wait-ms", { "5000" } },
         { "--sched-max-wait-ms", { "120000" } },
         { "--max-num-seqs", { "4" } },
+        { "--kv-cache-tokens", { "8192" } },
         { "--max-model-len", { "4096" } }, { "--rope-scaling", { "yarn:4" } },
         { "--gpu-memory-mib", { "16384" } }, { "--gpu-headroom-mib", { "128" } },
         { "--kv-cache-dtype", { "i8" } },
@@ -736,6 +737,7 @@ const std::map<std::string, std::vector<std::string>>& legal_values() {
         { "--checkpoint-dtype", { "bf16" } },
         { "--prefix-resume", { "nearest" } },
         { "--kv-tier-verify", { "sample" } },   /* BC_RSC26_TIER_VERIFY_CONFIG_TEST */
+        { "--overlap-size", { "auto", "--kv-cache-method", "overlap" } },
         { "--kv-cache-method", { "copy-all" } },
         { "--num-speculative-tokens", { "2" } }, { "--spec-ngram", { "4" } },
         { "--spec-ngram-min", { "1" } }, { "--spec-ngram-max", { "6" } },
@@ -795,7 +797,7 @@ const std::map<std::string, std::vector<std::string>>& legal_values() {
         { "--video-max-frame-tokens", { "70" } }, { "--image-tokens", { "280" } },
         { "--max-source-pixels", { "1000000" } },
         { "--pipelined-prefill", { "on" } }, { "--pipelined-prefill-min-rows", { "2048" } }, /* BC_VTP14_PIPE_CONFIG_TEST */
-        { "--tp-ownership", { "kv=1,1,2;ffn=5120,4864,7424;lk=4,4,8;lv=12,12,24", "kv=1,1,1;kvfirst=0,0,1;q=8,8,16;ffn=7424,7424,5120" } }, /* BC_VTP14_N2_CONFIG_TEST BC_GLM03_CONFIG_TEST */
+        { "--tp-ownership", { "kv=1,1,1;kvfirst=0,0,1;q=8,8,16;ffn=7424,7424,5120" } }, /* BC_VTP14_N2_CONFIG_TEST BC_GLM03_CONFIG_TEST */
         { "--rank-devices", { "0000:03:00.0,0000:07:00.0", "--tp", "2" } }, /* BC_VTP14_N1_CONFIG_TEST */
         { "--document-layers", { "text" } }, { "--document-text-order", { "stream" } },
         { "--document-max-pages", { "10" } },
@@ -805,6 +807,7 @@ const std::map<std::string, std::vector<std::string>>& legal_values() {
         { "--expert-profile", { "/p.json" } }, { "--expert-pin-top", { "0.2" } },
         { "--expert-split", { "104,88,104,88" } }, { "--weight-sidecar", { "/s.rad" } },
         { "--per-card-budget", { "on" } },
+        { "--expert-split-fit", { "fixed" } },
         { "--kv-cache-priority", { "kv-first" } },
         { "--draft-expert-placement", { "host" } },
         { "--kld-record", { "/r", "--kld-corpus", "/c.jsonl" } }, { "--kld-ref", { "/r" } },

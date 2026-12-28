@@ -11,6 +11,22 @@
 
 namespace rad {
 
+// At bring-up, before the tier is shared. Scheduler changes of reserve use the same policy.
+void IdleTiers::configure_window(const bc::kv_cache::Window& window, int64_t paged, int64_t reserve) {
+    const int64_t cap = host_capacity();
+    if (method().name() == "overlap") {
+        method_ = bc::kv_cache::make_overlap(window, cap, paged, cfg_.entry_bytes);
+        window_.entries = method_->overlap_target(reserve);
+        window_.bytes = window_.entries * cfg_.entry_bytes;
+        if (cap && window_.entries == cap)
+            RAD_WARN("kv tiers: overlap consumes all host slots, leaving no permanent history");
+    }
+    RAD_INFO("kv tiers: method=%s%s overlap_entries=%lld overlap_bytes=%lld reclaim_waits=0 reclaim_wait_ms=0",
+             std::string(method().name()).c_str(), window.unit == bc::kv_cache::Window::All ? " (overlap-size all)" : "",
+             (long long)window_.entries, (long long)window_.bytes);
+}
+
+
 /* Publication order, each record once a request and no more of them than the batch. What the
  * cursor takes off the queue is given back when it goes, in order, unless the tier committed it (a
  * copy started or given up), so a method that decides nothing, or throws, loses nothing. A key can

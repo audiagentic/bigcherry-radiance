@@ -219,6 +219,9 @@ public:
         const IdleTiers::Stats& s = tiers_->stats();
         c.to_host = s.to_host; c.dropped = s.dropped; c.promoted = s.promoted;
         c.host_drops = s.host_drops; c.failures = s.failures;
+        const auto window = tiers_->window_stats();
+        c.overlap_entries = window.entries; c.overlap_bytes = window.bytes;
+        c.reclaim_waits = window.waits; c.reclaim_wait_ns = window.wait_ns;
         if (tiers_->host_on()) c.cache_method = tiers_->method().name();
         c.held_back = s.held_back;
         c.rebind_lost = s.rebind_lost;   /* BC_RSC26_REBIND_LOST_ADAPTER */

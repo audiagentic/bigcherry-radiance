@@ -1031,6 +1031,10 @@ int cb_host_done(void* self, BcMoeRemoteTicket t) { return host_done_ticket(hook
 int cb_rank_done(void* self, int rank, BcMoeRemoteTicket t, void* stream) { return rank_done_ticket(hook(self), rank, mailbox_ticket(t), stream); }
 /* The fault stop: interrupt so every blocked admission and completion wait fails now. A clean stop never calls this. */
 void cb_fault(void* self) { hook(self).ledger.interrupt(); }
+int cb_fault_reason(void* self, char* out, size_t n) {
+    HookState& g = hook(self);
+    return g.hdr && g.pinned && helper_fault_reason(g.map, out, n);
+}
 void cb_finish_admission(void* self) { (void)hook(self).ledger.finish_admission(); }
 int cb_wait_finished(void* self, int64_t ms) { return wait_finished_tickets(hook(self), ms); }
 void cb_close(void* self) {
@@ -1068,7 +1072,8 @@ extern "C" int bc_moe_remote_plugin_open(const BcMoeRemoteOpenArgs* args, BcMoeR
                         cb_bind, cb_cancel, cb_host_done, cb_rank_done, cb_fault, cb_finish_admission,
                         cb_wait_finished,
                         (int64_t)(r3::epoch::Deadlines{}.quiesce_ns / 1000000ull),
-                        h->serial, cb_layer_needed, cb_route_observer};
+                        h->serial, cb_layer_needed, cb_route_observer,
+                        cb_fault_reason};
     return 0;
 }
 

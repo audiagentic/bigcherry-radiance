@@ -305,7 +305,9 @@ int Engine::configure_kv() {
             tc.ckpt_bytes      = ck_slot_bytes;
             tc.ckpt_slots      = ck_store_.capacity();
             tc.block_tokens    = ranks_[0]->prefix.block_size();
-            tc.method          = cfg_.kv_cache_method;
+            bc::kv_cache::Window window;
+            if (!cfg_.overlap_size.empty() && !window.parse(cfg_.overlap_size)) return RAD_E_INVAL;
+            tc.method = window.method(cfg_.kv_cache_method);
 
             /* Policy on rank 0 (a session is not sharded); every rank moves its own shard. */
             IdleTiers& T = ranks_[0]->tiers;
@@ -846,6 +848,7 @@ int Engine::configure_kv() {
             /* Attached even when nothing moves: a null `tiers_` would also disable the session
              * record. With zero caps every call is bookkeeping only. */
             ranks_[0]->prefix.set_tiers(&T);
+            ranks_[0]->prefix.configure_window(T, window, least);
             /* Logged whether the tiers are on or off. */
             RAD_INFO("%s", T.report().c_str());
         }

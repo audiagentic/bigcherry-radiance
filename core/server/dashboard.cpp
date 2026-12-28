@@ -383,6 +383,8 @@ HttpResponse Server::handle_sessions(const HttpRequest& req) {
     const IScheduler::TierCounters c =
         deps_.sched ? deps_.sched->tier_counters() : IScheduler::TierCounters{};
     o["cache_method"] = c.cache_method;
+    o["overlap_entries"] = c.overlap_entries; o["overlap_bytes"] = c.overlap_bytes;
+    o["reclaim_waits"] = c.reclaim_waits; o["reclaim_wait_ms"] = (double)c.reclaim_wait_ns / 1e6;
     o["moved"] = { { "to_host", c.to_host }, { "dropped", c.dropped },
                    { "promoted", c.promoted }, { "host_drops", c.host_drops },
                    { "held_back", c.held_back },

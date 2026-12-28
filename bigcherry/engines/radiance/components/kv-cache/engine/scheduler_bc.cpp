@@ -1,4 +1,6 @@
 #include "sched/scheduler.h"
+#include "cache_method.h"
+#include <algorithm>
 
 namespace rad {
 
@@ -24,6 +26,19 @@ NextStep Scheduler::next_step_held() const {
     if (!waiting_.empty() && !free_cards_.empty() && (int64_t)running_.size() < max_in_flight())
         return NextStep::Unknown;
     return NextStep::Decode;
+}
+
+// Called only for next_step_held() == Prefill, under the same scheduler lock.
+int64_t Scheduler::prefill_copy_limit_held(int64_t beside, int64_t capacity, int64_t entry_tokens) const {
+    if (any_decoding_locked()) return beside;
+    int64_t remaining = 0;
+    for (const int32_t slot : running_) {
+        const SchedReq& s = *reqs_[(size_t)slot];
+        if (!s.req || !s.running || s.exporting) continue;
+        const int64_t n = (int64_t)s.req->prompt.size() - s.req->n_computed;
+        if (n > 0) remaining += std::min(n, INT64_MAX - remaining);
+    }
+    return bc::kv_cache::prefill_copy_limit(beside, capacity, entry_tokens, cfg_.max_tok, remaining);
 }
 
 }  // namespace rad

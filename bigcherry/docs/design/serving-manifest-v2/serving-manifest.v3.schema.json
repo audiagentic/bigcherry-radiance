@@ -1630,6 +1630,13 @@
                         "on"
                       ]
                     },
+                    "expert_split_fit": {
+                      "description": "For whole routed experts, spill (default) tries moving excess pairs once to cards with room. Fixed preserves ownership. Either mode keeps only the surplus off card.",
+                      "enum": [
+                        "spill",
+                        "fixed"
+                      ]
+                    },
                     "expert_split": {
                       "description": "Explicit whole routed-expert counts in rank order (native --expert-split). The architecture validates the list and its support against the loaded model.",
                       "type": "string",
@@ -2965,6 +2972,16 @@
         "host_pool_mib"
       ],
       "properties": {
+        "expert_split_reason": {
+          "description": "Measured shortfall on the requested owners before expert redistribution.",
+          "type": "string",
+          "minLength": 1
+        },
+        "effective_expert_split": {
+          "description": "Measured ownership override in the original rank order. Omitted when ownership is unchanged.",
+          "type": "string",
+          "minLength": 1
+        },
         "plan_version": {
           "description": "Plan format; exactly 1.",
           "const": 1

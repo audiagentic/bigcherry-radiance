@@ -163,6 +163,7 @@ class Front {
     pid_t pid = -1;
     using Identity = std::pair<int, std::string>;
     Identity previous_record{};
+    Identity serving_record{};   // the session the relayed requests go to (RUM31)
     static Identity identity(const std::optional<Json>& record) {
         if (!record) return {};
         return {record->value("owner_pid", 0), record->value("started_at", "")};
@@ -201,6 +202,23 @@ class Front {
             front.signal_manager();
         }
     };
+
+    // RUM31: why the engine's connection dropped, as the session's owner recorded it: the owner writes it as soon as it
+    // has seen the exits, so this waits a few seconds at most. Empty when it says nothing. Called without the mutex.
+    std::string gone_cause(const Identity& of, const Client& client) const {
+        const auto until = Clock::now() + 3s;
+        for (;;) {
+            const auto record = session::read_record(opt.run);
+            if (record && identity(record) == of) {
+                for (const auto& e : record->value("events", Json::array()))
+                    if (e.value("kind", "") == "child_gone") return e.value("cause", "");
+                const auto state = record->value("state", "");
+                if (state == "stopped" || state == "failed") return {};
+            }
+            if (client.gone() || Clock::now() >= until) return {};
+            std::this_thread::sleep_for(100ms);
+        }
+    }
 
     static void error(httplib::Response& res, int status, const std::string& why) {
         res.status = status;
@@ -277,6 +295,11 @@ class Front {
                 return fail(why);
             }
         }
+        Identity session_of_request;
+        {
+            std::lock_guard guard(mutex);
+            session_of_request = serving_record;
+        }
         const bool sent = ticket.engine.send(request, reply, err);
         if (failed_status) {
             const Json detail = {{"status", failed_status}, {"body", upstream_error}};
@@ -285,7 +308,19 @@ class Front {
             sink->write(data.data(), data.size());
             return;
         }
-        if (!sent) return fail("managed connection closed");
+        if (!sent) {
+            {
+                std::unique_lock guard(mutex);
+                // A stop or a swap this front asked for has its own reason.
+                if (!ticket.error.empty() || closing || queue.state() == State::stopping) {
+                    guard.unlock();
+                    return fail("managed connection closed");
+                }
+            }
+            if (client.gone()) return;
+            const auto cause = gone_cause(session_of_request, client);
+            return fail(cause.empty() ? "managed connection closed" : "managed connection closed: " + cause);
+        }
         if (res) {
             res->status = reply.status;
             res->set_content(std::move(reply.body), reply.get_header_value("Content-Type", "application/json"));
@@ -414,6 +449,7 @@ class Front {
             kill(-pid, SIGTERM);
             return;
         }
+        serving_record = identity(record);
         apply(queue.ready(Clock::now()));
     }
 

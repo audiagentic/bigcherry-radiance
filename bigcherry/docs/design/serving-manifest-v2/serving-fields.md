@@ -229,6 +229,7 @@ The specification is `docs/design/serving-manifest-v2/spec.md`; every value belo
 | `/spec/processes/engine/tuning/tp_wire_min_kb` | `uint` |  | policy | `--tp-wire-min-kb` / Config.tp_wire_min_kb | Engine flag `--tp-wire-min-kb` (amendment 13). |
 | `/spec/processes/engine/tuning/weight_prefetch` | string, length ≥ 1 |  | policy | `--weight-prefetch` / Config.weight_prefetch | Engine flag `--weight-prefetch` (amendment 13). Value text as the flag takes it (MODE). |
 | `/spec/processes/engine/tuning/weights_disk_tier` | one of `"on"` |  | policy | `--weights-disk-tier` / Config.weights_disk_tier | Engine flag `--weights-disk-tier` (amendment 13). Present means the flag is given. |
+| `/spec/processes/engine/tuning/expert_split_fit` | one of `"spill"`, `"fixed"` |  | policy | `--expert-split-fit` / Config.expert_split_fit | For whole routed experts, spill (default) tries moving excess pairs once to cards with room. Fixed preserves ownership. Either mode keeps only the surplus off card. |
 | `/spec/processes/engine/tuning/expert_split` | string, length ≥ 1 |  | policy | `--expert-split` / Config.expert_split | Explicit whole routed-expert counts in rank order (native --expert-split). The architecture validates the list and its support against the loaded model. |
 | `/spec/processes/engine/tuning/kv_cache_priority` | one of `"experts-first"`, `"kv-first"` |  | policy | `--kv-cache-priority` / Config.kv_cache_priority | Routed models with no stated cache size (`--kv-cache-priority`): `experts-first` (the engine's default) keeps every expert on its card and the cache takes the rest; `kv-first` gives the cache what the experts' floor leaves. |
 | `/spec/processes/engine/tuning/tp_ownership` | string, length ≥ 1 |  | policy | `--tp-ownership` / Config.tp_ownership | Uneven tensor-parallel split, one count a rank in rank order: `kv=..;ffn=..[;q=..][;lk=..;lv=..]` (`--tp-ownership`, BigCherry rad0018; amendment 18). The engine checks it against the loaded model. |
@@ -431,6 +432,8 @@ rad0011's measured memory plan, plan_version 1 (spec §5). C++ `EnginePlan`.
 
 | Path | Type | Required | Class | Radiance | Description |
 |---|---|---|---|---|---|
+| `$defs/enginePlan/expert_split_reason` | string, length ≥ 1 |  | derived |  | Measured shortfall on the requested owners before expert redistribution. |
+| `$defs/enginePlan/effective_expert_split` | string, length ≥ 1 |  | derived |  | Measured ownership override in the original rank order. Omitted when ownership is unchanged. |
 | `$defs/enginePlan/plan_version` | exactly `1` | yes | derived |  | Plan format; exactly 1. |
 | `$defs/enginePlan/producer` | exactly `"radiance --plan-memory (rad0011)"` | yes | derived |  | Plan producer; exactly `radiance --plan-memory (rad0011)`. |
 | `$defs/enginePlan/host` | array of object `PlanHostConsumer` (0–) | yes | derived |  | Pinned host consumers. |

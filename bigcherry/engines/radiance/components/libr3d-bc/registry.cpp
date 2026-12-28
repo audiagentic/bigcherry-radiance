@@ -59,7 +59,7 @@ int bc_fused_quant_row_count();
 const RadKernelInfo* bc_fused_quant_row_at(int);
 int bc_fused_quant_owns(const RadKernelInfo*);
 int bc_fused_quant_chain(const RadKernelInfo*);
-// dense/dense_gdn_rows.cpp: W2A8 GEMM and recurrent GDN with chained prefetch.
+// dense/dense_gdn_rows.cpp: Recurrent GDN with chained prefetch.
 int bc_dense_gdn_row_count();
 const RadKernelInfo* bc_dense_gdn_row_at(int);
 int bc_dense_gdn_owns(const RadKernelInfo*);

@@ -138,7 +138,7 @@ private:
         else
             std::fprintf(stderr, "libr3: R3_MOE_WORKER helper %u (pid %d) %s; failing the engine's helper waits\n",
                          helper, pid, why);
-        raise_fault(h_);
+        raise_fault(h_, helper == UINT32_MAX ? kFaultEngine : fault_by_helper(helper));
         return false;
     }
 

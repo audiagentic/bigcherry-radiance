@@ -236,7 +236,7 @@ Json measurement_key_inputs(const StaticResolutionInputs& in) {
         "checkpoint_interval", "no_prefix_cache", "prefix_resume", "placement", "ngram_placement", "tp_wire",
         "kernels", "gpu_headroom_mib"};
     static const std::vector<std::string> kTuning = {
-        "tp_ownership", "expert_split", "state_cache_dtype", "p2p", "pipelined_prefill",
+        "tp_ownership", "expert_split", "expert_split_fit", "state_cache_dtype", "p2p", "pipelined_prefill",
         "pipelined_prefill_min_rows", "prefill_interleave"};
     // validated, and without members at their schema default
     const Json authored = static_key_inputs(in).at("effective_values");

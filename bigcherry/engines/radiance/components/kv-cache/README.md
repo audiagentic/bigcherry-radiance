@@ -31,6 +31,25 @@ to distinguish cache encoding, host capacity and prefix reuse. Test
 eviction, cancellation and correct resume with fixed model and placement.
 Use the [existing recorder](../recorder/README.md) for host tier counters.
 
+## Traffic recorder
+
+Off by default. A layout that states both keys records the shape of each request's cache traffic, one file per engine
+start (`kv-trace-<time>-<pid>.txt`, mode 0600) in the directory:
+
+```yaml
+kv-trace: <work-root>/kv-traces
+kv-trace-max-mib: 256      # recording stops here; the engine runs on
+```
+
+The file holds numbers only: no text, token ids or hashes. It does show when requests arrived, how long their prompts
+and replies were and how much of an earlier one each shared. Read it as text ([the line format](trace_record.h)); to
+delete a trace, delete the file. Keep real traces in the work root and put only summaries in the repository.
+
+The directory must exist: otherwise the engine warns, records nothing and runs on. A file with `D` lines has lost
+events, so do not use its replay to decide anything.
+[trace_record.cpp](trace_record.cpp) writes it from its own thread; [engine/trace_hooks.cpp](engine/trace_hooks.cpp)
+is the scheduler's side.
+
 ## Conversation policy under test
 
 The CPU test `bc_kv_conversation_order_test` calls `make_conversation()` directly.
@@ -60,3 +79,42 @@ constant capacity and monotone admission count over the index lifetime.
 `origins.toml` lists the upstream functions that the kv-cache patches replace or edit. `bigcherry pin-triage`
 reports each one whose upstream text changed at a bump, and any other upstream function that starts writing the
 eviction list or the index (RUM74 step 4).
+
+## Sizing the overlap window
+
+Use `bc_kv_cache_carousel production 16 65536 1.5 carousel 0 1 pace` to
+compare the policies with the same requests and copy budget. In this scaled
+host simulation the working set exceeded the combined cache by 50%.
+
+| Window | Reused tokens | Reclaim waits |
+| --- | ---: | ---: |
+| Omitted, auto, reserve or 10% kv | 181,248 | 2 |
+| responsive | 121,600 | 0 |
+| 3x reserve | 50,608 | 0 |
+| 2048mib | 48 | 0 |
+| all or copy-all | 0 | 0 |
+
+The extra copies in `responsive` let the scheduler reclaim entries immediately
+in this trace. They also displaced older prefixes. A numeric target that fills
+the host tier still uses overlap eviction. Only `all` selects copy-all.
+These counts depend on the request order and capacity.
+
+On a three-rank Qwen 27B start with `responsive` and a 931,504-token pool,
+the start log and `/sessions` both reported 29,108 entries (23,368,368,128
+bytes). Two 15,329-token requests returned the expected word. Neither
+request forced a reclaim wait, so this checks reporting only.
+
+### When overlap fills RAM
+
+Keep prefixes that a request has used again ahead of one-off prefixes for
+one host capacity of VRAM departures. Within each group the most recent use
+wins. Remove the deepest eligible end first on an exact tie so that shared
+starts remain available. A restored parent can be older than its children,
+so admitting that parent always costs an eligible end when RAM is full.
+
+The host carousel's `recent` case replays the order of 40 conversations
+and 18 returns. With 32,768 device entries and 49,152 host entries, all
+three returns to files 24, 23 and 22 reused their full prefixes. Files
+14, 13 and 12 had already left the cache. A strict rotation larger than
+the available space can lose every hit when each next request arrives
+just after its conversation was evicted.

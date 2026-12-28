@@ -62,6 +62,29 @@ def fake_owner():
                 self.end_headers()
                 self.wfile.write(b"prompt too long")
                 return
+            if body.get("die"):
+                # RUM31: the engine's connection drops; the owner records why at once, late, never, or only in the
+                # record of another session.
+                how = body["die"]
+                if body.get("stream"):
+                    self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                                     b"Transfer-Encoding: chunked\r\n\r\n9\r\ndata: a\n\n\r\n")
+                    self.wfile.flush()
+
+                def record(identity, events):
+                    tmp = root / "record.tmp"
+                    tmp.write_text(json.dumps(dict(doc, started_at=identity, events=events)))
+                    tmp.replace(root / "session.json")
+
+                cause = [dict(kind="child_gone", cause="helper 1 was killed (signal 9)")]
+                record(started, [])
+                if how == "late":
+                    threading.Timer(1.0, record, (started, cause)).start()
+                elif how == "stale":
+                    record("another session", cause)
+                self.close_connection = True
+                self.connection.shutdown(socket.SHUT_RDWR)
+                return
             if body.get("stall"):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
@@ -126,13 +149,13 @@ def main(exe, root):
     env = dict(os.environ, FRONT_TEST_PORT=str(child), FRONT_TEST_KEY="secret")
     proc = subprocess.Popen(cmd, env=env, stderr=subprocess.PIPE, text=True)
 
-    def request(model=None, auth=True, stream=False, reject=False, mime="application/json"):
+    def request(model=None, auth=True, stream=False, reject=False, mime="application/json", die=None):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         headers = {"Authorization": "Bearer secret"} if auth else {}
         try:
             if model:
                 headers["Content-Type"] = mime
-                body = json.dumps(dict(model=model, stream=stream, reject=reject))
+                body = json.dumps(dict(model=model, stream=stream, reject=reject, die=die))
                 conn.request("POST", "/v1/chat/completions", body, headers)
             else:
                 conn.request("GET", "/v1/models", headers=headers)
@@ -177,6 +200,16 @@ def main(exe, root):
         assert code == 503 and b"resource held by test" in body, body
         assert request("retried")[0] == 200
         assert request("first")[0] == 200
+        named = b"managed connection closed: helper 1 was killed (signal 9)"
+        for stream_it in (False, True):
+            code, body, _ = request("first", stream=stream_it, die="late")
+            assert named in body and (b"event: error" in body if stream_it else code == 503), (code, body)
+        for die, least in (("never", 2.5), ("stale", 2.5)):
+            before = time.monotonic()
+            code, body, _ = request("first", die=die)
+            took = time.monotonic() - before
+            assert code == 503 and b"managed connection closed" in body and b"helper" not in body, (die, code, body)
+            assert least < took < 6, (die, took)
         silent = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         silent.request("POST", "/v1/chat/completions",
                        json.dumps(dict(model="first", stream=True, stall=True)),

@@ -10,6 +10,11 @@ TEST(the_next_step_a_tier_copy_is_told_of_is_the_one_planned) {
         const NextStep got = f.sch.next_step();
         if (got != want) std::fprintf(stderr, "line %d: next_step %d, want %d\n", line, (int)got, (int)want);
         CHECK(got == want);
+        if (got == NextStep::Prefill) {
+            // The two prefill predictions here are a waiter with no admitted rows and a mixed step.
+            const auto lock = f.sch.hold();
+            CHECK_EQ(f.sch.prefill_copy_limit_held(16, 64, 4), 16);
+        }
         const RadBatch* b = f.sch.step();
         if (want == NextStep::Idle) CHECK(b == nullptr);
         else CHECK(b != nullptr);
@@ -77,4 +82,16 @@ TEST(a_recomputed_reply_counts_as_prefill_for_the_tier_copy) {
     }
     CHECK(past_prompt);
     CHECK(f.sch.next_step() == NextStep::Decode);
+}
+
+TEST(admitted_prompt_can_fill_more_than_one_writeback_batch) {
+    Fixture f;
+    f.build();
+    CHECK_OK(f.start());
+    f.submit(2000, 4);
+    CHECK(f.sch.step() != nullptr);
+    f.commit_plain(11);
+    const auto lock = f.sch.hold();
+    CHECK(f.sch.next_step_held() == NextStep::Prefill);
+    CHECK_EQ(f.sch.prefill_copy_limit_held(16, 64, 4), 64);
 }

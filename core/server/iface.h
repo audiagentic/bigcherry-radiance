@@ -230,6 +230,7 @@ public:
         int64_t held_back = 0;
         int64_t host_bytes = 0;
         int64_t rebind_lost = 0;   /* BC_RSC26_REBIND_LOST_IFACE: IdleTiers::Stats::rebind_lost */
+        int64_t overlap_entries = 0, overlap_bytes = 0, reclaim_waits = 0, reclaim_wait_ns = 0;
         std::string cache_method;  /* the tier's cache method (--kv-cache-method); empty with no tier */
         int64_t verify_checked = 0, verify_failed = 0;   /* BC_RSC26_TIER_VERIFY_IFACE: --kv-tier-verify */
         /* The snapshot store, in host memory; it moves nothing. */

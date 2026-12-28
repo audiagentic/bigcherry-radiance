@@ -31,6 +31,8 @@
 #include "v2/s8_rules.h"
 #include "experts.h"
 #include "serving_codec.h"
+#include "serving_fault.h"
+#include "moe_remote_shm.h"
 #include "v2/strict_json.h"
 #include "start_rates.h"
 
@@ -207,11 +209,16 @@ struct EngineInputs {
     std::shared_ptr<PinnedManifest> config, admission;
 };
 EngineInputs engine_inputs(const v2::Manifest& manifest, bool measuring,
-                           std::optional<EngineAdmission::Quality> quality = std::nullopt) {
+                           std::optional<EngineAdmission::Quality> quality = std::nullopt,
+                           const std::string& split = {}, const std::string& reason = {}) {
     const auto native = v2::native_config_view(manifest);
     if (!native) throw PlanFailed("native engine start: the admitted manifest carries no native YAML snapshot");
-    const auto admission = engine_admission_from_manifest(manifest, measuring, std::move(quality));
+    auto admission = engine_admission_from_manifest(manifest, measuring, std::move(quality));
     if (!admission) throw PlanFailed(v2::render_human("native engine admission", admission.error()));
+    if (measuring) {
+        admission.value().effective_expert_split = split;
+        admission.value().expert_split_reason = reason;
+    }
     return {std::make_shared<PinnedManifest>(std::string(native->yaml_utf8)),
             std::make_shared<PinnedManifest>(engine_admission_to_json(admission.value()).dump())};
 }
@@ -1358,6 +1365,11 @@ class Owner {
             };
             hooks.ended = [this](pid_t pid) { untrack(pid); };
             hooks.engine_cards = [this](const std::vector<std::string>& bdfs) { note_engine_cards(bdfs); };
+            hooks.await_measurement_release = [this] {
+                std::vector<std::string> failures;
+                await_engine_cards(failures);
+                if (!failures.empty()) throw PlanFailed(failures.front());
+            };
             if (s_.power_hook.begin_manifest) {
                 hooks.admit_power = [this](const fs::path& manifest, const v2::Manifest& typed, v2::PlanUse use) -> v2::Status {
                     if (power_attempted_)
@@ -1599,7 +1611,7 @@ class Owner {
                     if (s_.runtime_watch)
                         require_callback(s_.runtime_watch.invoke("session.runtime_watch"),
                                          "live heat/policy guard");
-                    if (const auto gone = exited_child()) {
+                    if (const auto gone = served_child_gone()) {
                         failures.push_back(*gone + " exited while serving");
                         code = 1;
                         throw Failed{};
@@ -1666,10 +1678,11 @@ class Owner {
         // Missing end totals are evidence of absence, never a zero-filled snapshot.
         if (recorder_ready_)
             capture_final_recorder();
-        // RSC66: a kept cache on disk can take longer to write than the stop grace. Write it now, then allow the
+        // RSC66: a disk file or a resumable snapshot store can take longer to write than the stop grace. Write it now, then allow the
         // shutdown's own write that long on top.
         std::chrono::milliseconds save_time{0};
-        if (served_ && code == 0 && failures.empty() && !keep_file_.empty() && keep_file_ == s_.keep_cache_disk_file)
+        if (served_ && code == 0 && failures.empty() && !keep_file_.empty() &&
+            (keep_file_ == s_.keep_cache_disk_file || plan_.resumable_checkpoints))
             save_time = save_before_stop();
         // Stop every child, the engine first, each bounded; a survivor is never reported stopped.
         bool exited = true;
@@ -2334,13 +2347,11 @@ class Owner {
         if (!keeping_) return;
         std::error_code error;
         // Shared memory: the file option changes the engine's memory plan (the RAM cache becomes a copy of its own).
-        // Resumable checkpoints: the save can outlast the stop grace.
-        if (shared_memory || plan_.resumable_checkpoints) {
+        if (shared_memory) {
             fs::remove(s_.keep_cache_file, error);
             fs::remove(s_.keep_cache_disk_file, error);
             std::cerr << "bc-serve: conversations of this config are not kept: "
-                      << (shared_memory ? "a card shares memory with the CPU"
-                                        : "its resumable checkpoints are too much to save within the stop grace")
+                      << "a card shares memory with the CPU"
                       << "\n";
             return;
         }
@@ -2769,6 +2780,75 @@ class Owner {
         return {};
     }
 
+    static std::string child_line(const Child& c, int st) {
+        const std::string how = WIFEXITED(st)     ? "exit " + std::to_string(WEXITSTATUS(st))
+                                : WIFSIGNALED(st) ? "signal " + std::to_string(WTERMSIG(st))
+                                                  : "gone";
+        return c.role + " (pid " + std::to_string(c.pid) + ", " + how + ", log " + c.log.string() + ")";
+    }
+
+    // What the mailbox says about a stopped engine (RUM31): the helper helper_fault names (-1: none) and a refused
+    // request. Nothing when it cannot be read. The helpers live until the teardown, and so does the segment.
+    struct Mailbox {
+        int named = -1;
+        std::optional<Refused> refused;
+    };
+    Mailbox read_mailbox() const {
+        namespace shm = r3::moe_shm;
+        Mailbox said;
+        if (handoff_shm_.empty()) return said;
+        const int fd = ::shm_open(handoff_shm_.c_str(), O_RDONLY | O_CLOEXEC, 0);
+        if (fd < 0) return said;
+        struct stat info{};
+        const size_t bytes = ::fstat(fd, &info) == 0 && info.st_size >= off_t(sizeof(shm::Header)) ? size_t(info.st_size) : 0;
+        void* map = bytes ? ::mmap(nullptr, bytes, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+        ::close(fd);
+        if (map == MAP_FAILED) return said;
+        auto* h = static_cast<shm::Header*>(map);
+        if (h->magic == shm::kMagic && h->version == shm::kVersion) {
+            const uint32_t cause = __atomic_load_n(&h->helper_fault, __ATOMIC_ACQUIRE);
+            if (cause >= shm::fault_by_helper(0)) said.named = int(cause - shm::fault_by_helper(0));
+            bool whole = h->slot_count && h->rank_count;
+            for (const auto& region : h->regions)
+                whole = whole && region.offset <= bytes && region.bytes <= bytes - region.offset;
+            if (shm::RefusedRequest refused{}; whole && shm::refused_request(map, &refused))
+                said.refused = Refused{refused.helper, refused.status};
+        }
+        ::munmap(map, bytes);
+        return said;
+    }
+
+    // While serving: once a child has exited, give the others a second to follow, then say which one is the cause. The
+    // front reads it from the record as soon as the engine's connection drops, so it is written before the teardown.
+    std::optional<std::string> served_child_gone() {
+        std::vector<ChildExit> exits;
+        std::vector<std::string> lines;
+        std::vector<pid_t> seen;
+        const auto collect = [&] {
+            for (const auto& c : children_) {
+                int st = 0;
+                if (std::find(seen.begin(), seen.end(), c.pid) != seen.end() || running(c.pid, &st)) continue;
+                seen.push_back(c.pid);
+                exits.push_back({c.role, st});
+                lines.push_back(child_line(c, st));
+            }
+        };
+        collect();
+        if (exits.empty()) return std::nullopt;
+        for (const auto until = Clock::now() + 1s; exits.size() < children_.size() && Clock::now() < until; collect())
+            std::this_thread::sleep_for(10ms);
+        const Mailbox said = read_mailbox();
+        const Refused* refused = said.refused ? &*said.refused : nullptr;
+        const size_t at = exit_cause(exits, said.named);
+        const std::string cause = cause_text(exits, said.named, refused);
+        if (refused && blamed_helper(exits, said.named) == exits.size())
+            std::cerr << "bc-serve: " << cause << '\n';
+        // An event without a state of its own: the session is still "running" until the teardown says otherwise.
+        record_["events"].push_back({{"at", utc_now()}, {"kind", "child_gone"}, {"cause", cause}});
+        save();
+        return lines[at];
+    }
+
     std::optional<std::string> exited_child() {
         for (const auto& c : children_) {
             int st = 0;
@@ -2777,10 +2857,7 @@ class Owner {
                     engine_refused_room_ = true;
                 if (c.role == "engine" && WIFEXITED(st) && WEXITSTATUS(st) == kEngineConfigRefusalExit)
                     engine_config_refused_ = true;
-                std::string how = WIFEXITED(st)     ? "exit " + std::to_string(WEXITSTATUS(st))
-                                  : WIFSIGNALED(st) ? "signal " + std::to_string(WTERMSIG(st))
-                                                    : "gone";
-                return c.role + " (pid " + std::to_string(c.pid) + ", " + how + ", log " + c.log.string() + ")";
+                return child_line(c, st);
             }
         }
         return std::nullopt;
@@ -3198,8 +3275,10 @@ NativeConfigInspection inspect_native_config(const fs::path& engine, const Nativ
 
 static NativeConfigInspection parse_native_config_report(const Json& doc,
                                                          const NativeConfigSnapshot& snapshot) {
-    const auto exact_keys = [](const Json& object, std::initializer_list<const char*> keys, const char* optional = nullptr) {
-        if (!object.is_object() || object.size() != keys.size() + (optional && object.contains(optional) ? 1 : 0))
+    const auto exact_keys = [](const Json& object, std::initializer_list<const char*> keys, const char* optional = nullptr,
+                               const char* second = nullptr) {
+        if (!object.is_object() || object.size() != keys.size() + (optional && object.contains(optional) ? 1 : 0) +
+                                                   (second && object.contains(second) ? 1 : 0))
             return false;
         return std::all_of(keys.begin(), keys.end(), [&](const char* key) { return object.contains(key); });
     };
@@ -3342,7 +3421,7 @@ static NativeConfigInspection parse_native_config_report(const Json& doc,
     const Json& runtime = engine_report.at("settings");
     if (!exact_keys(runtime, {"max_batched_tokens", "checkpoint_interval", "placement",
                               "ngram_placement", "kv_dtype", "speculative_tokens", "rope_scaling",
-                              "prefix_resume", "prefix_cache", "profile_ops", "prefill_interleave"}, "kv_cache_method"))
+                              "prefix_resume", "prefix_cache", "profile_ops", "prefill_interleave"}, "kv_cache_method", "overlap_size"))
         throw PlanFailed("native config inspector: report omitted typed runtime settings");
     const auto bounded = [&](const char* field, uint32_t min, uint32_t max = UINT32_MAX) {
         const Json& value = runtime.at(field);
@@ -3370,6 +3449,7 @@ static NativeConfigInspection parse_native_config_report(const Json& doc,
     if (runtime.at("speculative_tokens") != -1) settings.speculative_tokens = bounded("speculative_tokens", 0, 64);
     if (runtime.at("rope_scaling") != "") settings.rope_scaling = text("rope_scaling");
     settings.prefix_resume = text("prefix_resume");
+    if (runtime.contains("overlap_size")) settings.overlap_size = text("overlap_size");
     if (runtime.contains("kv_cache_method")) settings.kv_cache_method = text("kv_cache_method");
     if (!runtime.at("prefix_cache").is_boolean())
         throw PlanFailed("native config inspector: invalid prefix cache setting");
@@ -4496,6 +4576,9 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
                   << "); keeping the ordinary host pool for this start\n";
     };
     const auto chose_zero_pool = [&] { return !ordinary_pool && measuring_pool == 0 && initial_pool != 0; };
+    // Ownership is settled once, before any derived pool changes. A replay already has a winner.
+    std::string measured_split, measured_reason;
+    bool ownership_settled = false;
     for (int round = 0; round <= kMaxHostPoolChanges; ++round) {
     try {
         const Json round_facts = detect(round_options.sys_root);
@@ -4627,8 +4710,37 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         fs::create_directories(attempt_dir);
         const fs::path plan_path = attempt_dir / "plan.json";
         const fs::path ranks_path = attempt_dir / "rank-demand.json";
-        const fs::path measurement_log = attempt_dir / "engine-measuring.log";
+        fs::path measurement_log = attempt_dir / "engine-measuring.log";
         const fs::path absolute_engine = fs::absolute(engine);
+        const auto validate_measurement = [&](const Json& measured_plan, const Json& rank_demand,
+                                              const fs::path& plan_path, const fs::path& ranks_path,
+                                              const fs::path& measurement_log) {
+            const auto decoded_plan = decode_engine_plan(measured_plan, plan_path.string());
+            const EngineRankDemand decoded_ranks =
+                decode_engine_rank_demand(rank_demand, selected_bdfs, ranks_path.string());
+            constexpr uint64_t kMiB = uint64_t{1} << 20;
+            const uint64_t engine_resident_mib =
+                std::max<uint64_t>(1, (static_cast<uint64_t>(decoded_ranks.resident_other_bytes) + kMiB - 1) / kMiB);
+            if (!carried) {
+                static const std::regex resident_line(
+                    R"(--plan-memory: wrote .*; engine start-up took ([0-9]+) MiB of MemAvailable;)" );
+                std::vector<uint64_t> logged_resident_mib;
+                const std::string log_text = read_file(measurement_log);
+                for (auto match = std::sregex_iterator(log_text.begin(), log_text.end(), resident_line);
+                     match != std::sregex_iterator(); ++match)
+                    logged_resident_mib.push_back(std::stoull((*match)[1].str()));
+                if (logged_resident_mib.size() != 1 || logged_resident_mib.front() != engine_resident_mib)
+                    throw PlanFailed("native v3 rank sidecar and rad0011 engine resident-memory log disagree; see " +
+                                     measurement_log.string());
+            }
+            check_plan_for_configuration(round_values, decoded_plan);
+            if (decoded_plan.vram.cards.size() != selected_bdfs.size() || decoded_ranks.gpu.size() != selected_bdfs.size())
+                throw PlanFailed("native v3 measurement rank count differs from the selected ordered BDFs");
+            for (size_t i = 0; i < selected_bdfs.size(); ++i)
+                if (decoded_plan.vram.cards[i].free != decoded_ranks.gpu[i].claimable_bytes)
+                    throw PlanFailed("native v3 measured plan and rank receipt disagree on same-rank free VRAM");
+            return std::make_tuple(decoded_plan, decoded_ranks, engine_resident_mib);
+        };
         Json measured_plan, rank_demand;
         uint64_t measured_helpers_mib = 0;
         if (carried) {
@@ -4684,25 +4796,29 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         measured_helpers_mib = helper_resident_mib(group.pids);
         require_segment(handoff);
         launch.root.require_matches(snapshot.resolution_root());
-        const EngineInputs measuring_inputs = engine_inputs(verified.parsed, true);
-        std::vector<std::string> measuring_argv = engine_argv(absolute_engine, measuring_inputs);
-        measuring_argv.insert(measuring_argv.end(),
-                              {"--plan-memory", plan_path.string(), "--plan-memory-ranks", ranks_path.string()});
-        if (hooks.engine_cards)
-            require_callback(hooks.engine_cards.invoke("session.hooks.engine_cards",
-                                                       verified.parsed.spec.processes.engine.device.gpus),
-                             "measuring engine cards");
-        const pid_t measuring_pid = spawn(
-            measuring_argv,
-            launch.environment, measurement_log,
-            [&](pid_t pid) {
-                if (hooks.started)
-                    require_callback(hooks.started.invoke("session.hooks.started", ChildKind::measuring_engine,
-                                                          "native v3 measuring engine", pid, measurement_log),
-                                     "native v3 measuring engine registration");
-            },
-            measuring_inputs.config->descriptor(), launch.root.descriptor(), {measuring_inputs.admission->descriptor()});
-        const int measuring_status = wait_measuring_engine(measuring_pid, group, measuring);
+        const auto measure = [&](const fs::path& plan_path, const fs::path& ranks_path,
+                                 const fs::path& measurement_log, const std::string& split, const std::string& reason) {
+            const EngineInputs measuring_inputs = engine_inputs(verified.parsed, true, std::nullopt, split, reason);
+            std::vector<std::string> measuring_argv = engine_argv(absolute_engine, measuring_inputs);
+            measuring_argv.insert(measuring_argv.end(),
+                                  {"--plan-memory", plan_path.string(), "--plan-memory-ranks", ranks_path.string()});
+            if (hooks.engine_cards)
+                require_callback(hooks.engine_cards.invoke("session.hooks.engine_cards",
+                                                           verified.parsed.spec.processes.engine.device.gpus),
+                                 "measuring engine cards");
+            const pid_t measuring_pid = spawn(
+                measuring_argv,
+                launch.environment, measurement_log,
+                [&](pid_t pid) {
+                    if (hooks.started)
+                        require_callback(hooks.started.invoke("session.hooks.started", ChildKind::measuring_engine,
+                                                              "native v3 measuring engine", pid, measurement_log),
+                                         "native v3 measuring engine registration");
+                },
+                measuring_inputs.config->descriptor(), launch.root.descriptor(), {measuring_inputs.admission->descriptor()});
+            return wait_measuring_engine(measuring_pid, group, measuring);
+        };
+        const int measuring_status = measure(plan_path, ranks_path, measurement_log, measured_split, measured_reason);
         if (!WIFEXITED(measuring_status) || WEXITSTATUS(measuring_status) != 0 ||
             !fs::is_regular_file(plan_path) || !fs::is_regular_file(ranks_path) ||
             fs::file_size(plan_path) == 0 || fs::file_size(ranks_path) == 0 ||
@@ -4723,38 +4839,73 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
             }
             throw PlanFailed(why);
         }
+        measured_plan = parse_plan_json(read_file(plan_path), plan_path.string());
+        rank_demand = parse_plan_json(read_file(ranks_path), ranks_path.string());
+        const fs::path proposal = plan_path.string() + ".proposal";
+        if (!ownership_settled && handoff.empty() && fs::is_regular_file(proposal)) {
+            ownership_settled = true;
+            validate_measurement(measured_plan, rank_demand, plan_path, ranks_path, measurement_log);
+            try {
+                const auto load = [](const fs::path& path) {
+                    if (!fs::is_regular_file(path) || fs::file_size(path) > v2::kMaxDocumentBytes)
+                        throw PlanFailed("invalid expert split measurement " + path.string());
+                    return parse_plan_json(read_file(path), path.string());
+                };
+                const auto score = [](const Json& receipt, const Json& ranks) {
+                    const auto off = receipt.at("missing_slots").get<int64_t>();
+                    const auto tokens = ranks.at("cache_tokens").get<int64_t>();
+                    if (off < 0 || tokens <= 0) throw PlanFailed("invalid expert split score");
+                    return std::make_pair(off, -tokens);
+                };
+                const Json first = load(proposal);
+                const auto original = score(first, rank_demand);
+                const auto split = first.at("split").get<std::string>();
+                const auto reason = first.at("reason").get<std::string>();
+                if (split.empty() || reason.empty()) throw PlanFailed("incomplete expert split proposal");
+                const fs::path other = attempt_dir / "moved";
+                fs::create_directory(other);
+                const fs::path plan = other / "plan.json", ranks = other / "rank-demand.json";
+                const fs::path log = other / "engine-measuring.log";
+                if (measuring.phase)
+                    require_callback(measuring.phase.invoke("session.hooks.phase", true, 0), "hooks.phase");
+                if (hooks.await_measurement_release)
+                    require_callback(hooks.await_measurement_release.invoke("session.hooks.await_measurement_release"),
+                                     "waiting for the first engine's cards");
+                const int status = measure(plan, ranks, log, split, reason);
+                if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+                    throw PlanFailed("candidate engine failed, see " + log.string());
+                Json candidate = load(plan), demand = load(ranks);
+                validate_measurement(candidate, demand, plan, ranks, log);
+                if (candidate.value("effective_expert_split", "") != split ||
+                    candidate.value("expert_split_reason", "") != reason)
+                    throw PlanFailed("measurement did not apply proposed ownership");
+                const auto moved = score(load(plan.string() + ".proposal"), demand);
+                std::cerr << "bc-serve: expert split trial " << split << reason
+                          << ", off-card slots/cache tokens " << original.first << "/" << -original.second
+                          << " -> " << moved.first << "/" << -moved.second
+                          << (moved < original ? ", accepted\n" : ", original retained\n");
+                if (moved < original) {
+                    measured_split = split;
+                    measured_reason = reason;
+                    measured_plan = std::move(candidate);
+                    rank_demand = std::move(demand);
+                    measurement_log = log;
+                }
+            } catch (const PlanStopped&) {
+                throw;
+            } catch (const std::exception& e) {
+                std::cerr << "bc-serve: WARNING retaining original expert ownership after failed trial: "
+                          << e.what() << '\n';
+            }
+        }
+        ownership_settled = true;
         release_measuring_helpers(group, baseline, in, measuring);
         if (!handoff.empty() && complete_file_identity(helper_binary) != helper_identity)
             throw PlanFailed("native v3 helper worker changed during measurement");
 
-        measured_plan = parse_plan_json(read_file(plan_path), plan_path.string());
-        rank_demand = parse_plan_json(read_file(ranks_path), ranks_path.string());
         }
-        const auto decoded_plan = decode_engine_plan(measured_plan, plan_path.string());
-        const EngineRankDemand decoded_ranks =
-            decode_engine_rank_demand(rank_demand, selected_bdfs, ranks_path.string());
-        constexpr uint64_t kMiB = uint64_t{1} << 20;
-        const uint64_t engine_resident_mib =
-            std::max<uint64_t>(1, (static_cast<uint64_t>(decoded_ranks.resident_other_bytes) + kMiB - 1) / kMiB);
-        if (!carried) {
-            static const std::regex resident_line(
-                R"(--plan-memory: wrote .*; engine start-up took ([0-9]+) MiB of MemAvailable;)" );
-            std::vector<uint64_t> logged_resident_mib;
-            const std::string log_text = read_file(measurement_log);
-            for (auto match = std::sregex_iterator(log_text.begin(), log_text.end(), resident_line);
-                 match != std::sregex_iterator(); ++match)
-                logged_resident_mib.push_back(std::stoull((*match)[1].str()));
-            if (logged_resident_mib.size() != 1 || logged_resident_mib.front() != engine_resident_mib)
-                throw PlanFailed("native v3 rank sidecar and rad0011 engine resident-memory log disagree; see " +
-                                 measurement_log.string());
-        }
-        check_plan_for_configuration(round_values, decoded_plan);
-        if (decoded_plan.vram.cards.size() != selected_bdfs.size() || decoded_ranks.gpu.size() != selected_bdfs.size())
-            throw PlanFailed("native v3 measurement rank count differs from the selected ordered BDFs");
-        for (size_t i = 0; i < selected_bdfs.size(); ++i)
-            if (decoded_plan.vram.cards[i].free != decoded_ranks.gpu[i].claimable_bytes)
-                throw PlanFailed("native v3 measured plan and rank receipt disagree on same-rank free VRAM");
-
+        const auto [decoded_plan, decoded_ranks, engine_resident_mib] =
+            validate_measurement(measured_plan, rank_demand, plan_path, ranks_path, measurement_log);
         launch.root.require_matches(snapshot.resolution_root());
         const Json after_facts = detect(in.options.sys_root);
         const Resolved after_resolve = resolve(round_options, after_facts, &settings);

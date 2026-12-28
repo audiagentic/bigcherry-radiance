@@ -64,6 +64,7 @@ inline const std::map<std::string, std::string>& native_settings() {
         {"prefill-interleave", "tuning.prefill_interleave"},
         {"tp-ownership", "tuning.tp_ownership"},
         {"expert-split", "tuning.expert_split"},
+        {"expert-split-fit", "tuning.expert_split_fit"},
         {"busy-prefill-chunk", "tuning.busy_prefill_chunk"},
         {"state-cache-dtype", "tuning.state_cache_dtype"},
         {"tp-wire-min-kb", "tuning.tp_wire_min_kb"},

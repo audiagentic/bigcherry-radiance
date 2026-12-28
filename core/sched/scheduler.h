@@ -700,6 +700,7 @@ public:
     /* What the step a tier copy planned now runs beside will carry, as step() would plan it (NextStep). The
      * caller holds hold(), so that the answer and the plan made from it see the same queues. */
     NextStep             next_step_held() const;
+    int64_t prefill_copy_limit_held(int64_t beside, int64_t capacity, int64_t entry_tokens) const;
     NextStep             next_step() const {
         std::lock_guard<std::mutex> lk(mu_);
         return next_step_held();

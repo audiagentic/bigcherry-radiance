@@ -120,6 +120,7 @@ void audit(const Documents& docs) {
 // Inspector paths that a *native* models.* declaration is permitted to change. The test
 // checks every reported native field; this is not a new parser or a runtime setting map.
 std::set<std::string> native_paths(const std::string& path) {
+    if (path == "server.kernels") return {"kernels", "options.--kernels"};
     if (!path.starts_with("models.")) return {};
     const auto last = path.rfind('.');
     const std::string key = path.substr(last + 1);
@@ -129,6 +130,7 @@ std::set<std::string> native_paths(const std::string& path) {
         {"max-num-seqs", {"max_sequences"}},
         {"max-num-batched-tokens", {"settings.max_batched_tokens"}},
         {"kv-cache-dtype", {"settings.kv_dtype"}},
+        {"overlap-size", {"settings.overlap_size"}},
         {"kv-cache-method", {"settings.kv_cache_method"}},
         {"rope-scaling", {"settings.rope_scaling"}},
         {"num-speculative-tokens", {"settings.speculative_tokens"}},

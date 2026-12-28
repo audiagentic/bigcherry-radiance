@@ -34,6 +34,8 @@ std::vector<int64_t> g_rank_expert_unit_bytes;
 std::vector<int64_t> g_rank_expert_bytes, g_rank_expert_all_bytes;   // NCK27: each rank's experts, and holding all
 std::vector<int64_t> g_zero_pool_need;   // NCK27: statics + all experts of each rank, when the split must prove them held
 int64_t g_rank_helper_cap = -1;
+std::string g_proposed_split, g_shortage;
+int64_t g_missing_slots = 0;
 int64_t g_rank_cache_tokens = 0;
 int64_t g_rank_stage = 0;
 int64_t g_rank_drift = 0;
@@ -141,6 +143,8 @@ void bc_plan_memory_note(rad::Config& cfg, const std::vector<rad::VramFacts>& fa
     v2::EnginePlan p;
     p.plan_version = 1;
     p.producer = "radiance --plan-memory (rad0011)";
+    if (!cfg.effective_expert_split.empty()) p.effective_expert_split = cfg.effective_expert_split;
+    if (!cfg.expert_split_reason.empty()) p.expert_split_reason = cfg.expert_split_reason;
     if (cfg.ngram_resolved == TablePlacement::Ram && ngram_bytes > 0)
         p.host.push_back(consumer("ngram_table", ngram_bytes, "engine plan (rad0011: weight_footprint, resolve_table_placement)",
                                   "set engine.ngram_placement = \"disk\""));
@@ -220,6 +224,10 @@ void bc_plan_memory_note(rad::Config& cfg, const std::vector<rad::VramFacts>& fa
     g_noted = true;
 }
 
+void bc_plan_memory_propose(const std::string& split, const std::string& reason) {
+    g_proposed_split = split;
+    g_shortage = reason;
+}
 void bc_plan_memory_note_cache(int64_t tokens) { g_rank_cache_tokens = tokens; }
 
 extern "C" int bc_serving_remote_settings(int64_t*, uint32_t*, uint32_t*, uint32_t*);
@@ -305,6 +313,12 @@ void bc_plan_memory_note_ranks(const std::vector<rad::Config>& rank_cfg, const s
             row["engine_expert_resident_bytes"] =
                 g_rank_expert_all_bytes[i] >= 0 && c.vram_weights_mib * mib >= f.statics + g_rank_expert_all_bytes[i]
                     ? g_rank_expert_bytes[i] : 0;
+            // Compare final rank pools, including any staging charged after the trial.
+            // The all-or-zero resident certificate above must stay conservative for NCK27.
+            if (const int64_t slot = g_rank_expert_unit_bytes[i]; slot > 0) {
+                const int64_t shortage = f.statics + f.expert_spare + f.experts - c.vram_weights_mib * mib;
+                if (shortage > 0) g_missing_slots += 1 + (shortage - 1) / slot;
+            }
             gpu.push_back(std::move(row));
             rooms.push_back(std::move(room));
             ledgers.push_back(ledger);
@@ -324,6 +338,13 @@ int bc_plan_memory_done() {
                      g_error.empty() ? "" : ": ", g_error.c_str());
         std::fflush(nullptr);
         std::_Exit(2);
+    }
+    // Advisory only. It never enters a sealed receipt until a second measurement wins.
+    if (!g_proposed_split.empty() || g_plan.effective_expert_split) {
+        std::ofstream proposal(out_path + ".proposal");
+        proposal << nlohmann::json{{"split", g_proposed_split}, {"reason", g_shortage}, {"missing_slots", g_missing_slots}};
+        proposal.close();
+        if (!proposal) return 2;
     }
     const std::string tmp = out_path + ".tmp";
     {

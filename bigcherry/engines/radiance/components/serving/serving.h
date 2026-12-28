@@ -90,6 +90,7 @@ struct NativeEngineSettings {
     // Every option the YAML states, flag -> its values as the YAML wrote them, one per occurrence (inspector report engine.options). The stored plan
     // is keyed on these but for native_plan_neutral.h.
     std::map<std::string, std::vector<std::string>> options;
+    std::string overlap_size;   // as authored, empty when omitted
 };
 // One serving config as its native YAML states it, read by the engine's own parser through the device-free inspector
 // (session.h inspect_config_file): the config name is the file stem. This replaces the RSC12 TOML catalogue as the

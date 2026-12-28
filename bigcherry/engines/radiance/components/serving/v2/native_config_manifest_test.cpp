@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
         using bc::serving::EngineAdmission;
         // A member added to EngineAdmission changes this size: extend the wire (engine_admission_to_json/from_json) and
         // this test's expectations before updating it.
-        static_assert(sizeof(EngineAdmission) == 496, "EngineAdmission changed: extend the wire and this test");
+        static_assert(sizeof(EngineAdmission) == 560, "EngineAdmission changed: extend the wire and this test");
         const auto serving = bc::serving::engine_admission_from_manifest(measured, false);
         check(serving.ok() && serving.value().expected && !serving.value().measuring && !serving.value().bdfs.empty(),
               "no serving admission from a measured manifest");
@@ -227,6 +227,15 @@ int main(int argc, char** argv) {
             check(read.ok() && read.value().prefix_cache_save == kept.prefix_cache_save, "the kept cache file was lost");
             kept.prefix_cache_save = "relative.kv";
             check(!bc::serving::engine_admission_from_json(bc::serving::engine_admission_to_json(kept)).ok(), "a relative kept file was admitted");
+        }
+        {
+            EngineAdmission moved = serving.value();
+            moved.effective_expert_split = "20,20,24";
+            moved.expert_split_reason = " rank 0 short 16 MiB";
+            const auto read = bc::serving::engine_admission_from_json(bc::serving::engine_admission_to_json(moved));
+            check(read.ok() && read.value().effective_expert_split == moved.effective_expert_split &&
+                      read.value().expert_split_reason == moved.expert_split_reason,
+                  "the admission wire lost the chosen expert split or its reason");
         }
         const Json wire = bc::serving::engine_admission_to_json(serving.value());
         const auto back = bc::serving::engine_admission_from_json(wire);

@@ -64,12 +64,13 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/fleet/config.h")
   target_compile_definitions(rad_core PRIVATE BC_RAD_NATIVE_FLEET_CONFIG=1)
   target_sources(rad_core PRIVATE "${_bc_serving}/native_fleet_config.cpp")
   if(RAD_BUILD_TESTS)
+    include("${_bc_serving}/test_layouts.cmake")
     add_executable(bc_native_fleet_config_test "${_bc_serving}/native_fleet_config_test.cpp")
     target_sources(bc_native_fleet_config_test PRIVATE
         "${_bc_serving}/native_variant_contract_test.cpp" "${_bc_serving}/xbigcherry.cpp")
     target_link_libraries(bc_native_fleet_config_test PRIVATE rad_core bc_jcs)
     target_compile_definitions(bc_native_fleet_config_test PRIVATE
-        BC_CONFIGS_DIR="${_bc_serving}/../../configs"
+        BC_CONFIGS_DIR="${BC_TEST_LAYOUTS_DIR}"
         BC_CONTRACT_DIR="${_bc_serving}/../../../../docs/design/serving-manifest-v2")
     add_executable(bc_native_managed_test "${_bc_serving}/native_managed_test.cpp")
     target_link_libraries(bc_native_managed_test PRIVATE rad_core bc_jcs)

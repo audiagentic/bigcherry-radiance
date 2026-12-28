@@ -23,6 +23,7 @@ int IdleTiers::configure(const Config& c) {
     std::lock_guard lk(mu_);
     reset();
     cfg_ = c;
+    window_ = {};
     method_ = bc::kv_cache::make_cache_method(cfg_.method);
     if (!method_) {
         RAD_ERR("kv tiers: unknown cache method '%s' (--kv-cache-method takes: %s)", cfg_.method.c_str(),

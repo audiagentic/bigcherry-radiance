@@ -275,7 +275,7 @@ models:
 
 Moves a conversation that leaves the card into RAM and brings it back without reading it again.
 
-Keys: `x-bigcherry.memory.host-kv-mib`, `x-bigcherry.memory.kv-tier-verify`, `kv-cache-method`, `kv-host-tokens`. Works with bc-serve for the `x-bigcherry` keys, either for the others.
+Keys: `x-bigcherry.memory.host-kv-mib`, `x-bigcherry.memory.kv-tier-verify`, `kv-cache-method`, `overlap-size`, `kv-host-tokens`. Works with bc-serve for the `x-bigcherry` keys, either for the others.
 
 | Model | Set in a shipped layout | Status |
 |---|---|---|

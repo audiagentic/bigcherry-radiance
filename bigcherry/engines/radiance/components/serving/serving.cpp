@@ -208,6 +208,7 @@ const std::vector<Field>& schema_fields() {
             {"nearest", "exact"});
         // Production engine options with no default: the manifest carries them only when an operator sets them, and an
         // absent one leaves radiance to its own default (amendment 11 fields; the contract registry binds each to its flag).
+        add_optional("engine.overlap_size", "string", "radiance --overlap-size, the host KV tier window", 0, 0);
         add_optional("engine.kv_cache_method", "string",
                      "radiance --kv-cache-method, the host KV tier's cache method (RSC30): recorded when the native YAML states it",
                      0, 0);
@@ -1228,6 +1229,9 @@ Resolved resolve(const Options& options, const Json& facts, const NativeEngineSe
                 "engine.kv_cache_method: set by " +
                 provenance.at("engine.kv_cache_method").at("origin").get<std::string>() +
                 ", which the engine never reads; state kv-cache-method in the native YAML (models.<id>.kv-cache-method)");
+        if (provenance.contains("engine.overlap_size"))
+            throw std::runtime_error("state overlap-size in the native YAML");
+        if (!native->overlap_size.empty()) native_value("engine.overlap_size", native->overlap_size);
         if (!native->kv_cache_method.empty()) native_value("engine.kv_cache_method", native->kv_cache_method);
         if (native->prefix_cache) {
             values.at("engine").erase("no_prefix_cache");

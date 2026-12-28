@@ -420,7 +420,7 @@ int main(int argc, char** argv) {
     /* The engine watches this process from here on (Header::helper_pid): if it dies before it can set helper_fault,
      * the engine sets it. */
     if (!publish_owned(map, owned, helper_index)) {
-        raise_fault(h);
+        raise_fault(h, fault_by_helper(helper_index));
         return 1;
     }
     /* The pid publication is the engine registration barrier: publish ownership first. */
@@ -459,7 +459,7 @@ int main(int argc, char** argv) {
         else any_map = true;
         if (gpu && load(&h->layer_map_ready[layer]) &&
             !gpu->adopt_expert_form(h->expert_form, h->expert_forms)) {
-            raise_fault(h);
+            raise_fault(h, fault_by_helper(helper_index));
             return 1;
         }
         /* RSC63: this layer's experts and, when its map is in, the next expert layer's are read while this one uploads. */
@@ -484,7 +484,7 @@ int main(int argc, char** argv) {
                 }, &layer_error)) {
             std::fprintf(stderr, "r3_moe_worker: layer %u bootstrap: %s\n",
                          layer, layer_error ? layer_error : "unknown error");
-            raise_fault(h);
+            raise_fault(h, fault_by_helper(helper_index));
             return 1;
         }
     }
@@ -505,13 +505,13 @@ int main(int argc, char** argv) {
      * writer until EpochCycle starts; seal once under the same seqlock. */
     const uint64_t seal_start = r3::bootstrap_timing::now_ns();
     if (!r3::epoch::mark_bootstrap_filtered(map, helper_index)) {
-        raise_fault(h);
+        raise_fault(h, fault_by_helper(helper_index));
         return 1;
     }
     if (helper_index == 0) {
         timespec deadline{};
         if (clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) {
-            raise_fault(h);
+            raise_fault(h, fault_by_helper(helper_index));
             return 1;
         }
         deadline.tv_sec += kStartupWaitSeconds; // same shared deadline as segment attach
@@ -526,7 +526,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "r3_moe_worker: bootstrap owner seal refused (wait=%u, stopping=%u, filtered=0x%x, expected=0x%x, helper_fault=%u)\n",
                          uint32_t(ready), uint32_t(stopped),
                          load(&h->bootstrap_filtered_helpers), expected, load(&h->helper_fault));
-            raise_fault(h);
+            raise_fault(h, fault_by_helper(helper_index));
             return 1;
         }
     }
@@ -566,7 +566,7 @@ int main(int argc, char** argv) {
                 break;
             case r3::native_prequeue::Prepared::Fault:
                 std::fprintf(stderr, "r3_moe_worker: native prequeue failed after a weight table claim\n");
-                raise_fault(h);
+                raise_fault(h, fault_by_helper(helper_index));
                 return 1;
             }
         }
@@ -679,7 +679,7 @@ int main(int argc, char** argv) {
         if (helper_index==0 && cfg.force_enabled) {
             if (cfg.force_schedule.count()>UINT32_MAX-bootstrap_control.active_epoch) {
                 std::fprintf(stderr,"r3_moe_worker: forced schedule exhausts v23 epoch space\n");
-                raise_fault(h); lanes.stop_and_join(); return 1;
+                raise_fault(h, fault_by_helper(helper_index)); lanes.stop_and_join(); return 1;
             }
             const r3::forced::Source source=[&](uint32_t l,uint32_t e) {
                 return model.weight(l,e,0) && model.weight(l,e,1) &&
@@ -709,14 +709,14 @@ int main(int argc, char** argv) {
             if (!histogram_prefix || !*histogram_prefix || !gpu || !gpu->expert_stride()) {
                 std::fprintf(stderr,
                     "r3_moe_worker: R3_MOE_POLICY_ENABLE needs an exact expert stride and R3_MOE_WORKER_HISTOGRAM prefix\n");
-                raise_fault(h); lanes.stop_and_join(); return 2;
+                raise_fault(h, fault_by_helper(helper_index)); lanes.stop_and_join(); return 2;
             }
             for(uint32_t layer:cfg.policy.protected_layers)
                 if(layer>=model.layers) {
                     std::fprintf(stderr,
                         "r3_moe_worker: R3_MOE_POLICY_PROTECTED_LAYERS contains out-of-model layer %u\n",
                         layer);
-                    raise_fault(h); lanes.stop_and_join(); return 2;
+                    raise_fault(h, fault_by_helper(helper_index)); lanes.stop_and_join(); return 2;
                 }
             std::vector<uint8_t> protected_experts(
                 size_t(model.layers)*model.experts,0);
@@ -740,7 +740,7 @@ int main(int argc, char** argv) {
                     std::nullopt);
             if(!policy_driver->start()) {
                 std::fprintf(stderr,"r3_moe_worker: policy worker cannot start (invalid settings, source or budgets)\n");
-                raise_fault(h); lanes.stop_and_join(); return 2;
+                raise_fault(h, fault_by_helper(helper_index)); lanes.stop_and_join(); return 2;
             }
             epoch_cycle.set_forced_proposal([&](void* shared,r3::epoch::Controller& controller) {
                 return policy_driver->submit(shared,controller,epoch_clock.now_ns());
@@ -765,6 +765,7 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr,
                     "r3_moe_worker: epoch participant %u exiting phase=%u transaction=%llu fault=%u\n",
                     helper_index,failed.state,(unsigned long long)failed.transaction_id,code);
+                /* The cause stays "engine" (RUM31): either side may have failed the placement transaction. */
                 raise_fault(h); request_stop(); break;
             }
             if (forced && epoch_cycle.proposal_controller())

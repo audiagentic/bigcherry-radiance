@@ -8,16 +8,19 @@
 extern "C" int bc_moe_remote_unit_elsewhere(const BcMoeRemoteGeneration* g, int rank, int layer, int expert);
 extern "C" uint64_t bc_moe_remote_elsewhere_key(const BcMoeRemoteGeneration* g);
 #include "device/device.h"
+#include <cstdio>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <string>
 
 namespace rad { class Registry; }
 
 class BcMoeRemoteAdmission {
     BcMoeRemoteGeneration* gen_ = nullptr;   /* owned: null when the manifest asks for no hand-off */
     bool clean_ = false;                     /* every bound ticket proved terminal: the stop was clean */
+    std::string fault_text_;                 /* RUM31: the failed helper, named; the scheduler keeps the pointer */
     BcMoeRemoteTicket current_{}, ahead_{}, issued_{};
     int ahead_status_ = 0;
     std::atomic<bool> finishing_{false}, stepper_finished_{false};
@@ -43,6 +46,18 @@ public:
     BcMoeRemoteGeneration* generation() const { return gen_; }
     /* The fault stop (an error, or a drain that missed its deadline): interrupts every blocked wait. */
     void fault() { bc_moe_remote_fault(gen_); }
+    /* RUM31: the reason of the requests a stopping engine takes down. A helper's failure is that reason, with `status`
+     * set to a device error, and not the secondary error it caused; otherwise `generic`. */
+    const char* stop_reason(int& status, const char* generic) {
+        char why[96];
+        if (fault_text_.empty() && bc_moe_remote_fault_reason(gen_, why, sizeof why) > 0) {
+            fault_text_ = why;
+            std::fprintf(stderr, "radiance: %s\n", why);
+        }
+        if (fault_text_.empty()) return generic;
+        status = RAD_E_DEVICE;
+        return fault_text_.c_str();
+    }
     /* True once every bound ticket proved terminal (wait_finished succeeded): a clean stop, which never interrupts. */
     bool clean() const { return clean_; }
     int wait_finished(int64_t timeout_ms) {

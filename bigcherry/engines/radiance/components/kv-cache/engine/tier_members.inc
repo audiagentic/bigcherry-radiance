@@ -1,6 +1,19 @@
 /* BigCherry kv-cache component: the IdleTiers members our patch adds (rad0082), included as the last line of the
  * class (core/mem/kvtier.h). Defined in tier_bc.cpp. Ends in the private section. */
 public:
+    void configure_window(const bc::kv_cache::Window& window, int64_t paged, int64_t reserve);
+    struct WindowStats {
+        int64_t entries = 0, bytes = 0, waits = 0, wait_ns = 0;
+    };
+    WindowStats window_stats() const { std::lock_guard lk(mu_); return window_; }
+    void note_reclaim_wait(int64_t ns) {
+        std::lock_guard lk(mu_);
+        ++window_.waits;
+        window_.wait_ns += ns;
+    }
+private:
+    WindowStats window_;
+public:
     /* Never null: a tier that is off, or not yet configured, has the default method. */
     bc::kv_cache::CacheMethod& method() const { return *method_; }
     /* The contract test puts a scripted method in (components/kv-cache/tests). */

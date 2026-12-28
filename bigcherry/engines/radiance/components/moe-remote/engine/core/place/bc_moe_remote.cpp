@@ -218,6 +218,10 @@ extern "C" int bc_moe_remote_host_done(BcMoeRemoteGeneration* g, BcMoeRemoteTick
 extern "C" void bc_moe_remote_fault(BcMoeRemoteGeneration* g) {
     if (g = live(g); g && g->vt.fault) g->vt.fault(g->vt.self);
 }
+extern "C" int bc_moe_remote_fault_reason(BcMoeRemoteGeneration* g, char* out, size_t n) {
+    g = live(g);
+    return g && g->vt.fault_reason && n ? g->vt.fault_reason(g->vt.self, out, n) : 0;
+}
 extern "C" int bc_moe_remote_finish_admission(BcMoeRemoteGeneration* g) {
     g = live(g);
     if (!g || !g->vt.finish_admission) return 0;

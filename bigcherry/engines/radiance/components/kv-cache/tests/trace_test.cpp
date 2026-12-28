@@ -87,7 +87,7 @@ class Run {
 public:
     explicit Run(const Scenario& s) : sc_(s), r_{s.seed} {}
 
-    bool build() {
+    bool build(const char* size = nullptr) {
         cfg_.vram_weights_mib = 1;
         cfg_.vram_kv_mib = 1;
         cfg_.gpu_headroom_mib = 1;
@@ -103,8 +103,11 @@ public:
         c.host_cap_bytes = sc_.slots * 1024;
         c.entry_bytes = 1024;
         c.block_tokens = kBlock;
-        c.method = sc_.method;
+        bc::kv_cache::Window window;
+        if (size && !window.parse(size)) return false;
+        c.method = window.method(sc_.method);
         if (tiers_.configure(c) < 0 || !tiers_.host_on()) return false;
+        if (size) pc_.configure_window(tiers_, window, kv_.total_blocks(G_FULL) * kBlock);
         pc_.set_tiers(&tiers_);
         tiers_.set_drop_sink([this](const BlockHash& h) {
             note_ += " lost=" + name(h);
@@ -481,6 +484,15 @@ int main(int argc, char** argv) {
             continue;
         }
         const std::vector<std::string> now = digests(lines);
+        if (!record) {
+            auto all = sc;
+            all.method = "overlap";
+            Run alias(all);
+            if (!alias.build("all") || digests(alias.trace()) != now || !alias.broken_.empty()) {
+                std::fprintf(stderr, "%s: all differs from copy-all\n", sc.name);
+                ++bad;
+            }
+        }
         const std::string path = dir + "/" + sc.name + ".digests";
         if (record) {
             std::ofstream out(path);
@@ -508,7 +520,14 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "%s: setup failed\n", sc.name);
                 return 2;
             }
-            (void)run.trace();
+            const auto baseline = digests(run.trace());
+            for (const char* name : {"auto", "reserve"}) {
+                Run sized(sc);
+                if (!sized.build(name) || digests(sized.trace()) != baseline || !sized.broken_.empty()) {
+                    std::fprintf(stderr, "%s: %s differs from overlap\n", sc.name, name);
+                    ++bad;
+                }
+            }
             for (const auto& [k, v] : run.broken_) broken[k] += v;
             const IdleTiers::Stats st = run.tiers().stats();
             seen["overlap copied"] += st.to_host;

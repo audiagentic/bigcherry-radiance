@@ -1817,7 +1817,8 @@ int Engine::fail_loop(int st) {
     ranks_stopping_.store(true, std::memory_order_release);
     wake_hold();
     if (barrier_) barrier_->abort();
-    sched_.shutdown("the engine stopped on an error and is not serving", st < 0 ? st : RAD_E_STATE);
+    const char* bc_remote_why = bc_remote_admission_.stop_reason(st, "the engine stopped on an error and is not serving");
+    sched_.shutdown(bc_remote_why, st < 0 ? st : RAD_E_STATE);
     if (cvec_slots_) cvec_slots_->close();
     loop_status_.store(st < 0 ? st : RAD_E_STATE, std::memory_order_release);
     return st;
@@ -3911,7 +3912,10 @@ void Engine::tier_tick() {
                 if (lead.prefix.writeback_waiting()) {
                     next = sched_.next_step_held();
                     /* A copy the front does not need waits unless the step is known to carry prompt rows, or none. */
-                    lead.prefix.plan_writeback(P.max_beside, &P.copy,
+                    int64_t limit = P.max_beside;
+                    if (limit < P.max_copy && next == NextStep::Prefill)
+                        limit = sched_.prefill_copy_limit_held(limit, P.max_copy, lead.prefix.block_size());
+                    lead.prefix.plan_writeback(limit, &P.copy,
                                                next == NextStep::Decode || next == NextStep::Unknown);
                 }
             }
@@ -4462,7 +4466,12 @@ int Engine::serve(std::unique_ptr<StallWatch> watch) {
         /* An eviction that would lose an entry waits for its copy instead. Called by the prefix
          * cache binding under the scheduler's lock when dropping already-copied entries did not
          * free enough: all waiting copies are landed now, so those entries can leave VRAM. */
-        b->flush_fn = [this]() -> bool { return flush_copies(); };
+        b->flush_fn = [this]() -> bool {
+            const auto start = rad_mono_ns();
+            const bool landed = flush_copies();
+            if (landed) ranks_[0]->tiers.note_reclaim_wait(rad_mono_ns() - start);
+            return landed;
+        };
     }
     /* Per-rank card, stream and program. The batch is built once and shared by pointer on the
      * host (spec §1), but its device side is staged per rank: reading another card's staging is a

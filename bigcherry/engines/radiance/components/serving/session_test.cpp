@@ -7,6 +7,8 @@
 // socket only, inherited configuration never reaches a child.
 #include "v2/engine_admission.h"
 #include "power_transaction.h"
+#include "moe_remote_shm.h"
+#include "serving_fault.h"
 #include "session.h"
 #include "effective.h"
 #include "effective_history.h"
@@ -651,8 +653,8 @@ void serve_command_keeps_the_cache() {
 // RSC66: a kept file on disk can take longer to write than the stop grace (1 s here). It is saved while the engine
 // serves, and the shutdown gets that long on top; an engine that cannot save is stopped as before.
 void kept_cache_saved_before_stop() {
-    struct Run { bool asked, shutdown_done; std::string saved; };
-    const auto run = [](const std::string& name, const Json& behaviour, bool disk) {
+    struct Run { bool asked, shutdown_done; std::string saved; fs::path file; };
+    const auto run = [](const std::string& name, const Json& behaviour, bool disk, bool resumable = false) {
         Case c(name);
         c.extra_decisions = {{"memory.host_kv_mib", 64}};
         c.behaviour = behaviour;
@@ -660,6 +662,8 @@ void kept_cache_saved_before_stop() {
         const fs::path dir = c.run / "kept";
         if (disk) c.session.keep_cache_disk_file = dir / "mine.kv";
         else c.session.keep_cache_file = dir / "mine.kv";
+        c.prepare();
+        c.prepared.resumable_checkpoints = resumable;
         const pid_t owner = c.owner();
         c.wait_state({"running"});
         assert(ss::control(c.run, "stop", 20s)->value("ok", false));
@@ -669,7 +673,7 @@ void kept_cache_saved_before_stop() {
         for (const auto& e : record.at("events")) asked = asked || e.at("kind") == "saving_cache";
         assert(!ss::saving_cache(record));   // over: `stop` waits no longer
         return Run{asked, fs::exists(c.run / "shutdown-done"),
-                   fs::exists(dir / "mine.kv") ? text(dir / "mine.kv") : std::string()};
+                   fs::exists(dir / "mine.kv") ? text(dir / "mine.kv") : std::string(), dir / "mine.kv"};
     };
     const Run slow = run("save-slow", {{"save_ms", 1500}, {"stop_ms", 1800}}, true);
     assert(slow.asked && slow.shutdown_done && slow.saved == "saved");
@@ -677,6 +681,23 @@ void kept_cache_saved_before_stop() {
     assert(never.asked && never.saved.empty());
     const Run ram = run("save-ram", {{"save_ms", 100}}, false);
     assert(!ram.asked && ram.saved.empty());
+    const Run kept = run("ram-resume", {{"save_ms", 1500}, {"stop_ms", 1800}}, false, true);
+    assert(kept.asked && kept.shutdown_done && kept.saved == "saved");
+    const Run stalled = run("ram-stalled", {{"save_never", true}}, false, true);
+    assert(stalled.asked && stalled.saved.empty());
+
+    // Another owner starts after the switch and reads the first owner's saved file.
+    Case next("ram-return");
+    next.extra_decisions = {{"memory.host_kv_mib", 64}};
+    next.behaviour["load_dump"] = (next.run / "loaded").string();
+    next.session.keep_cache_file = kept.file;
+    next.prepare();
+    next.prepared.resumable_checkpoints = true;
+    const auto pid = next.owner();
+    next.wait_state({"running"});
+    assert(text(next.run / "loaded") == "saved");
+    assert(ss::control(next.run, "stop", 10s)->value("ok", false));
+    assert(exit_code(pid) == 0);
 }
 
 void serve_status_stop() {
@@ -1099,6 +1120,39 @@ void engine_never_healthy() {
     assert(gone(c.engine_pid()));
 }
 
+std::string gone_cause(const Json& record) {
+    for (const auto& e : record.at("events"))
+        if (e.at("kind") == "child_gone") return e.at("cause").get<std::string>();
+    return {};
+}
+
+// RUM31: which child is blamed. The statuses are waitpid's: an exit code in the high byte, a signal in the low one.
+void serving_fault_cause() {
+    const auto exit_with = [](int code) { return code << 8; };
+    const auto of = [](const std::vector<ss::ChildExit>& exits, int named) {
+        return ss::exit_text(exits[ss::exit_cause(exits, named)]);
+    };
+    // A follower exits 0 first, helper 1 was killed, the engine ends by its queue fault.
+    assert(of({{"helper0", exit_with(0)}, {"helper1", SIGKILL}, {"engine", exit_with(70)}}, -1) ==
+           "helper 1 was killed (signal 9)");
+    // An engine fault first, the helpers follow: no helper is named.
+    assert(of({{"engine", exit_with(70)}, {"helper0", exit_with(0)}, {"helper1", exit_with(0)}}, -1) ==
+           "the engine exited (exit 70)");
+    assert(of({{"helper0", exit_with(0)}, {"engine", exit_with(70)}}, -1) == "the engine exited (exit 70)");
+    // The helper the mailbox names, when nothing was killed.
+    assert(of({{"helper0", exit_with(0)}, {"helper1", exit_with(0)}, {"engine", exit_with(70)}}, 1) ==
+           "helper 1 exited (exit 0)");
+    assert(of({{"helper0", exit_with(0)}, {"helper1", exit_with(2)}, {"engine", exit_with(70)}}, -1) ==
+           "helper 1 exited (exit 2)");
+    assert(of({{"engine", SIGSEGV}}, -1) == "the engine was killed (signal 11)");
+    // A refusal during a step: the helper runs on and the engine traps. A killed helper still wins over it.
+    const ss::Refused refused{1, -22};
+    assert(ss::cause_text({{"engine", exit_with(70)}, {"helper0", exit_with(0)}}, -1, &refused) ==
+           "helper 1 refused a request (status -22)");
+    assert(ss::cause_text({{"helper0", SIGKILL}, {"engine", exit_with(70)}}, -1, &refused) ==
+           "helper 0 was killed (signal 9)");
+}
+
 void engine_dies_while_serving() {
     Case c("dies");
     c.behaviour["die_after_ms"] = 600;
@@ -1108,6 +1162,7 @@ void engine_dies_while_serving() {
     const Json r = c.record();
     assert(r.at("state") == "failed" && any_error_contains(r, "exited while serving") &&
            any_error_contains(r, "exit 7"));
+    assert(gone_cause(r) == "the engine exited (exit 7)");
 }
 
 void engine_ignores_sigint() {
@@ -1650,6 +1705,7 @@ void helpers_order_and_killed() {
     assert(exit_code(owner) == 1);
     const Json stopped = c.record();
     assert(stopped.at("state") == "failed" && any_error_contains(stopped, "helper0"));
+    assert(gone_cause(stopped) == "helper 0 was killed (signal 9)");
     for (const auto& p : stopped.at("processes"))
         assert(gone(p.at("pid")));
 }
@@ -1741,6 +1797,36 @@ void helper_shared_segment_gate() {
     const Json killed_record = killed.record();
     for (const auto& p : killed_record.at("processes"))
         assert(gone(p.at("pid")));
+}
+
+// RUM31: the engine ends over a status a helper wrote; the owner finds it in the mailbox and names that helper.
+void refused_request_is_named() {
+    namespace shm = r3::moe_shm;
+    Case c("helper-refusal");
+    c.helpers = 2;
+    c.behaviour["shm"] = fake_segment(g_case);
+    const std::string name = c.behaviour.at("shm");
+    const pid_t owner = c.owner();
+    c.wait_state({"running"});
+    const shm::LayoutShape shape{128, 2, 3, 8, 128, 64};
+    const shm::Topology topology{2, 1};
+    shm::v26::Layout layout{};
+    assert(shm::v26::layout_for(shape, 2, topology, &layout) == shm::v26::Refusal::None);
+    const int fd = ::shm_open(name.c_str(), O_RDWR | O_CLOEXEC, 0);
+    assert(fd >= 0 && ::ftruncate(fd, off_t(layout.bytes)) == 0);
+    void* map = ::mmap(nullptr, size_t(layout.bytes), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    ::close(fd);
+    assert(map != MAP_FAILED);
+    assert(shm::v26::init(map, size_t(layout.bytes), shape, 2, topology, 0x1234) == shm::v26::Refusal::None);
+    auto* h = static_cast<shm::Header*>(map);
+    const uint32_t lane = shm::lane_of(shm::slot_of(1, 0, 1), shm::kSmallClasses, h->counts.slots);
+    shm::lane_request(map, lane, 1)->status = -22;
+    h->lane[lane].request_sequence = 1;
+    h->lane[lane].done_sequence = 1;
+    ::munmap(map, size_t(layout.bytes));
+    ::kill(c.engine_pid(), SIGKILL);
+    assert(exit_code(owner) == 1);
+    assert(gone_cause(c.record()) == "helper 1 refused a request (status -22)");
 }
 
 void callback_nonstandard_regression() {
@@ -2493,6 +2579,56 @@ void an_omitted_context_length_is_measured_once_and_sealed() {
         if (rounds == 1 && !result.empty()) std::cerr << result << std::endl;
         if (rounds == 1) assert(result.empty());
         else assert(result.find("below configured floor") != std::string::npos);
+    }
+}
+
+// Only a strict lexicographic improvement can replace the first measurement.
+void expert_ownership_remeasured_once() {
+    struct Trial { int off, cache; bool changed; bool invalid = false, refit = false; };
+    int n = 0;
+    for (Trial t : {Trial{1,1024,true}, Trial{2,4096,true}, Trial{2,2048,false}, Trial{3,4096,false},
+                    Trial{0,4096,false,true}, Trial{1,4096,true,false,true}}) {
+        const fs::path dir = g_root / ("expert-ownership-" + std::to_string(++n));
+        auto trial = bc::test::native_session_inputs(g_host, dir / "native", bc::test::free_port());
+        auto& env = trial.inputs.native_admission->runtime_overrides;
+        env["TEST_FAKE_MEASURE_LOG"] = (dir / "rounds").string();
+        env["TEST_FAKE_MOVE_OFF"] = std::to_string(t.off);
+        env["TEST_FAKE_MOVE_CACHE"] = std::to_string(t.cache);
+        fs::create_directories(dir / "run");
+        if (t.invalid) env["TEST_FAKE_INVALID_MOVE"] = "1";
+        if (t.refit) {
+            trial.inputs.options.decisions.back() = {"memory.host_pool_mib", 128};
+            env["TEST_FAKE_SHORT_ROUNDS"] = "2";
+        }
+        auto hooks = bc::test::standalone_plan_hooks();
+        int phases = 0, releases = 0;
+        hooks.phase = [&](bool measuring, size_t) { if (measuring) ++phases; };
+        hooks.await_measurement_release = [&] { assert(phases == 2); ++releases; };
+        const auto result = ss::plan_engine_only(trial.inputs, dir / "run", hooks);
+        assert(releases == 1);
+        const auto& expected = result.admitted->spec.plan.engine_memory->expected;
+        assert(expected.effective_expert_split.value_or("") == (t.changed ? "10,14,12" : ""));
+        const auto admission = bc::serving::engine_admission_from_manifest(*result.admitted, false, std::nullopt);
+        assert(admission && admission.value().effective_expert_split == expected.effective_expert_split.value_or(""));
+        if (t.changed) {
+            assert(admission.value().expert_split_reason == " rank 0 short 16 MiB");
+            const auto quality = bc::serving::engine_admission_from_manifest(
+                *result.admitted, false, bc::serving::EngineAdmission::Quality{true, "/ref", "/corpus", ""});
+            assert(quality && !quality.value().expected && quality.value().effective_expert_split == "10,14,12");
+            if (!t.refit) {
+                fs::create_directories(dir / "replay");
+                const auto replay = ss::plan_engine_only(trial.inputs, dir / "replay", hooks);
+                const auto replayed = bc::serving::engine_admission_from_manifest(*replay.admitted, false, std::nullopt);
+                assert(replayed && replayed.value().bdfs == admission.value().bdfs);
+                assert(replayed.value().effective_expert_split == admission.value().effective_expert_split);
+                assert(replayed.value().expert_split_reason == admission.value().expert_split_reason);
+            }
+        }
+        std::ifstream rounds(dir / "rounds");
+        std::string line;
+        int count = 0;
+        while (std::getline(rounds, line)) ++count;
+        assert(count == (t.refit ? 3 : 2) && phases == count);
     }
 }
 
@@ -3491,14 +3627,14 @@ int test_main(int argc, char** argv) {
     // all. Every test is in exactly one group.
     static const std::vector<std::vector<void (*)()>> groups = {
         {real_session_power_returned_errors, manifest_writer_before_durable_admission, native_config_inspector_before_admission, callback_exception_matrix, power_hook_returned_status_errors, stop_while_waiting_for_health, stop_during_plan, unwritable_record_still_stops},
-        {typed_diagnostics_reach_the_engine_at_exec, native_only_planning_refusals, stored_plan_follows_the_stated_options, limited_pool_is_fixed_across_measurements, zero_pool_that_does_not_hold_falls_back, automatic_host_kv_never_causes_a_second_measurement, an_omitted_context_length_is_measured_once_and_sealed, stop_waits_for_the_engines_cards, stop_waits_for_a_failed_measuring_engines_cards, power_apply_reaches_the_admitted_plan, native_profile_ops_reaches_the_start, host_kv_auto_sizes_the_admitted_tier, unstated_host_kv_takes_the_larger_of_the_default_and_auto, resumable_checkpoint_store_reaches_the_engine, engine_first_remeasure_is_derived_and_falls_back, predicted_host_pool_saves_a_round, premeasurement_manifest_hook_integration, serve_status_stop, kept_cache_saved_before_stop, kept_ram_cache, serve_command_keeps_the_cache, helpers_order_and_killed, calibration_ingest_never_fails_serving, helper_power_hook_boundary, canary_fails, engine_ignores_sigint, unknown_command_and_no_owner, no_record_no_session},
+        {expert_ownership_remeasured_once, typed_diagnostics_reach_the_engine_at_exec, native_only_planning_refusals, stored_plan_follows_the_stated_options, limited_pool_is_fixed_across_measurements, zero_pool_that_does_not_hold_falls_back, automatic_host_kv_never_causes_a_second_measurement, an_omitted_context_length_is_measured_once_and_sealed, stop_waits_for_the_engines_cards, stop_waits_for_a_failed_measuring_engines_cards, power_apply_reaches_the_admitted_plan, native_profile_ops_reaches_the_start, host_kv_auto_sizes_the_admitted_tier, unstated_host_kv_takes_the_larger_of_the_default_and_auto, resumable_checkpoint_store_reaches_the_engine, engine_first_remeasure_is_derived_and_falls_back, predicted_host_pool_saves_a_round, premeasurement_manifest_hook_integration, serve_status_stop, kept_cache_saved_before_stop, kept_ram_cache, serve_command_keeps_the_cache, helpers_order_and_killed, refused_request_is_named, calibration_ingest_never_fails_serving, helper_power_hook_boundary, canary_fails, engine_ignores_sigint, unknown_command_and_no_owner, no_record_no_session},
         {injected_owner_plan_exception, feature_state_start_status_and_warning, feature_state_invalid_manifest_prevents_child, helper_failure_unwinds, helper_shared_segment_gate, long_run_dir, shared_run_dir_and_stale_socket, engine_refuses_the_stored_plan, a_refused_stored_measurement_is_measured_in_the_same_start, a_stop_between_the_two_attempts_prevents_the_second, shrunken_host_memory_is_planned_again_in_the_same_start, a_short_time_limit_is_raised_to_its_phases, engine_never_healthy, plan_refused},
         {recorder_parallel_endpoint_pulls_then_final_owner_snapshot,
          recorder_capture_contract_rejects_ambiguous_json, recorder_sigint_timeout_keeps_end_capture,
          recorder_normal_stop_and_concurrent_validation, recorder_partial_and_missing_provider,
          recorder_early_exit_no_fake_totals, recorder_timeout_and_write_failure,
          recorder_owner_death_stays_incomplete,
-         native_config_inspector_invalid_report_refused, min_release_refused_before_the_inspector, callback_nonstandard_regression, spawn_and_environment, engine_fails_to_start, engine_refuses_host_room, engine_dies_while_serving, signal_stops, start_detached_runs_and_stops, descendant_outliving_the_engine, inherited_descriptor_not_passed, owner_killed_fails_closed},
+         native_config_inspector_invalid_report_refused, min_release_refused_before_the_inspector, callback_nonstandard_regression, spawn_and_environment, engine_fails_to_start, engine_refuses_host_room, serving_fault_cause, engine_dies_while_serving, signal_stops, start_detached_runs_and_stops, descendant_outliving_the_engine, inherited_descriptor_not_passed, owner_killed_fails_closed},
     };
     size_t first = 0, last = groups.size();
     if (!group.empty()) {
