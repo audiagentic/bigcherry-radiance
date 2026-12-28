@@ -4,6 +4,7 @@
  */
 #include "tunecache.h"
 
+#include "bc_serving_engine.h"   /* BigCherry rad0070 */
 #include <cstring>
 
 namespace rad {
@@ -17,7 +18,7 @@ std::string rad_machine_key_for(int device, int n_devices) {
     int n = n_devices;
     if (n <= 0) {
         n = 0;
-        for (int i = 0; i < total; ++i) {
+        for (int i = 0; i < total - (int)bc_serving_engine_runners().settings.size(); ++i) {   /* BigCherry rad0070: the engine's own helpers follow its ranks and are not part of them */
             RadDeviceProps q{};
             if (rad_dev_props(i, &q) >= 0 &&
                 std::strcmp(p.arch, q.arch) == 0 &&
