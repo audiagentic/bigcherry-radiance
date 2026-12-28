@@ -6660,6 +6660,7 @@ struct TransferCase {
      * the slot, the staging entry and the jobs all go by the entry's blocks. */
     bool mixed = false;
     bool empty_follower = false;
+    bool empty_leader = false;          /* rank 0 holds no KV; the last rank does */
 };
 static void run_transfer(const TransferCase& tc) {
     const int world = tc.world;
@@ -6682,13 +6683,19 @@ static void run_transfer(const TransferCase& tc) {
          * replicated attention group, which leaves that rank's own window empty. */
         if (zero_last && r == world - 1) groups[tc.replicated ? 2 : 1].zero = true;
         if (tc.empty_follower && r == world - 1) groups[1].zero = groups[2].zero = true;
+        if (tc.empty_leader && r < world - 1) groups[1].zero = groups[2].zero = true;
         if (tc.replicated) groups[1].replicated = true;
         if (tc.mixed) groups[2].block_size = 8;
-        if (tc.empty_follower && r == world - 1) {
-            // Mirror configure_kv: an empty follower inherits the leader's
-            // block count before it carves its logical tables.
+        if ((tc.empty_follower && r == world - 1) || (tc.empty_leader && r < world - 1)) {
+            // Mirror configure_kv: a rank with no cache of its own inherits the
+            // block count of one that keeps it before it carves its logical tables.
             auto& follower = *fx.back();
-            const auto* lead = fx.front()->kv.plan(1);
+            Fixture owner;              /* a leader with no cache has no earlier rank to ask */
+            if (tc.empty_leader) {
+                owner.cfg.checkpoint_slots = 0;
+                REQUIRE_EQ(owner.build_groups(two_paged_groups()), RAD_OK);
+            }
+            const auto* lead = (tc.empty_leader ? owner : *fx.front()).kv.plan(1);
             REQUIRE(lead != nullptr);
             REQUIRE_EQ(configure_pools(follower.pools, follower.cfg), RAD_OK);
             REQUIRE_EQ(follower.kv.plan_groups(groups, follower.cfg), RAD_OK);
@@ -6768,7 +6775,7 @@ static void run_transfer(const TransferCase& tc) {
         CHECK((ok == std::vector<char>{1, 0, 0}));
         TierExec leader;
         CHECK_EQ(leader.configure(&reg, &fx.back()->kv, &t, cg, 3, 64, 64, true, 0, 0, nullptr, world - 1),
-                 RAD_E_UNSUPPORTED);
+                 RAD_OK);   /* BC: the leader keeps no cache */
     }
 
     /* Skew the groups' block ids: they allocate in step, so an index row read for the wrong group
@@ -12776,3 +12783,4 @@ TEST(tierexec_back_to_back_issue_copy_drains_and_restore_allows_null_compute) {
 #include "tests/tier_verify_mem_test.inc"
 #include "tests/prefix_closure_mem_test.inc"
 #include "tests/snapshot_mem_test.inc"
+#include "bc_rad0132_mem_test.inc"
