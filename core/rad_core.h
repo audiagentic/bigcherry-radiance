@@ -1026,6 +1026,9 @@ struct Request {
     ReqState             state = ReqState::Waiting;
     int32_t              n_computed = 0;      /* prompt tokens already in the KV */
     int32_t              n_cached = 0;        /* of those, how many came from the prefix cache */
+    /* The tokens, from the start, whose cache entries this request has published or counted as reused; a
+     * preemption keeps it, so the recompute counts neither again. */
+    int32_t              cache_counted = 0;
     std::vector<int32_t> blocks;              /* per KV group, flattened by group offset */
     int32_t              state_slot = -1;     /* linear/conv state slot */
 
@@ -1464,6 +1467,8 @@ struct Config {
      * keeps everything until the memory is needed. */
     int64_t prefix_cache_ttl = 3600;
     /* BC_RSC26_TIER_VERIFY_CONFIG: --kv-tier-verify. 0 off, 1 every host-tier entry, n one host slot in n. */
+    std::string overlap_size;
+    std::string kv_cache_method;              /* the host tier's cache method; empty is the default */
     int32_t kv_tier_verify = 0;
     /* Older expired conversations are discarded as usual; when the last cached conversation would
      * be discarded by the prefix-cache TTL, the idle model is unloaded gracefully instead (draining
@@ -1474,6 +1479,8 @@ struct Config {
      * from (then unlinked) at the next start, so a restart keeps the cache. Empty is off. Nothing
      * touches it while the server runs (PrefixCache::save). */
     std::string prefix_cache_save;
+    std::string save_ram, save_disk, save_progress;
+    uint64_t save_shm_reserve = 0;
 
     /* Disaggregated prefill (docs/DISAGG.md): two engines of one model on disjoint cards, one
      * computing prompts and one generating, the computed prefix crossing in pinned host memory.
