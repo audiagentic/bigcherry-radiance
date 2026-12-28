@@ -822,20 +822,14 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
             ep_pairs = base_p + (g.rank < extra ? 1 : 0);
             ep_first = 2 * ((int64_t)g.rank * base_p + std::min<int64_t>(g.rank, extra));
         }
-        // Lab candidate: the existing explicit expert-split list opts into whole experts.
-        // No list preserves the native width-sharded path. Bound the probe to this rank's run.
-        const bool explicit_ep = ctx->expert_split && *ctx->expert_split;
+        bool explicit_ep = false;
         int64_t ep_count = 0, ep_base = 0;
-        if (explicit_ep) {
-            bool given = false;
-            if (g.world < 2 || mc.calib ||
-                !rad_expert_split(mc.n_expert, g.world, g.rank, 2, ctx->expert_split,
-                                  &ep_count, &ep_base, &given) || !given ||
-                ep_count <= kMaxProtected) {
-                fprintf(stderr, "radiance: qwen4exp: invalid experimental whole-expert split '%s'\n",
-                        ctx->expert_split);
-                return RAD_E_INVAL;
-            }
+        RAD_ARCH_TRY(bc_whole_experts(ctx, "qwen4exp", mc.n_expert, g.world, g.rank, mc.calib != 0,
+                                      &ep_count, &ep_base, &explicit_ep));
+        if (explicit_ep && ep_count <= kMaxProtected) {
+            fprintf(stderr, "radiance: qwen4exp: --expert-split '%s': a rank needs more than %lld experts\n",
+                    ctx->expert_split, (long long)kMaxProtected);
+            return RAD_E_INVAL;
         }
         mc.probed_expert = explicit_ep ? ep_base
                          : whole_ep ? ep_first
@@ -903,16 +897,12 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         /* bf16 experts are also split whole per rank: a slice of a bf16 expert is two row ranges
          * and a column range, which the file tier cannot read as one run, and a bf16 model is
          * served to calibrate and compare, not for decode speed. */
-        if (explicit_ep && !mc.expert_i8 && !mc.expert_iqr) {
-            fprintf(stderr, "radiance: qwen4exp: experimental expert-split requires IQ8R or IQR weights\n");
-            return RAD_E_UNSUPPORTED;
-        }
         if (explicit_ep) {
             const auto* remote = bc_moe_remote_of_build(b);
             if (bc_moe_remote_wanted_upto(remote, g.max_tok) &&
                 (g.world != 2 || !mc.expert_i8 ||
                  bc_moe_remote_shadow(remote) || bc_moe_remote_mask_only(remote))) {
-                fprintf(stderr, "radiance: qwen4exp: experimental EP hand-off requires normal IQ8R TP2\n");
+                fprintf(stderr, "radiance: qwen4exp: --expert-split beside helper cards needs IQ8R experts and two ranks\n");
                 return RAD_E_UNSUPPORTED;
             }
         }
@@ -928,7 +918,7 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
             mc.n_expert    = per;
             mc.expert_base = base;
             rad_note(b, "%s: rank %d owns experts [%lld, %lld) of %lld whole.",
-                     explicit_ep ? "experimental whole experts" :
+                     explicit_ep ? "expert-split" :
                      mc.calib ? "calibration (each expert's Hessian is over its whole width)"
                               : "bf16 experts", g.rank,
                      (long long)mc.expert_base, (long long)(mc.expert_base + mc.n_expert),
