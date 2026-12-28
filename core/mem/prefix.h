@@ -41,6 +41,7 @@
  * reusable prefix is already gone.
  */
 #pragma once
+#include "cache_method.h"
 #include "mem/kv.h"
 #include "rad_core.h"
 
@@ -57,6 +58,7 @@
 namespace rad {
 
 class IdleTiers;
+struct TierJob;
 
 /* ------------------------------------------------------------------ block identity */
 /* 128 bits, chained: identical spans under different prefixes are different blocks. The width
@@ -300,7 +302,8 @@ public:
                const std::vector<std::vector<int32_t>>& blocks,
                int64_t n_tokens,
                const std::string& label = std::string(),
-               int32_t lora_slot = -1);
+               int32_t lora_slot = -1,
+               int64_t counted_tokens = 0);   /* Request::cache_counted */
 
     /* Release up to `n_entries` least recently used entries' KV references; returns how many went.
      * Entries a live sequence also holds are skipped, since releasing them frees nothing. With the
@@ -359,7 +362,7 @@ public:
     /* ---------------- idle session tiers (core/mem/kvtier.h) ---------------- */
     /* Installed after configure() when the tiers are on. Null means a plain VRAM-only cache;
      * every use is guarded. */
-    void set_tiers(IdleTiers* t) { tiers_ = t; }
+    void set_tiers(IdleTiers* t);
 
     /* The off-device entries this prompt's chain would hit if restored, in order, from where
      * lookup stopped. The caller promotes them and looks up again; empty means the prefix ended
@@ -414,7 +417,8 @@ public:
     /* Entry `at[i]` of the chain now lives in `blocks[i]`, one reserved block per entry_groups()
      * slot; the reservations become the cache's references. An entry that exists after all (the
      * caller asked absent() under another lock hold) keeps what it has, and its blocks here go
-     * back to the pool. Returns how many entries were taken. */
+     * back to the pool, as does a block whose parent is not in the index (no lookup could reach it). Returns how
+     * many entries were taken. */
     int64_t import_entries(const std::vector<int32_t>& tokens, const std::vector<MMContentKey>& mm,
                            const std::vector<int64_t>& at,
                            const std::vector<std::vector<int32_t>>& blocks);
@@ -561,7 +565,7 @@ public:
         std::vector<Row> rows;
     };
     int prepare_save(const std::string& identity, HostArena* ck_store, SaveSnapshot* out,
-                     const std::unordered_set<int32_t>* skip_ck_slots = nullptr) const;
+                     const std::unordered_set<int32_t>* skip_ck_slots = nullptr, bool shutdown = false) const;
     static int write_save(const std::string& path, const SaveSnapshot& snap, FileStats* out);
     void finish_save(SaveSnapshot* snap, HostArena* ck_store) const;
     int save(const std::string& path, const std::string& identity, const HostArena* ck_store,
@@ -627,6 +631,9 @@ public:
          * (radiance:kv_dropped_tokens_total): kDropVram and kDropHost lose the KV, kDropToHost
          * only moves it off the card. In entries; an entry is block_size() tokens. */
         int64_t drop[kDropFroms][kDropWhys] = {};
+        /* Entries removed with an ancestor (prefix closure), and evictions refused because a descendant is held
+         * or read by a live sequence. */
+        int64_t subtree = 0, evict_blocked = 0;
     };
     const Stats& stats() const { return stats_; }
 
@@ -646,6 +653,7 @@ private:
          * stamps it, so the list is in this order and expiry stops at the first entry it keeps. */
         uint64_t used_ns = 0;
         std::list<BlockHash>::iterator lru;
+#include "engine/prefix_entry.inc"     // BigCherry: the kv-cache component's fields of Entry
     };
     struct Ckpt {
         uint64_t  session = 0;
@@ -663,6 +671,9 @@ private:
         /* Marked for retirement by clear() / drop_vram() while pinned in handed_ or reserved_:
          * invisible to lookups and retired as soon as the pin clears (commit/abort or begin_step). */
         bool      doomed = false;
+        /* Its prefix entry left the index while a pass read or wrote the slot: never valid again (a later
+         * publication of the same key does not revive it), retired at the next begin_step. */
+        bool      dead = false;
     };
 
     std::vector<BlockHash> chain_all(const std::vector<int32_t>& tokens,
@@ -721,7 +732,7 @@ private:
     void collect_save_entries_locked(uint64_t now, SaveSnapshot* out,
                                      std::unordered_set<BlockHash, BlockHashHash>* want,
                                      std::unordered_map<uint64_t, uint64_t>* sid_map,
-                                     uint64_t* next_sid) const;
+                                     uint64_t* next_sid, bool shutdown) const;
     void collect_save_ckpts(uint64_t now, const HostArena* ck_store,
                             const std::unordered_set<BlockHash, BlockHashHash>& want,
                             bool skip_reserved,
@@ -828,6 +839,7 @@ private:
     int64_t drafter_floor_ = 0;
     mutable Stats stats_;
     std::string report_;
+#include "engine/prefix_members.inc"   // BigCherry: the kv-cache component's members
 };
 
 }  /* namespace rad */
