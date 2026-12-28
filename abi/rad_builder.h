@@ -371,6 +371,12 @@ typedef struct RadBuildCtx {
      * (its trained schedule, else the plugin's maximum); a request asking for more steps than the
      * bound is refused. */
     int64_t  gen_max_steps;
+
+    /* ---- BC_VTP14_N2_CTX (BigCherry rad0018) */
+    /* --tp-ownership NAME: an asymmetric tensor-parallel ownership profile (rad_arch.h geom_from), or
+     * null for the even division. An architecture that does not opt in refuses a profile.
+     * Trailing and zero-defaulted. */
+    const char* tp_ownership;
 } RadBuildCtx;
 
 /* The most instances (engine ranks) one process holds at once; every slot is below it. */
