@@ -221,6 +221,7 @@ public:
         c.host_drops = s.host_drops; c.failures = s.failures;
         c.held_back = s.held_back;
         c.rebind_lost = s.rebind_lost;   /* BC_RSC26_REBIND_LOST_ADAPTER */
+        c.verify_checked = s.verify_checked; c.verify_failed = s.verify_failed;   /* BC_RSC26_TIER_VERIFY_ADAPTER */
         c.host_bytes = s.host_bytes;
         c.restores = s.restores; c.restore_ns = s.restore_ns;
         c.flushes = s.flushes; c.flush_ns = s.flush_ns;
