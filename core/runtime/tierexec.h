@@ -89,6 +89,33 @@ public:
     }
     std::string report() const { return report_; }
 
+    /* BC_RSC61: whether the tiers copy on the step's stream: only with the tiers on, no engine handing KV to another
+     * (its thread may not use that stream), and every rank's mover on the compute stream with its expert prefetch
+     * open. A rank is {mover shares the compute stream, prefetch open}; over several ranks no prefetch opens. */
+    static bool on_step_stream(bool tiers, bool handoff, const std::vector<std::pair<bool, bool>>& ranks) {
+        if (!tiers || handoff || ranks.empty()) return false;
+        for (const auto& r : ranks)
+            if (!r.first || !r.second) return false;
+        return true;
+    }
+    /* Copies go on `compute`, which device_init() takes and does not own: for a card where a further queue slows
+     * the prefetch. Before the first copy; false when a stream is already chosen. close() before the stream dies. */
+    bool use_compute_stream(RadStream compute) {
+        if (!enabled_ || !entry_bytes_ || shared_ || stream_ || own_stream_ || !compute) return false;
+        shared_ = compute;
+        on_compute_ = true;
+        return true;
+    }
+    bool on_compute_stream() const { return on_compute_; }
+    /* The entries of one copy made beside a step: one batch on the step's stream, where the next step waits for it. A
+     * flush, a save and an export wait anyway and keep the whole `max_copy`. */
+    static int64_t beside_batch(int64_t max_copy, int max_batch, bool on_step) {
+        return on_step ? std::min<int64_t>(max_copy, max_batch) : max_copy;
+    }
+    /* What one batch of staging holds. */
+    int     max_batch() const { return max_batch_; }
+    int64_t batch_bytes() const { return (int64_t)max_batch_ * entry_bytes_; }
+
     /* configure()'s sizes from one entry's bytes on this rank, the longest context and the block
      * size, and the VRAM alloc_buffers() takes for them. The VRAM budget reserves device_bytes()
      * and bringup configures with sizes(), so the two cannot drift apart. */
@@ -356,6 +383,7 @@ private:
     RadStream stream_ = nullptr;
     RadStream shared_ = nullptr;
     bool      own_stream_ = false;
+    bool      on_compute_ = false;   /* BC_RSC61: shared_ is the step's stream */
     std::vector<TierJob*> order_;
     std::vector<RadCopySeg> copy_segs_;
     /* ---- RADIANCE_DEBUG_TIER_VERIFY ----
