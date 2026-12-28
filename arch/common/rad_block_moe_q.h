@@ -68,6 +68,7 @@
 #include "rad_linear.h"
 #include "rad_block_glm_router.h"
 #include "rad_device.h"
+#include "bc_moe_remote_block.h"
 
 #include <atomic>
 #include <cstdio>
@@ -641,6 +642,7 @@ struct MoeQ {
     rad_op op_combine = 0; /* BF16 inputs, FP32 addition, one BF16 rounding */
     rad_op op_moe_ar = 0, op_shared_ar = 0;
     rad_op op_ar = 0, op_add = 0;
+    BcMoeRemote bc_remote;
     bool   ar_out = false;
     /* Which wires the consumer of this block's all-reduce takes. Set before declare; see
      * AttnGatedQ::ar_out_take. */
@@ -852,7 +854,7 @@ struct MoeQ {
     void route_report(RadCtx* c) const;
     bool issues_ar(int64_t T, int64_t /*rows*/) const {
         if (ar_out && ar_out_rows > 0) return op_ar && T > ar_out_rows;
-        return op_ar && !ar_taken(g, T, ar_out, ar_out_take);
+        return op_ar && (bc_remote.forces_ar(*this, T) || !ar_taken(g, T, ar_out, ar_out_take));
     }
     /* `beside` false: the collective runs on its own (a pass that owns it), so it takes the
      * size-chosen block count and not the overlap cap, which only pays beside other work. */
@@ -1084,6 +1086,7 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
                            const Wire& wire, const Src& src, bool fold, bool add_out,
                            int ar_in, bool ar_out_) {
     g = geom; c = src.cfg; w = wire; layer = l;
+    g.bc_remote = bc_moe_remote_of_build(b);
     ar_out = ar_out_;
     if (!w.h.cq() && !w.h.cs() && ar_out && ar_out_take == kArOutNorm) ar_out_take = kArOutExact;
     if (c.router_score && *c.router_score && std::strcmp(c.router_score, "sigmoid_logit") != 0)
@@ -2092,6 +2095,9 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
         }
     }
     if (!gin_q || !gin_s || g.n_embd % gin_g) return RAD_E_INVAL;
+    RAD_ARCH_TRY(bc_remote.declare_publish(b, *this, l,
+        (c.expert_rot ? gin_q != w.hr.q || gin_s != w.hr.s
+                      : gin_q != w.h.q || gin_s != w.h.s) ? &nm : nullptr));
     if (c.quantize_expert_input && c.expert_mx) {
         if (rot || a8 || !w.h.ue8m0) return RAD_E_INVAL;
         op_hq = decl_trunk_quant(b, c.rows, g.n_embd, w.h);
@@ -2856,6 +2862,7 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
                                    RAD_STR("dtype", g.dtype)),
                         RAD_NOWEIGHTS),
                     {w.x, w.h.x}, {w.x});
+    RAD_ARCH_TRY(bc_remote.declare(b, *this, reg, l));
 
     /* The CPU tail's view of the layer, by place. Its post permutes `sorted`, so a gather that
      * reads the scatter's inverse is served by the post rewriting that table too (RadCpuTail::inv):
@@ -3147,6 +3154,8 @@ inline bool MoeQ::pass_route(RadCtx* c_, int64_t T, int64_t r0, int64_t rows,
      * compute-bound at such heights, and running both concurrently delays completion compared to
      * running them sequentially. Below that threshold, the arm fits inside the routed GEMM's time
      * and stays beside it. */
+    bc_remote.after_route(c_, *this, T, r0, rows, ecnt,
+                          scatter_inv ? brows(w.inv, rows * k) : RAD_NONE);
     if (f.sh_first)
         shared_up(c_, T, r0, rows,
                   (rfused && router_fused_gate) || (sfused && sigmoid_scatter_gate));
@@ -3393,7 +3402,7 @@ inline void MoeQ::pass_experts(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, 
 
     /* The gather last, since with the fold it reads the shared arm (`sout`, `sgate`); it writes
      * the block's delta into `h.x`. */
-    if (op_combine || !gather_taken(g, T, gather_out_rows, gather_out_rows6))
+    if (!bc_remote.merge(c_, *this, T, r0, rows) && (op_combine || !gather_taken(g, T, gather_out_rows, gather_out_rows6)))
         RAD_ISSUE_N(c_, op_gather, rows, brows(w.edn, rows * k), brow_slice(w.ew, r0, rows, k),
                     brows(gather_inv ? w.inv : w.sorted, rows * k),
                     gfold ? brow_slice(w.sout, r0, rows, g.n_embd) : RAD_NONE,

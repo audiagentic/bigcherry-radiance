@@ -34,6 +34,7 @@
 #define RAD_BLOCK_HC_H
 
 #include "rad_linear.h"
+#include "bc_moe_remote_block.h"
 
 #include <vector>
 
@@ -143,6 +144,7 @@ struct HyperConn {
         rad_buf ye = 0, ew = 0, sorted = 0, sh = 0, sg = 0;   /* sh and sg: the shared arm, or 0 */
         int64_t top_k = 0;
         int64_t rows = 0;                                      /* one pass of the block, at most */
+        bool bc_remote_layer = true; /* false when the MoE block declares no remote mailbox */
     };
     GatherSrc  gsrc{};
     rad_op     op_ar_gather_write = 0, op_ar_gather_write6 = 0;
@@ -157,7 +159,7 @@ struct HyperConn {
     }
     /* Whether this step's write reduces the block's output. The block asks the same of the same T
      * (ar_taken with ar_take()) before skipping its own collective. */
-    bool takes_ar(int64_t T) const { return ar_write(T) != 0; }
+    bool takes_ar(int64_t T) const { return ar_write(T) != 0 && !bc_moe_remote_hc_open(gsrc.top_k, gsrc.bc_remote_layer, g, T, gather_rows, gather_rows6); }
     /* Which wires this write takes, for the block. The rotated form exists only beside the exact
      * one, so together they take every message. */
     int ar_take() const { return op_ar_write6 ? kArOutBoth : kArOutExact; }
@@ -208,6 +210,7 @@ struct HyperConn {
 inline int HyperConn::declare(RadBuilder* b, Names& nm, const Geom& geom, const char* name,
                               const Config& cfg, const Wire& wire, const Src& src) {
     g = geom; c = cfg; w = wire;
+    g.bc_remote = bc_moe_remote_of_build(b);
     if (c.hc <= 1 || c.lowrank <= 0 || g.n_embd <= 0) {
         fprintf(stderr, "radiance: %s: hc = %lld, lowrank = %lld -- a gated residual needs hc > 1 "
                         "and a positive waist\n",
