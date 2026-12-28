@@ -397,6 +397,7 @@ struct WeightFootprint {
      * --weights-disk-tier on, these must live in VRAM or the pinned host pool. */
     int64_t experts_no_file       = 0;
     int64_t expert_layer_max = 0;   /* the most expert bytes any one routed layer holds */
+    int64_t owned_per_layer = 0;   /* NCK23: -1 when routed layers disagree */
     int64_t expert_unit_max  = 0;   /* the largest expert unit's slot */
     /* A draft head's routed experts (layers at meta.n_layers and above, when the program has a
      * drafter): the part of `experts` a host-pinned --draft-expert-placement takes out of the host
