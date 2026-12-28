@@ -5,6 +5,7 @@
  * Separate from engine.cpp (the hot step loop), with which it shares only the Engine's fields.
  */
 #include "engine_priv.h"
+#include "place/bc_moe_remote_place.h"
 #include <dlfcn.h>
 #include "rad_internal.h"
 /* The expert-split grammar and the routed-expert kernels' contract on a per-rank count
@@ -1230,6 +1231,7 @@ int Engine::load_plugins() {
         slot_base_ = base;
         reg_->set_tp_group(base);
     }
+    RAD_TRY(bc_remote_admission_.open_engine(*reg_, slot_base_, cfg_.tp));
     /* This model's plugin options (rad_abi.h): checked against what the loaded plugins declare
      * (the fleet has done so from the file, before loading; an engine started on its own has not),
      * each plugin getting its own. An architecture plugin reads them from the meta, a kernel's

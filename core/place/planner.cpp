@@ -10,6 +10,7 @@
  * RadDeviceProps::arch, never on index or capacity.
  */
 #include "planner.h"
+#include "bc_moe_remote_place.h"
 
 #include <algorithm>
 #include <cmath>
@@ -270,6 +271,7 @@ void weight_footprint(const Program& prog, WeightFootprint* out, TablePlacement 
     }
 
     for (U& mu : units) mu.mapped = mapped_unit(mu.mapped, container && mu.direct, host_backend);
+    bc_moe_remote_mark_footprint(bc_moe_remote_lookup(rad_build_slot(&prog.ctx)), prog.ctx.rank, units);
     std::map<int32_t, int64_t> layer_experts;
     std::set<int64_t> expert_strides;
     std::set<int64_t> layer_strides;   /* the distinct dense layer-unit strides: the staging ring */
@@ -368,6 +370,7 @@ int Planner::pin_mapped(const Program& prog, Plan* p) {
     int rc = RAD_OK;
     for (MoveUnit& mu : p->units) {
         /* `stored`: every weight is in the container exactly as its kernel reads it. */
+        if (bc_moe_remote_pin_unit(bc_moe_remote_lookup(rad_build_slot(&prog.ctx)), prog.ctx.rank, mu, in_.config->max_tok)) continue;
         bool host_only = false, stored = true;
         for (rad_weight w : mu.weights) {
             if (w < device_ok_.size() && !device_ok_[w]) host_only = true;
@@ -554,7 +557,7 @@ void Planner::build_classes(Plan* p) {
 void Planner::rank_units(Plan* p, std::vector<int32_t>* order) const {
     order->clear();
     order->reserve(p->units.size());
-    for (int32_t i = 0; i < (int32_t)p->units.size(); ++i) order->push_back(i);
+    bc_moe_remote_rank_units(p, order);
     std::stable_sort(order->begin(), order->end(), [&](int32_t a, int32_t b) {
         const MoveUnit& ua = p->units[(size_t)a];
         const MoveUnit& ub = p->units[(size_t)b];
