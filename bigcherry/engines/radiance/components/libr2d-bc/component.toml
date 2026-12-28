@@ -21,4 +21,4 @@ runtime-env = []
 abi-version = 53
 
 [test]
-targets = ["libr2d_bc_built_plugin_tests"]
+targets = ["libr2d_bc_built_plugin_tests", "r2_w4_rows_contract_test"]

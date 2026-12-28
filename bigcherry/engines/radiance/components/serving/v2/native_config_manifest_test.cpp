@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
         using bc::serving::EngineAdmission;
         // A member added to EngineAdmission changes this size: extend the wire (engine_admission_to_json/from_json) and
         // this test's expectations before updating it.
-        static_assert(sizeof(EngineAdmission) == 440, "EngineAdmission changed: extend the wire and this test");
+        static_assert(sizeof(EngineAdmission) == 464, "EngineAdmission changed: extend the wire and this test");
         const auto serving = bc::serving::engine_admission_from_manifest(measured, false);
         check(serving.ok() && serving.value().expected && !serving.value().measuring && !serving.value().bdfs.empty(),
               "no serving admission from a measured manifest");

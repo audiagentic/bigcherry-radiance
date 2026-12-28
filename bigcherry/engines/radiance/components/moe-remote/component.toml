@@ -230,12 +230,12 @@ manifest = "/spec/processes/helper_common/cpu/affinity"
 # Names crossing the Radiance build/runtime boundary. The core coupling gate
 # checks literals and source inventory; RUM02-07 own the eventual migration.
 [coupling]
-upstream-headers = ["r4d_plugin.h", "rad_abi.h", "rad_abi_layout.h", "rad_block_moe_q.h", "rad_build.h", "rad_device.h", "rad_encoding.h", "rad_format.h"]
-upstream-files = ["abi/rad_abi.h", "arch/common/rad_block_moe_q.h", "core/build/rad_build.h", "abi/rad_abi_layout.h", "abi/rad_device.h", "abi/rad_encoding.h", "abi/rad_format.h", "libr4d/CMakeLists.txt", "libr4d/r4d_fwht.h", "libr4d/r4d_plugin.h", "libr4d/r4d_q8.h"]
+upstream-headers = ["rad_abi.h", "rad_abi_layout.h", "rad_block_moe_q.h", "rad_build.h", "rad_core.h", "rad_device.h", "rad_encoding.h", "rad_format.h", "rad_linear.h"]
+upstream-files = ["abi/rad_abi.h", "arch/common/rad_block_moe_q.h", "core/build/rad_build.h", "core/rad_core.h", "arch/common/rad_linear.h", "abi/rad_abi_layout.h", "abi/rad_device.h", "abi/rad_encoding.h", "abi/rad_format.h", "libr4d/CMakeLists.txt", "libr4d/r4d_fwht.h", "libr4d/r4d_q8.h"]
 upstream-source-globs = []
 patch-provided-files = []
 protocol-flags = ["--role", "--settings-fd"]
 owned-flags = ["--compare", "--describe", "--layer", "--replay", "--replay-sweep", "--rows", "--synthetic-protect"]
-runtime-env = ["GPU_MAX_HW_QUEUES", "R3_MOE_PROBE"]
+runtime-env = ["GPU_MAX_HW_QUEUES"]
 wire-constants = ["kernel-shared/mailbox/moe_remote_shm.h::kMagic = 0x31454f4d33485253", "kernel-shared/mailbox/moe_remote_shm.h::kVersion = 29", "kernel-shared/mailbox/moe_remote_shm.h::kPage = 4096", "kernel-shared/mailbox/moe_remote_shm.h::kMaxTopK = 16", "kernel-shared/mailbox/moe_remote_shm.h::kMaxRows = 4096", "kernel-shared/mailbox/moe_remote_shm.h::kMaxLayers = 128"]
 abi-version = 53

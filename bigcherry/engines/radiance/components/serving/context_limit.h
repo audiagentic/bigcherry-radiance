@@ -7,6 +7,7 @@
 #include <cmath>
 #include <string>
 #include <cstddef>
+#include <numeric>
 
 namespace bc::context {
 
@@ -36,7 +37,7 @@ inline int64_t floor_tokens(int64_t length, int64_t trained, int64_t kv_cache_to
 
 /* A stated amount sets the amount of cache: every rank's pool is cut to the least whole MiB that pages it, in whole
  * blocks, after whatever split gave it more (an uneven world's own split). A pool that cannot page it is left for
- * refuse_pool. `probes[i]` plans rank i's cache groups; `configs[i].vram_kv_mib` is its pool. */
+ * fit_pool. `probes[i]` plans rank i's cache groups; `configs[i].vram_kv_mib` is its pool. */
 template <class Probes, class Configs>
 inline void cap_pools(const Probes& probes, Configs& configs, int64_t tokens) {
     if (tokens <= 0) return;
@@ -73,16 +74,37 @@ inline Length limit(Length want, int64_t pool_tokens, int64_t kv_cache_tokens) {
     return want;
 }
 
-/* Why a stated kv-cache-tokens cannot be served; empty when it can. `stated_length` 0: none stated. */
-inline std::string refuse_stated_length(int64_t stated_length, int64_t kv_cache_tokens) {
-    if (kv_cache_tokens <= 0 || stated_length <= kv_cache_tokens) return "";
-    return "kv-cache-tokens " + std::to_string(kv_cache_tokens) + " is smaller than max-model-len " +
-           std::to_string(stated_length) + ": raise the first or lower the second";
+/* RSC55: a stated size that does not fit is lowered to what fits. `why` empty: nothing changed; `refuse`: not even the
+ * smallest size fits. A 0 (not stated, or no paged group) is no size: it is neither lowered nor compared as one. */
+struct Fitted {
+    int64_t tokens = 0;
+    std::string why;
+    bool refuse = false;
+};
+
+/* The block every paged group of every rank holds a whole number of: all ranks end with the same token count. */
+template <class Probes>
+inline int64_t block_tokens(const Probes& probes) {
+    int64_t block = 1;
+    for (const auto& probe : probes)
+        for (const auto& p : probe->plans())
+            if (p.paged() && p.block_size > 0) block = std::lcm(block, static_cast<int64_t>(p.block_size));
+    return block;
 }
-inline std::string refuse_pool(int64_t pool_tokens, int64_t kv_cache_tokens) {
-    if (kv_cache_tokens <= 0 || pool_tokens <= 0 || pool_tokens >= kv_cache_tokens) return "";
-    return "kv-cache-tokens " + std::to_string(kv_cache_tokens) + " does not fit: the KV cache holds " +
-           std::to_string(pool_tokens) + " tokens";
+
+inline Fitted fit_pool(int64_t pool_tokens, int64_t stated, int64_t block) {
+    if (stated <= 0 || pool_tokens <= 0 || pool_tokens >= stated) return {stated, "", false};
+    const int64_t used = block > 0 ? pool_tokens / block * block : pool_tokens;
+    if (used <= 0)
+        return {stated, "kv-cache-tokens " + std::to_string(stated) + " does not fit: the KV cache holds less than one block",
+                true};
+    return {used, "kv-cache-tokens " + std::to_string(stated) + " does not fit; " + std::to_string(used) + " used", false};
+}
+
+inline Fitted fit_length(int64_t length, int64_t cache) {
+    if (length <= 0 || cache <= 0 || length <= cache) return {length, "", false};
+    return {cache, "max-model-len " + std::to_string(length) + " is more than the cache; " + std::to_string(cache) + " used",
+            false};
 }
 
 }  // namespace bc::context

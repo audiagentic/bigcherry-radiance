@@ -73,7 +73,12 @@ target_compile_features(bc_serving_v2_p1 PUBLIC cxx_std_20)
 # The P1 producer (v2/p1_producer.cpp) is part of bc_serving: the session owner writes its manifests in-process.
 target_link_libraries(bc_serving PUBLIC bc_serving_v2_p1)
 
-add_executable(bc-serve main.cpp release_runtime.cpp)
+# Use the same HTTP implementation as the engine, from its pinned source.
+add_library(bc_front_http STATIC "${RADIANCE_SRC}/vendor/cpp-httplib/httplib.cpp")
+target_include_directories(bc_front_http SYSTEM PUBLIC "${RADIANCE_SRC}/vendor/cpp-httplib")
+target_compile_features(bc_front_http PRIVATE cxx_std_20)
+add_executable(bc-serve main.cpp release_runtime.cpp front.cpp)
+target_link_libraries(bc-serve PRIVATE bc_front_http)
 target_link_libraries(bc-serve PRIVATE bc_serving)
 set_target_properties(bc-serve PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
 install(TARGETS bc-serve RUNTIME DESTINATION radiance_home/bin)
@@ -190,6 +195,14 @@ if(BUILD_TESTING AND BC_TEST_LAYOUTS_DIR)
   target_link_libraries(bc_power_transaction_test PRIVATE bc_serving)
   add_test(NAME bc_power_transaction_test COMMAND bc_power_transaction_test)
   # Step 3: independently built card-free guards and real v2 power bridge.
+  add_executable(bc_front_queue_test EXCLUDE_FROM_ALL front_queue_test.cpp)
+  target_compile_features(bc_front_queue_test PRIVATE cxx_std_20)
+  target_link_libraries(bc_front_queue_test PRIVATE bc_serving)
+  add_test(NAME bc_front_queue_test COMMAND bc_front_queue_test "${BC_TEST_LAYOUTS_DIR}")
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_custom_target(bc_front_http_test DEPENDS bc-serve)
+  add_test(NAME bc_front_http_test COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/front_test.py" "$<TARGET_FILE:bc-serve>")
+  set_tests_properties(bc_front_http_test PROPERTIES TIMEOUT 45)
   add_executable(bc_session_guards_test EXCLUDE_FROM_ALL session_guards_test.cpp)
   target_link_libraries(bc_session_guards_test PRIVATE bc_serving)
   # The declared build target runs all four heat producer contract cases by
@@ -300,6 +313,7 @@ if(BUILD_TESTING AND BC_TEST_LAYOUTS_DIR)
   add_executable(bc_serving_v3_writer_test EXCLUDE_FROM_ALL manifest_writer_v3_test.cpp)
   target_link_libraries(bc_serving_v3_writer_test PRIVATE bc_serving)
   target_include_directories(bc_serving_v3_writer_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../moe-remote" "${CMAKE_CURRENT_SOURCE_DIR}/../kernel-shared/mailbox")
+  target_compile_definitions(bc_serving_v3_writer_test PRIVATE BC_CONFIGS_DIR="${BC_TEST_LAYOUTS_DIR}")
   add_test(NAME bc_serving_v3_writer_test COMMAND bc_serving_v3_writer_test)
 
   # The owner plan alone against the full manifest's, for every layout the release ships.
@@ -392,6 +406,13 @@ if(BUILD_TESTING AND BC_TEST_LAYOUTS_DIR)
       target_compile_options(${_bc_target} PRIVATE -UNDEBUG)
     endif()
   endforeach()
+  # The tests that take their configuration from layouts/radiance. A layout change starts no engine build; the layout check
+  # builds and runs these alone (tools/bigcherry/release/layout_tests.py).
+  set(bc_layout_ctests bc_serving_test bc_config_init_test bc_session_stored_test bc_release_install_test
+    bc_serving_v3_writer_test bc_owner_plan_layouts_test bc_session_host_start_test bc_front_queue_test
+    bc_session_test_part1 bc_session_test_part2 bc_session_test_part3 bc_session_test_part4)
+  set_tests_properties(${bc_layout_ctests} PROPERTIES LABELS layouts)
+  add_custom_target(bc_layouts_tests DEPENDS ${bc_layout_ctests})
   # All declared component tests fail fast on a hung process in CI.
   get_property(bc_component_ctests DIRECTORY PROPERTY TESTS)
   set_tests_properties(${bc_component_ctests} PROPERTIES TIMEOUT 120)

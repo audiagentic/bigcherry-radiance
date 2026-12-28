@@ -1,21 +1,12 @@
 // A card-free kernel library for the helper's plugin-set test (helper_plugin_set_test.cpp). One source, several libraries chosen by
-// -D: its name, the targets it claims, the generic marker and the importer marker, whether it carries layout callbacks, whether it
-// exports the helper configuration, and the ways a library can be refused (ABI version, layout fingerprint, open). Every open
+// -D: its name, the targets it claims, the generic marker and the importer marker, whether it carries layout callbacks,
+// and the ways a library can be refused (ABI version, layout fingerprint, open). Every open
 // and close appends a line to the file named by HELPER_MOCK_LOG, so the test sees lifetimes the library cannot report once it is
 // unloaded. Nothing here computes: launch refuses.
 #include "rad_abi.h"
 #include "rad_abi_layout.h"
-#ifndef MOCK_NO_CONFIGURE
-#define BC_R4D_HELPER_CONFIG_IMPLEMENTATION
-#endif
-#include "bc_helper_config.h"
 #include <cstdio>
 #include <cstdlib>
-
-#ifdef MOCK_REJECT_CONFIGURE
-// Exports the configuration entry and refuses every configuration (a library that takes part and says no).
-extern "C" __attribute__((visibility("default"))) int bc_r4d_configure_helper(const BcR4dHelperConfig*) { return -1; }
-#endif
 
 #ifndef MOCK_NAME
 #error "MOCK_NAME"

@@ -593,6 +593,9 @@ std::string plan_reuse_line(const PlanReuse& reuse) {
     case PlanReuseOutcome::hit:
     case PlanReuseOutcome::carried: break;
     }
+    // A strict reader diagnostic can span several lines. Keep its full text in
+    // plan_reuse_json while preserving the one-line startup summary.
+    for (char& ch : why) if (ch == '\n' || ch == '\r') ch = ' ';
     return "bc-serve: no stored plan reused (" + why + "); measuring";
 }
 

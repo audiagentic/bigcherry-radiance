@@ -12,8 +12,6 @@ LIBR3D_BC_1 {
         rad_kernel_chain;
         rad_plugin_uses_generic;
         rad_plugin_freed;
-        bc_r4d_configure_helper;
-        bc_r4d_helper_config;
     local:
         *;
 };

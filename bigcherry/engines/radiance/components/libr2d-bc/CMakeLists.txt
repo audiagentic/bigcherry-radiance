@@ -34,9 +34,10 @@ set_source_files_properties(${moe_unit} PROPERTIES COMPILE_OPTIONS "-include;r3_
 # The host side of the unit's rows: libr4d's own layout hooks and operand shapes, compiled from RADIANCE_SRC (its CPU SIMD dispatch objects with them).
 include(${RADIANCE_SRC}/cmake/RadSimdLevels.cmake)
 rad_simd_level_objects(r4d_hsimd ${r4d}/r4d_hsimd_kernels.cpp r4d_simd_objects DEFINE R4D_HSIMD_LEVEL INCLUDES ${r4d})
+set(w4_contract "${CMAKE_CURRENT_SOURCE_DIR}/../kernel-shared/w4/r2_w4_rows_contract.cpp")
 rad_add_plugin(libr2d-bc kernels
-  SOURCES     ${CMAKE_CURRENT_SOURCE_DIR}/../kernel-shared/host/registry.cpp ${r4d}/r4d_shapes.cpp ${CMAKE_CURRENT_SOURCE_DIR}/extra_rows.cpp ${CMAKE_CURRENT_SOURCE_DIR}/r2_w4_rows_contract.cpp
-              ${r4d}/r4d_layout.cpp ${r4d}/r4d_fp8_layout.cpp ${r4d}/r4d_iqr_layout.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../libr3d-bc/r4d_cfg.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../../shim/bc_helper_config.cpp ${r4d}/r4d_hsimd.cpp ${r4d_simd_objects}
+  SOURCES     ${CMAKE_CURRENT_SOURCE_DIR}/../kernel-shared/host/registry.cpp ${r4d}/r4d_shapes.cpp ${CMAKE_CURRENT_SOURCE_DIR}/extra_rows.cpp ${w4_contract}
+              ${r4d}/r4d_layout.cpp ${r4d}/r4d_fp8_layout.cpp ${r4d}/r4d_iqr_layout.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../libr3d-bc/r4d_cfg.cpp ${r4d}/r4d_hsimd.cpp ${r4d_simd_objects}
   HIP_SOURCES ${tile}/had_quant_act_fp8.hip ${moe_unit} ${CMAKE_CURRENT_SOURCE_DIR}/r2_w4_rows.hip
   GPU_TARGETS gfx1030
   INCLUDES    ${r4d} ${RADIANCE_SRC}/kernelcommon ${RADIANCE_SRC}/abi ${RADIANCE_SRC}/libquant ${tile} ${compat})
@@ -47,8 +48,6 @@ set_target_properties(libr2d-bc PROPERTIES
   CXX_VISIBILITY_PRESET hidden HIP_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN ON)
 target_compile_definitions(libr2d-bc PRIVATE BC_PLUGIN_NAME="libr2d-bc" BC_PLUGIN_ARCH="gfx1030")
-# shim/bc_helper_config.cpp: the helper (r3_moe_worker) installs its settings through bc_r4d_configure_helper in
-# every plugin the plan names, and libr4d's own units here read them through bc_r4d_helper_config. The two functions are exported by the unit's visibility pragma.
 target_link_libraries(libr2d-bc PRIVATE ${RAD_HIP_RUNTIME})
 target_link_options(libr2d-bc PRIVATE "LINKER:--no-undefined")
 
@@ -57,7 +56,11 @@ include(CTest)
 if(BUILD_TESTING)
   get_filename_component(bc_llvm_bin "${CMAKE_HIP_COMPILER}" DIRECTORY)
   get_filename_component(bc_repo_root "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
-  add_custom_target(libr2d_bc_built_plugin_tests DEPENDS libr2d-bc)
+  add_executable(r2_w4_rows_contract_test EXCLUDE_FROM_ALL r2_w4_rows_test.cpp ${w4_contract})
+  target_compile_features(r2_w4_rows_contract_test PRIVATE cxx_std_17)
+  target_include_directories(r2_w4_rows_contract_test PRIVATE ${RADIANCE_SRC}/abi)
+  add_test(NAME r2_w4_rows_contract_test COMMAND r2_w4_rows_contract_test)
+  add_custom_target(libr2d_bc_built_plugin_tests DEPENDS libr2d-bc r2_w4_rows_contract_test)
   add_test(NAME libr2d_bc_built_plugin_tests
     COMMAND ${Python3_EXECUTABLE} -m tools.tests.release.run_libr2d_bc_built_plugin_tests test_libr2d_bc_built_schemas test_kernel_shadows test_kernel_lds_waits
     WORKING_DIRECTORY ${bc_repo_root})

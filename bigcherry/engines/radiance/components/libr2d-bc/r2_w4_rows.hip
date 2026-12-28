@@ -6,8 +6,8 @@
 
 #include "r2_w4_rows.h"
 
-#include "r2_w4_rows_contract.h"
-#include "r2_w4_gemv_launch.h"
+#include "../kernel-shared/w4/r2_w4_rows_contract.h"
+#include "../kernel-shared/w4/r2_w4_gemv_launch.h"
 #include "../kernel-shared/w4/moe_w4_decode.h"
 #include "../kernel-shared/w4/moe_w4_gemv_rows.h"
 #include "rad_row_macros.h"

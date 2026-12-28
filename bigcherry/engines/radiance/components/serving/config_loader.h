@@ -14,6 +14,8 @@
 
 namespace bc::serving {
 
+std::vector<std::filesystem::path> config_dirs(const std::vector<std::filesystem::path>& given);
+
 /* NAME.yaml in the first of the config sources (`given`, else BIGCHERRY_CONFIGS) that holds it; empty when none does. */
 std::filesystem::path config_yaml_for(const std::string& name, const std::vector<std::filesystem::path>& given);
 

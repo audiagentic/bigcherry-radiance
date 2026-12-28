@@ -3131,58 +3131,7 @@ TEST(the_cache_reports_the_context_it_is_holding) {
 
 /* ================================================================== the split lookup */
 
-/* --prefix-cache-early-publish on a model with recurrent state: a running prefill's entries are
- * indexed only up to a committed snapshot, so what a follower finds always resumes there. */
-TEST(early_publish_indexes_a_running_prefill_only_up_to_a_committed_snapshot) {
-    Fixture f;
-    CHECK_OK(f.build(/*with_linear=*/true, /*ckpt_slots=*/4));
-    const auto prompt = tok_run(9000, 320);     /* 20 blocks, still prefilling */
-    const std::vector<BlockHash> hs = chain_of(prompt);
-    CHECK_OK(f.kv.add_sequence(1));
-    CHECK_OK(f.kv.ensure(1, (int64_t)prompt.size()));
-    std::vector<const std::vector<int32_t>*> bt;
-    for (int32_t g : f.pc.cached_groups()) bt.push_back(&f.kv.block_table(1, g));
-    PrefixCache::Appended got;
-    /* computed to 128 with no snapshot there: nothing is indexed */
-    CHECK_EQ(f.pc.append_prompt(1, prompt.data(), (int64_t)prompt.size(), {}, bt, 0, 128, {}, 0, &got),
-             RAD_E_NOTFOUND);
-    CHECK_EQ(f.pc.size(), 0ll);
-    /* reserved is not saved: still nothing */
-    int32_t slot = -1;
-    CHECK_OK(f.pc.reserve_checkpoint(1, 128, hs[128 / 16 - 1], &slot));
-    CHECK_EQ(f.pc.append_prompt(1, prompt.data(), (int64_t)prompt.size(), {}, bt, 0, 128, {}, 0, &got),
-             RAD_E_NOTFOUND);
-    f.pc.commit_checkpoint(hs[128 / 16 - 1]);
-    CHECK_OK(f.pc.append_prompt(1, prompt.data(), (int64_t)prompt.size(), {}, bt, 0, 128, {}, 0, &got));
-    CHECK_EQ(got.indexed, 128ll);
-    CHECK_EQ(got.added, 8ll);
-    /* a follower with the same head resumes at the snapshot, before the publisher ends */
-    auto longer = prompt;
-    longer.push_back(1);
-    const CacheHit h = f.pc.lookup(longer, {});
-    CHECK_EQ(h.n_attn_tokens, 128);
-    CHECK_EQ(h.n_linear_tokens, 128);
-    CHECK_EQ(h.checkpoint_slot, slot);
-    /* the next snapshot at 192 extends it from where it ended, only once committed */
-    PrefixCache::Appended more;
-    CHECK_EQ(f.pc.append_prompt(1, prompt.data(), (int64_t)prompt.size(), {}, bt, 128, 192, got.tail,
-                                got.tail_gen, &more), RAD_E_NOTFOUND);
-    ckpt_at(f, 1, hs, 192);
-    CHECK_OK(f.pc.append_prompt(1, prompt.data(), (int64_t)prompt.size(), {}, bt, 128, 192, got.tail,
-                                got.tail_gen, &more));
-    CHECK_EQ(more.indexed, 192ll);
-    CHECK_EQ(more.added, 4ll);
-    CHECK_EQ(f.pc.stats().early_published, 12ll);
-    /* A mid-step reset leaves the handed checkpoint pinned, but it cannot be published again. */
-    f.pc.clear();
-    CHECK(f.kv.checkpoint_held(slot));
-    CHECK_EQ(f.pc.append_prompt(1, prompt.data(), (int64_t)prompt.size(), {}, bt, 0, 128, {}, 0, &got),
-             RAD_E_NOTFOUND);
-    CHECK_EQ(f.pc.size(), 0ll);
-    f.pc.begin_step();
-    CHECK(!f.kv.checkpoint_held(slot));
-    f.kv.free_sequence(1);
-}
+#include "tests/early_publish_mem_test.inc"
 
 TEST(split_lookup_reuses_attention_between_checkpoints) {
     Fixture f(/*with_linear=*/true, /*ckpt_slots=*/4);
@@ -5680,26 +5629,7 @@ struct TierFixture {
     }
 };
 
-/* BC_RSC26_HOST_TOKENS_MEM_TEST: restorable_from names each entry's block on the chain, which the engine turns
- * into the prompt token ranges a restore brought back. */
-TEST(restorable_from_names_each_entrys_block) {
-    TierFixture x;
-    CHECK_OK(x.build());
-    const auto prompt = tok_run(7600, 336);
-    publish(x.f, 1, prompt, 320);                   /* twenty 16-token blocks */
-    x.f.kv.free_sequence(1);
-    CHECK_EQ(copy_now(x.t).size(), 20u);
-    CHECK_EQ(x.f.pc.drop_clean(), 20);
-    std::vector<int64_t> at = { 99 };
-    CHECK_EQ(x.f.pc.restorable_from(prompt, {}, INT64_MAX, nullptr, &at).size(), 20u);
-    CHECK_EQ(at.size(), 20u);
-    for (size_t i = 0; i < at.size(); ++i) CHECK_EQ(at[i], (int64_t)i);
-    bool cut = false;
-    const size_t kept = x.f.pc.restorable_from(prompt, {}, 5, &cut, &at).size();
-    CHECK(cut);
-    CHECK_EQ(at.size(), kept);
-}
-
+#include "tests/host_tokens_mem_test.inc"
 TEST(dropping_a_clean_entry_gives_its_vram_back_and_keeps_it_restorable) {
     TierFixture x(false);
     const auto prompt = tok_run(7600, 336);
@@ -6873,26 +6803,6 @@ TEST(a_replicated_group_beside_a_zero_rank_keeps_the_windows_apart) {
 /* RADIANCE_DEBUG_TIER_VERIFY: a follower hashes the replicated bytes it would have written and
  * the leader compares them with its window. Alike, nothing is reported (seven followers at eight
  * ranks); differing, every entry, which the two-rank arm logs twenty times. */
-/* BC_RSC26_TIER_VERIFY_TESTS: --kv-tier-verify fails an entry whose host copy changed on any rank, and
- * only that entry; off, or a slot the sample skips, the transfer is as before. */
-TEST(kv_tier_verify_fails_an_entry_whose_host_copy_changed) {
-    for (int world : { 1, 2, 3 })
-        for (int rank = 0; rank < world; ++rank) {
-            TransferCase tc;
-            tc.world = world;
-            tc.verify = true;
-            tc.corrupt_rank = rank;
-            run_transfer(tc);
-        }
-    TransferCase tc;
-    tc.world = 2;
-    tc.verify = true;
-    tc.fragment = true;
-    tc.replicated = true;
-    tc.alike = true;
-    tc.corrupt_rank = 0;          /* the replicated window and rank 0's own sit before rank 1's */
-    run_transfer(tc);
-}
 /* BC_RSC61: where the copies go, and the same bytes there and back on the step's stream. */
 TEST(kv_tiers_copy_on_the_step_stream_only_beside_an_open_prefetch) {
     const std::vector<std::pair<bool, bool>> one{{true, true}};
@@ -6924,16 +6834,7 @@ TEST(kv_tiers_on_the_step_stream_move_the_same_bytes) {
     tc.corrupt_rank = 0;
     run_transfer(tc);
 }
-TEST(kv_tier_verify_passes_unchanged_entries_and_samples_by_slot) {
-    TransferCase tc;
-    tc.world = 2;
-    tc.verify = true;
-    run_transfer(tc);              /* every slot checked, nothing fails */
-    tc.verify_every = 16;
-    run_transfer(tc);              /* slots 0 and 16 */
-    tc.corrupt_rank = 1;
-    run_transfer(tc);              /* slot 5 is not sampled: nothing is caught */
-}
+#include "tests/tier_verify_mem_test.inc"
 TEST(tier_verify_catches_a_follower_whose_replicated_group_differs) {
     run_transfer({ 2, /*fragment=*/false, false, /*replicated=*/true, /*alike=*/true, /*verify=*/true });
     run_transfer({ 8, /*fragment=*/true, false, /*replicated=*/true, /*alike=*/true, /*verify=*/true });
@@ -9946,79 +9847,7 @@ TEST(sweep_dead_leaves_a_shared_prefix_and_a_live_sequence_alone) {
     CHECK_EQ(y.f.pc.size(), 19ll);
 }
 
-/* Prefix closure (RSC30): a snapshot a pass is reading or writing outlives the entry it sits on. Removing the entry
- * takes it out of lookup's reach at once; its slot goes back when the step ends, or after the save lands. */
-TEST(a_snapshot_in_use_outlives_its_removed_prefix_until_the_step_ends) {
-    for (const bool handed_out : { true, false }) {
-        TierFixture x;
-        CHECK_OK(x.build(/*with_linear=*/true, /*ckpt_slots=*/8));
-        x.f.pc.set_policy(std::make_unique<KeepAll>());
-        const auto a = tok_run(36000, 336);
-        publish_hybrid(x, 1, a, { 128 });
-        x.f.kv.free_sequence(1);
-        const std::vector<BlockHash> hs = chain_of(a);
-        const int64_t free0 = x.f.kv.free_checkpoint_slots();
-        int32_t slot = -1;
-        if (handed_out) {
-            ckpt_at(x.f, 1, hs, 256);
-            x.f.pc.begin_step();
-            CHECK_EQ(x.f.pc.lookup(a, {}).n_linear_tokens, 256);   /* handed to this step's pass */
-        } else {
-            CHECK_OK(x.f.pc.reserve_checkpoint(1, 256, hs[256 / 16 - 1], &slot));   /* its save is pending */
-        }
-        SessionRelease out;
-        CHECK_OK(x.f.pc.release_session(std::string(), 1, /*keep_tokens=*/144, &out));
-        CHECK_EQ(out.snapshots, 0ll);                  /* the one at 256 is in use */
-        CHECK(!x.f.pc.indexed(hs[15]));
-        CHECK_EQ(x.f.pc.lookup(a, {}).n_linear_tokens, 128);   /* out of reach already */
-        if (!handed_out) x.f.pc.commit_checkpoint(hs[15]);     /* the save lands after the removal */
-        CHECK_EQ(x.f.kv.free_checkpoint_slots(), free0 - 1);
-        x.f.pc.begin_step();
-        CHECK(x.f.pc.checkpoints(1) == (std::vector<int64_t>{ 128 }));
-        CHECK_EQ(x.f.kv.free_checkpoint_slots(), free0);
-        CHECK_EQ(x.f.pc.lookup(a, {}).n_linear_tokens, 128);
-    }
-}
-
-/* A snapshot in use when its prefix goes is dead: publishing the same key again before the step ends does not bring
- * it back, nor does its save landing after. clear() treats one in use the same way. */
-TEST(a_dead_snapshot_stays_dead_when_its_key_is_published_again) {
-    for (int how = 0; how < 3; ++how) {   /* 0 handed out, 1 save pending, 2 handed out and the cache cleared */
-        TierFixture x;
-        CHECK_OK(x.build(/*with_linear=*/true, /*ckpt_slots=*/8));
-        x.f.pc.set_policy(std::make_unique<KeepAll>());
-        const auto a = tok_run(37000, 336);
-        publish_hybrid(x, 1, a, { 128 });
-        x.f.kv.free_sequence(1);
-        const std::vector<BlockHash> hs = chain_of(a);
-        const int64_t free0 = x.f.kv.free_checkpoint_slots();
-        int32_t slot = -1;
-        if (how == 1) {
-            CHECK_OK(x.f.pc.reserve_checkpoint(1, 256, hs[256 / 16 - 1], &slot));
-        } else {
-            ckpt_at(x.f, 1, hs, 256);
-            x.f.pc.begin_step();
-            CHECK_EQ(x.f.pc.lookup(a, {}).n_linear_tokens, 256);
-        }
-        if (how == 2) {
-            x.f.pc.clear();
-        } else {
-            SessionRelease out;
-            CHECK_OK(x.f.pc.release_session(std::string(), 1, /*keep_tokens=*/144, &out));
-        }
-        CHECK(!x.f.pc.indexed(hs[15]));
-        publish(x.f, 2, a, 320);                       /* the same chain again, recomputed */
-        x.f.kv.free_sequence(2);
-        CHECK(x.f.pc.indexed(hs[15]));
-        if (how == 1) x.f.pc.commit_checkpoint(hs[15]);   /* the old save lands after */
-        CHECK(x.f.pc.lookup(a, {}).n_linear_tokens < 256);   /* not the dead state */
-        int32_t again = -1;
-        CHECK_EQ(x.f.pc.reserve_checkpoint(2, 256, hs[15], &again), RAD_E_FULL);   /* nor its slot, this step */
-        x.f.pc.begin_step();
-        CHECK_EQ(x.f.kv.free_checkpoint_slots(), free0 + (how == 2 ? 1 : 0));
-        CHECK(x.f.pc.lookup(a, {}).n_linear_tokens < 256);
-    }
-}
+#include "tests/snapshot_mem_test.inc"
 
 /* Intact hybrid conversations whose deepest snapshot sits below the tip have unusable
  * post-checkpoint tail blocks (admit_one clamps reuse to n_linear_tokens): reclaim unshared tail
@@ -10085,76 +9914,7 @@ TEST(sweep_dead_catches_interior_block_eviction) {
     CHECK_EQ(x.f.pc.sweep_dead(), 0);
 }
 
-/* The tiers give up a host-only entry and tell the cache, which removes it at settle(): until then nothing
- * past it is served, and afterwards its subtree and the host slots are gone. */
-TEST(a_dropped_host_entry_serves_nothing_past_it_and_settle_frees_its_subtree) {
-    TierFixture x;
-    CHECK_OK(x.build());
-    const auto a = tok_run(38700, 336);
-    publish(x.f, 1, a, 320);                           /* twenty 16-token blocks */
-    x.f.kv.free_sequence(1);
-    CHECK_EQ(copy_now(x.t).size(), 20u);
-    CHECK_EQ(x.f.pc.drop_clean(), 20);
-    CHECK_EQ(x.t.arena().used_slots(), 20);
-    CHECK_EQ((int64_t)x.f.pc.restorable_from(a, {}).size(), 20ll);
-
-    const BlockHash gone = chain_of(a)[7];
-    x.t.forget(gone);
-    x.f.pc.drop_offdevice(gone);
-
-    /* Before settle(): still indexed. A restore still lists what lies past the dropped entry, and even with all
-     * of it brought back the hit stops at the gap. */
-    CHECK_EQ(x.f.pc.size(), 20ll);
-    CHECK_EQ(x.f.pc.lookup(a, {}).n_attn_tokens, 0);
-    const std::vector<BlockHash> listed = x.f.pc.restorable_from(a, {});
-    CHECK_EQ((int64_t)listed.size(), 19ll);
-    for (const BlockHash& k : listed) {
-        TierJob j;
-        REQUIRE(x.t.plan_promote(k, &j));
-        int32_t b = -1;
-        CHECK_OK(x.f.kv.reserve_block(G_FULL, &b));
-        j.started = true;
-        j.blocks = { b };
-        x.t.report(j, true, rad_mono_ns());
-        CHECK_OK(x.f.pc.rebind(k, j.blocks));
-    }
-    CHECK_EQ(x.f.pc.lookup(a, {}).n_attn_tokens, 7 * 16);
-    const int64_t spare = x.f.kv.spare_tokens();
-
-    CHECK_EQ(x.f.pc.settle(), 13);
-    CHECK_EQ(x.f.pc.size(), 7ll);
-    CHECK(x.f.kv.spare_tokens() > spare);              /* the restored blocks past the gap went back */
-    CHECK_EQ(x.f.pc.lookup(a, {}).n_attn_tokens, 7 * 16);
-}
-
-/* An import (entries from another server) is prefix-closed: taken parents first whatever order they come in, none
- * without its parent, and removing the first takes the chain. */
-TEST(an_imported_chain_is_linked_and_goes_with_its_first_entry) {
-    TierFixture x;
-    CHECK_OK(x.build());
-    const auto a = tok_run(38800, 336);
-    const std::vector<BlockHash> hs = chain_of(a);
-    const std::vector<int64_t> at{ 3, 1, 0, 2, 5 };   /* out of order, and 5 has no parent */
-    std::vector<std::vector<int32_t>> blocks;
-    for (size_t i = 0; i < at.size(); ++i) {
-        std::vector<int32_t> ids;
-        for (const int32_t g : x.f.pc.entry_groups()) {
-            int32_t id = -1;
-            CHECK_OK(x.f.kv.reserve_block(g, &id));
-            ids.push_back(id);
-        }
-        blocks.push_back(ids);
-    }
-    CHECK_EQ(x.f.pc.import_entries(a, {}, at, blocks), 4ll);
-    CHECK_EQ(x.f.pc.size(), 4ll);
-    CHECK_EQ(x.f.pc.lookup(a, {}).n_attn_tokens, 4 * 16);
-    CHECK(!x.f.pc.indexed(hs[5]));
-
-    x.f.pc.drop_offdevice(hs[0]);
-    CHECK_EQ(x.f.pc.settle(), 4);
-    CHECK_EQ(x.f.pc.size(), 0ll);
-}
-
+#include "tests/prefix_closure_mem_test.inc"
 /* Intact tail reclamation respects shared prefixes (owners > 1), live sequences, held waiting
  * requests, and in-flight host-to-device promotions. */
 TEST(sweep_dead_intact_tail_respects_shared_live_held_and_promoting_blocks) {
@@ -10322,74 +10082,7 @@ TEST(a_restore_gives_up_other_clean_copies_to_bring_the_whole_chain_back) {
 
 /* With recurrent state the hit resumes at the deepest snapshot the restored prefix reaches; with
  * the whole chain back, that is the tip, not a snapshot down the retention ladder. */
-/* BC_RSC26_RESTORE_CAP: a host restore promotes only blocks a hit can use. On a hybrid model that is the blocks
- * before the deepest surviving snapshot; with none surviving nothing is promoted (the copy stays on the host). */
-static std::vector<int32_t> cap_prompt() { return tok_run(7700, 336); }   /* 21 published entries, 20 restorable */
-
-TEST(a_hybrid_restore_with_no_surviving_snapshot_promotes_nothing) {
-    TierFixture x(/*with_linear=*/true, /*ckpt_slots=*/32);
-    const auto prompt = cap_prompt();
-    publish_hybrid(x, 1, prompt, {});
-    x.f.kv.free_sequence(1);
-    CHECK_EQ(copy_now(x.t).size(), 21u);
-    CHECK_EQ(x.f.pc.drop_clean(), 21);
-    REQUIRE_EQ(x.f.pc.restorable_from(prompt, {}).size(), 20u);   /* the chain is on the host */
-    PCBinding<PrefixCache> b(&x.f.pc);
-    b.flush_fn = [&]() { return !copy_now(x.t).empty(); };
-    const int64_t promoted = x.t.stats().promoted;
-    CHECK_EQ(b.restore_plan(turn(3, prompt, {}), 0).size(), 0u);
-    CHECK_EQ(engine_restore(x, b, turn(3, prompt, {})), 0);
-    CHECK_EQ(x.t.stats().promoted, promoted);
-    CHECK_EQ(x.f.pc.restorable_from(prompt, {}).size(), 20u);     /* the host copy is kept */
-    CHECK_EQ(x.f.pc.lookup(prompt, {}).n_attn_tokens, 0);
-}
-
-TEST(a_hybrid_restore_stops_before_the_deepest_surviving_snapshot) {
-    TierFixture x(/*with_linear=*/true, /*ckpt_slots=*/32);
-    const auto prompt = cap_prompt();
-    publish_hybrid(x, 1, prompt, {128});
-    x.f.kv.free_sequence(1);
-    CHECK_EQ(copy_now(x.t).size(), 21u);
-    CHECK_EQ(x.f.pc.drop_clean(), 21);
-    REQUIRE_EQ(x.f.pc.restorable_from(prompt, {}).size(), 20u);
-    PCBinding<PrefixCache> b(&x.f.pc);
-    b.flush_fn = [&]() { return !copy_now(x.t).empty(); };
-    std::vector<int64_t> at;
-    const auto plan = b.restore_plan(turn(3, prompt, {}), 0, false, nullptr, &at);
-    CHECK_EQ(plan.size(), 8u);                                    /* entries 0..7, the 128 tokens the snapshot covers */
-    CHECK_EQ(at.size(), 8u);
-    CHECK_EQ(engine_restore(x, b, turn(3, prompt, {})), 8);
-    const CacheHit hit = x.f.pc.lookup(prompt, {});
-    CHECK_EQ(hit.n_linear_tokens, 128);
-    CHECK_EQ(x.f.pc.restorable_from(prompt, {}).size(), 12u);     /* the rest stays on the host */
-}
-
-TEST(a_hybrid_restore_with_its_tip_snapshot_still_restores_the_whole_chain) {
-    TierFixture x(/*with_linear=*/true, /*ckpt_slots=*/32);
-    const auto prompt = cap_prompt();
-    publish_hybrid(x, 1, prompt, {128, 320});
-    x.f.kv.free_sequence(1);
-    CHECK_EQ(copy_now(x.t).size(), 21u);
-    CHECK_EQ(x.f.pc.drop_clean(), 21);
-    PCBinding<PrefixCache> b(&x.f.pc);
-    b.flush_fn = [&]() { return !copy_now(x.t).empty(); };
-    CHECK_EQ(engine_restore(x, b, turn(3, prompt, {})), 20);
-    CHECK_EQ(x.f.pc.lookup(prompt, {}).n_linear_tokens, 320);
-}
-
-TEST(a_pure_attention_restore_is_not_capped) {
-    TierFixture x;
-    CHECK_OK(x.build());
-    const auto prompt = cap_prompt();
-    publish(x.f, 1, prompt, 320);
-    x.f.kv.free_sequence(1);
-    CHECK_EQ(copy_now(x.t).size(), 20u);
-    CHECK_EQ(x.f.pc.drop_clean(), 20);
-    PCBinding<PrefixCache> b(&x.f.pc);
-    b.flush_fn = [&]() { return !copy_now(x.t).empty(); };
-    CHECK_EQ(engine_restore(x, b, turn(3, prompt, {})), 20);
-}
-
+#include "tests/restore_cap_mem_test.inc"
 TEST(a_restored_hybrid_conversation_resumes_at_its_tip_snapshot) {
     TierFixture x(/*with_linear=*/true, /*ckpt_slots=*/32);
     x.f.pc.set_policy(std::make_unique<GeometricBackoff>(64));

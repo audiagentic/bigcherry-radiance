@@ -27,22 +27,22 @@ prefill header it includes) through the standalone shim `bc_gfx11_compat.h` + `b
 byte-identical to libr3's. The same rules still sit in libr3, which keeps serving the shipped configs until the cutover;
 `test_i8a8_unit_in_libr3d_bc.py` keeps the two copies equal.
 
-`quant_act_i8g_bc` and `had_quant_act_i8g_bc` (`quant_vit_rows.cpp`) serve libr4d's `r4d_quant_act_fp8` unit (`units/quant_act.hip`) unchanged through the shim (RCS29 S08e part 2). The vision tower's `attn_vit_h72_bf16_bc` and the IQ8R quantiser `had_quant_act_iq8r_bc` are gone (RUM32 D3-2): stock libr3d serves both, no slower.
+`quant_act_i8g_bc` and `had_quant_act_i8g_bc` (`vision/quant_vit_rows.cpp`) serve libr4d's `r4d_quant_act_fp8` unit through `had_quant_act_fp8.hip` with the gfx11 conversion header (RCS29 S08e part 2). The vision tower's `attn_vit_h72_bf16_bc` and the IQ8R quantiser `had_quant_act_iq8r_bc` are gone (RUM32 D3-2): stock libr3d serves both, no slower.
 
-`moe_gemm_iqr_bc` serves libr4d's `r4d_moe_iqr` unit unchanged (`moe_iqr_rows.cpp`, `moe_iqr.hip`). The unit calls
+`moe_gemm_iqr_bc` serves libr4d's `r4d_moe_iqr` unit unchanged (`moe/moe_iqr_rows.cpp`, `moe_iqr.hip`). The unit calls
 four run-map helpers that libr4d defines inside its MoE unit `r4d_moe.hip`, which is built here too (`units/moe.hip`).
 
-`moe_gemm_w4a8i8_bc` and `moe_gemm_i8a8_bc` (`moe_w4i8_rows.cpp`) are the int8-activation rows of that unit (dtype `w4nl64a8i8h` is what
+`moe_gemm_w4a8i8_bc` and `moe_gemm_i8a8_bc` (`moe/moe_w4i8_rows.cpp`) are the int8-activation rows of that unit (dtype `w4nl64a8i8h` is what
 Flash-Next's routed experts use). The unit is libr4d's text with libr3's rewrite (`native/r4d_moe.hip.rw`): the native E4M3 W4 form the gfx1100 MoE
-helper serves, chosen per launch from the helper or engine settings (`r3_moe_settings.h`), and the allocation extent of the activation tile in shared
+helper serves, chosen per launch from the worker defaults or engine snapshot (`r3_moe_settings.h`), and the allocation extent of the activation tile in shared
 memory, sized for halves (removing it makes Flash-Next's gate_up projections 1.8 to 2.5 percent slower, `docs/evidence/2026-12-07-rcs29-moe-w4i8-ab`).
-The form's helper functions are `shim/bc_moe_native.h`. `moe_gemm_w4a8_bc` and `gated_had_quant_fp8_bc` (`moe_helper_rows.cpp`) are the rows that helper
-selects (`docs/evidence/2026-12-08-rcs29-helper-rows`); the library exports its two form pins and configuration functions.
+The form's helper functions are `shim/bc_moe_native.h`. `moe_gemm_w4a8_bc` and `gated_had_quant_fp8_bc` (`moe/moe_helper_rows.cpp`) are the rows that helper
+selects (`docs/evidence/2026-12-08-rcs29-helper-rows`).
 `r4d_cfg_gemm` (libr4d defines it in the row table, not built here) is `r4d_cfg.cpp`. Exit: RUM42 steps 1 and 5.
 
-`had_quant_act_fp8_bc` (`wfmt_rows.cpp`) is the Hadamard-rotated E4M3 quantiser the gfx1100 MoE helper selects (libr4d's descriptor, unit `r4d_quant_act_fp8`; `docs/evidence/2026-12-08-rcs29-wfmt-rows`). The MXFP4 GEMM rows, `quant_act_fp8_bc` and `rmsnorm_had_quant_i8g_bc` left with the 27B q4bc, q6 and q6bc configurations (RUM42; restore point: tag `archive/rum42-27b-mxfp4-configs-20261213`).
+`had_quant_act_fp8_bc` (`moe/wfmt_rows.cpp`) is the Hadamard-rotated E4M3 quantiser the gfx1100 MoE helper selects (libr4d's descriptor, unit `r4d_quant_act_fp8`; `docs/evidence/2026-12-08-rcs29-wfmt-rows`). The MXFP4 GEMM rows, `quant_act_fp8_bc` and `rmsnorm_had_quant_i8g_bc` left with the 27B q4bc, q6 and q6bc configurations (RUM42; restore point: tag `archive/rum42-27b-mxfp4-configs-20261213`).
 
-The five `attn_prefill_h256_gqa6_*_bc` rows (`attn_prefill_rows.cpp`: E4M3, the opt-in qk8/pv8 forms and bf16) are the paged-prefill attention rows of libr4d's unit
+The five `attn_prefill_h256_gqa6_*_bc` rows (`attention/attn_prefill_rows.cpp`: E4M3, the opt-in qk8/pv8 forms and bf16) are the paged-prefill attention rows of libr4d's unit
 `r4d_attn_paged_h256_gqa6` (built in `units/attn.hip`). The unit is libr4d's text with rad0051's gfx11 native implementation
 (`BC_LIBR3_NATIVE`, `O_R3NATIVE`, both defined in `shim/bc_attn_native.h`, owner rad0051; the r3_-named helpers those headers call are
 `shim/bc_gfx11_attn.h`), plus the launch-site blocks of `native/r4d_attn_paged_h256_gqa6.hip.rw`: the native or the original instantiation is chosen
@@ -52,7 +52,12 @@ the choice is inside the static `prefill_launch` template, which also owns the g
 
 ## Detail
 
-Upstream `libhalo/halo_fp8_layout.cpp` (the `halo_rad_*_i8_block` hooks) is included unchanged by `layout.cpp`.
+Each family has a `units.cmake` file in `dense/`, `residual/`, `attention/`, `kv/`, `vision/` or `moe/`.
+The parent keeps one plugin and controls registration order. The [MoE unit](moe/README.md) groups
+`moe_bf16_rows.cpp`, `moe_helper_rows.cpp`, `moe_iqr_rows.cpp`, `moe_w4i8_rows.cpp`,
+`wfmt_rows.cpp` and `moe_i8_tile_layout.cpp`.
+
+Upstream `libhalo/halo_fp8_layout.cpp` (the `halo_rad_*_i8_block` hooks) is compiled directly, as are the libr3d and libr4d shapes, libr4d FP8 layout and fusion hooks. The keyed allocation unit uses default visibility so the core can call `rad_plugin_freed`. The version script limits exports to the plugin ABI.
 
 ## Remaining qualification (requires gfx1100)
 
@@ -62,7 +67,7 @@ the engine reference across representative N/K, split_n and TP ranks;
 then validate cold/warm latency, throughput and mixed decode/prefill.
 Until then this row must not be reported as engine-qualified.
 
-The seven rows of `attn_decode_rows.cpp` retain gqa-6 page-16 prefill/decode, gqa-6 and gqa-4 E4M3 decode, gqa-6 and gqa-4 bf16 decode and windowed gqa-8 int8 decode. The shared scratch dispatcher still references all four geometry units, so their wrappers remain linked.
+The seven rows of `attention/attn_decode_rows.cpp` retain gqa-6 page-16 prefill/decode, gqa-6 and gqa-4 E4M3 decode, gqa-6 and gqa-4 bf16 decode and windowed gqa-8 int8 decode. The shared scratch dispatcher still references all four geometry units, so their wrappers remain linked.
 
 RUM32 D3-2b retires the rows no shipped graph or helper reaches; see `docs/design/radiance-libr3-row-disposition.md` for the exact list and restore point.
 
@@ -71,7 +76,7 @@ RUM32 D3-2b retires the rows no shipped graph or helper reaches; see `docs/desig
 `moe_gemm_w4a8_gemv_bc` (`w4_gemv_row.hip`) is the owned W4NL64 Gemv row for gfx1100, selected ahead of `moe_gemm_w4a8_bc` (priority one above). Inside the card's measured
 band of M (`kernel-shared/w4/w4_gemv_bands.h`, derived from the recorded harness table `gfx1100.table` by `tools/lab/radiance/w4_gemv_bands.py`: GU and DN M 1-32, where the Gemv
 beat the stock row, which is 3.7-6.5x slower at M <= 24) it runs the streaming Gemv kernel of `kernel-shared/w4/moe_w4_gemv_rows.h`; every other M, class or operand form launches
-`moe_gemm_w4a8_bc`. The launch is shared with libr2d-bc and libr4d-bc (`libr2d-bc/r2_w4_gemv_launch.h`).
+`moe_gemm_w4a8_bc`. The launch is shared with libr2d-bc and libr4d-bc (`kernel-shared/w4/r2_w4_gemv_launch.h`).
 The row declares no ceiling on M, on purpose: the remote-MoE helper selects its `moe_gemm_q` row once, at its row capacity, and launches it at
 every row count, so the band is chosen inside `launch` (the same in libr4d-bc).
 

@@ -50,8 +50,12 @@ std::string digest_of(Json doc) {
 
 int main() {
     try {
-        const Json current = Json::parse(load(fs::path(BC_CONTRACT_V2_DOCS_DIR) / "example.flashnext-4gpu.json"));
-        // the form before S3c
+        Json current = Json::parse(load(fs::path(BC_CONTRACT_V2_DOCS_DIR) / "example.flashnext-4gpu.json"));
+        // Engine switches have similar names but remain part of the public contract.
+        current["spec"]["processes"]["engine"]["kernels"] =
+            {{"moe_native", false}, {"moe_fp16", true}, {"moe_ahalf", false}};
+        current["provenance"]["/spec/processes/engine/kernels"] = current["provenance"]["/spec/handoff/telemetry"];
+        current["metadata"]["content_digest"] = digest_of(current);
         Json legacy = current;
         legacy["spec"]["handoff"]["transport"]["gemv_large_rows"] = 32;
         legacy["spec"]["processes"]["helper_common"]["gemv"] = {{"mode", 1}, {"w4h2", true}};
@@ -59,6 +63,14 @@ int main() {
         legacy["spec"]["processes"]["helper_common"]["kernels"]["lane_quant"] = true;
         legacy["provenance"]["/spec/handoff/transport/gemv_large_rows"] = {
             {"class", "derived"}, {"confidence", "estimate"}, {"inputs", Json::array()}, {"origin", "calibration"}};
+        for (const char* leaf : {"native", "fp16", "ahalf"}) {
+            legacy["spec"]["processes"]["helper_common"]["kernels"][leaf] = true;
+            legacy["provenance"][std::string("/spec/processes/helper_common/kernels/") + leaf] =
+                legacy["provenance"]["/spec/handoff/transport/gemv_large_rows"];
+        }
+        legacy["spec"]["experiment"]["diagnostics"]["gemv"]["probe_mode"] = 1;
+        legacy["provenance"]["/spec/experiment/diagnostics/gemv/probe_mode"] =
+            legacy["provenance"]["/spec/handoff/transport/gemv_large_rows"];
         legacy["spec"]["plan"]["engine_memory"]["cache_key"] = std::string(64, 'a');   // what the old settings made of it
         legacy["metadata"]["content_digest"] = digest_of(legacy);
         const std::string legacy_text = legacy.dump(2) + "\n";

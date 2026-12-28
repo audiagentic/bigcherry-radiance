@@ -1,6 +1,6 @@
 // libr4d's all-reduce launch tunables (RCS29 collectives): tAr, the wide launch's axes, and tArLane, the narrow launch beside compute, with the values arrays they name, as libr4d
 // declares them (r4d_rows.cpp), verbatim but for NELEM spelled out. Each translation unit that includes this header has its own copy (internal linkage). The launchers
-// read the chosen point through r4d_cfg_ar (r4d_cfg.cpp). tools/tests/release/test_collective_rows_in_libr3d_bc.py compares both tables (key, values, default, doc, count)
+// read the chosen point through r4d_cfg_ar (config.cpp). tools/tests/release/test_collective_rows_in_libexchange.py compares both tables (key, values, default, doc, count)
 // with libr4d's.
 #pragma once
 #include <cstdint>

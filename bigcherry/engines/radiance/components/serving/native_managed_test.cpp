@@ -195,6 +195,27 @@ int main() {
             check(bc_serving_managed_bind(&serving) == 0 && serving.models[0].cfg.n_spec == 3 && !serving.models[0].cfg.kld(),
                   "a serving start changed the authored speculative depth");
         }
+        {   // A config without server.kernels takes the admitted list; a stated list is the engine's own.
+            bc::serving::EngineAdmission listed = admission();
+            listed.kernels = {"libexchange_gfx11", "libr3d-bc", "libref"};
+            check(take(listed) == 0, "an admission with a kernel list was refused");
+            rad::fleet::FleetConfig unstated = fleet();
+            check(bc_serving_managed_bind(&unstated) == 0 && unstated.models[0].cfg.kernel_hierarchy == listed.kernels &&
+                      unstated.models[0].cfg.given.count("--kernels") == 1,
+                  "the admitted kernel list was not bound");
+            check(take(listed) == 0, "the second admission was refused");
+            rad::fleet::FleetConfig empty = fleet();
+            empty.models[0].cfg.given["--kernels"] = "yaml";
+            check(bc_serving_managed_bind(&empty) == 0 && empty.models[0].cfg.kernel_hierarchy == listed.kernels,
+                  "an empty stated list did not take the admitted one");
+            check(take(listed) == 0, "the third admission was refused");
+            rad::fleet::FleetConfig stated = fleet(2);
+            stated.models[0].cfg.kernel_hierarchy = {"libexchange", "libother"};
+            stated.models[0].cfg.given["--kernels"] = "yaml";
+            check(bc_serving_managed_bind(&stated) == 0 &&
+                      stated.models[0].cfg.kernel_hierarchy == std::vector<std::string>({"libexchange", "libother"}),
+                  "a stated kernel list was replaced");
+        }
         check(bc_serving_managed_engine_exited() == false, "engine exit flagged early");
         bc_serving_managed_note_engine_exit();
         check(bc_serving_managed_engine_exited(), "engine exit not recorded");

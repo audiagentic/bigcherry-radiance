@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 usage() {
-    echo "Usage: $0 --rocm DIR --out DIR [--targets gfx1201]" >&2
+    echo "Usage: $0 --rocm DIR --out DIR [--targets LIST]   (a semicolon list; default: all, see below)" >&2
+    echo "Default targets: gfx1201" >&2
     exit 2
 }
 bc=$(cd -- "$(dirname -- "$0")" && pwd -P)
 src=$(dirname -- "$bc")
 rocm=
 out=
-targets=gfx1201
+targets='gfx1201'
 while (($#)); do
     [[ -n ${2:-} ]] || usage
     case "$1" in
@@ -28,8 +29,12 @@ export PATH="$rocm/bin:$PATH"
 prefix="$out/prefix"
 
 stage() {
-    local dir=$1 rel=$2 file
+    local dir=$1 rel=$2 keep=${3:-} file
     local -a found=()
+    if [[ -n $keep && -f "$out/$home/$rel" ]]; then
+        echo "Keeping the engine build's $rel"
+        return
+    fi
     for file in "$dir/$home/$rel" "$dir/$rel"; do
         if [[ -f "$file" ]]; then found+=("$file"); fi
     done
@@ -102,6 +107,14 @@ options=("-DCMAKE_PREFIX_PATH=$prefix"
 cmake -S "$bc/"engines/radiance/components/libr3d-bc -B "$dir" "${common[@]}" "${options[@]}"
 cmake --build "$dir"
 stage "$dir" kernels/libr3d-bc.so
+dir="$out/components/"libexchange
+options=("-DCMAKE_PREFIX_PATH=$prefix"
+    -DRADIANCE_SRC="$src"
+)
+cmake -S "$bc/"engines/radiance/components/libexchange -B "$dir" "${common[@]}" "${options[@]}"
+cmake --build "$dir"
+stage "$dir" kernels/libexchange.so
+stage "$dir" kernels/libexchange_gfx11.so
 dir="$out/components/"libr3d
 options=("-DCMAKE_PREFIX_PATH=$prefix"
     -DRADIANCE_SRC="$src"

@@ -8,7 +8,7 @@
 
 #include <hip/hip_runtime.h>
 
-#include "../kernel-shared/w4/moe_w4_gemv_rows.h"
+#include "moe_w4_gemv_rows.h"
 #include "r2_w4_rows_contract.h"
 
 namespace r2_w4 {

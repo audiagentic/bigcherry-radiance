@@ -11,7 +11,7 @@
 #pragma once
 
 #include "rad_abi.h"  // RadParam, RadArgs, RadTensor, the RAD_* status codes
-#include "../kernel-shared/w4/w4_gemv_bands.h"
+#include "w4_gemv_bands.h"
 
 namespace r2_w4 {
 

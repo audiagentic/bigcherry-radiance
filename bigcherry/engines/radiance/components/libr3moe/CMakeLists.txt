@@ -38,9 +38,9 @@ if(BUILD_TESTING)
   add_test(NAME r3_moe_mailbox_lifetime_test COMMAND r3_moe_mailbox_lifetime_test)
   set_tests_properties(r3_moe_mailbox_lifetime_test PROPERTIES LABELS component-libr3moe)
   # The explicit factory bind against both real libraries, through the engine's own generation code (rad0002). Host-only.
-  if(EXISTS "${RADIANCE_SRC}/core/place/bc_moe_remote.cpp")
+  if(bc_remote_calls)
     add_executable(r3_moe_factory_bind_test EXCLUDE_FROM_ALL
-      ${CMAKE_CURRENT_LIST_DIR}/moe_factory_bind_test.cpp ${RADIANCE_SRC}/core/place/bc_moe_remote.cpp)
+      ${CMAKE_CURRENT_LIST_DIR}/moe_factory_bind_test.cpp "${bc_remote_dir}/core/place/bc_moe_remote.cpp")
     target_include_directories(r3_moe_factory_bind_test PRIVATE ${RADIANCE_SRC}/abi
       ${CMAKE_CURRENT_LIST_DIR}/../kernel-shared/mailbox)
     target_link_libraries(r3_moe_factory_bind_test PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)

@@ -1,7 +1,7 @@
-# bc-radiance-2.13.0-r6
+# BigCherry's build of Radiance: bc-radiance-2.13.0-r7
 
 BigCherry generates this branch from Radiance v2.13.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/1e7c2418dc93fddbd9e0ca5c4eb4ecb450960ca1).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/c693c30835231c31a4f687c2bfe8a07bd09d3a39).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -15,18 +15,21 @@ export RADIANCE_HOME="$(realpath ../build/radiance_home)"
 ```
 
 The engine is in ../build/bin and bc-serve is in $RADIANCE_HOME/bin.
-Use CMAKE_BUILD_PARALLEL_LEVEL to limit parallel compilation. The optional
---targets argument sets the upstream GPU targets. Each component builds
-for the devices specified in its own declaration.
+Use CMAKE_BUILD_PARALLEL_LEVEL to limit parallel compilation. The build covers
+these GPU targets: `gfx1201`. `--targets` takes a shorter semicolon
+list and compiles much faster. Each BigCherry kernel library builds for the
+cards in its own declaration, whatever the list says. BigCherry's own release
+bundle and its tests cover gfx1201, gfx1100 and gfx1030; the other targets are
+upstream's kernels, compiled here and not tested by BigCherry.
 
 [What each feature does and how to turn it on](docs/BIGCHERRY_FEATURES.md)
 
-[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2130.6.0)
+[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2130.7.0)
 
 Supply your own configurations and heat files. The serving integration tests
 use fixtures from the BigCherry checkout. Build here with BUILD_TESTING=OFF.
 
-bigcherryrad-90b9e75e3afaa3d22a47cc79ec207e88.tar.gz SHA-256: 994d12ba692133c6cb22f2522e614dcfb58181c0dd5a588439c2b8cce41c8d8e
+bigcherryrad-2bac430f6bc6ee7dfba1828727af4eda.tar.gz SHA-256: 2287c5170799d24afa6188f3a1e1997939e53d741bce250798d6b47da8eee026
 
 ## Licensing
 
@@ -76,6 +79,7 @@ Third-party code retains the licences listed here.
 - `core/engine_load.cpp`
 - `core/engine_priv.h`
 - `core/engine_server.cpp`
+- `core/fleet/config.cpp`
 - `core/fleet/fleet.cpp`
 - `core/format/table_copy.cpp`
 - `core/kvstream/bringup.cpp`
@@ -108,6 +112,8 @@ Third-party code retains the licences listed here.
 - `core/runtime/xprefetch.cpp`
 - `core/runtime/xprefetch.h`
 - `core/sched/batch.cpp`
+- `core/sched/geometry.cpp`
+- `core/sched/geometry.h`
 - `core/sched/mem_iface.h`
 - `core/sched/metrics_common.h`
 - `core/sched/scheduler.cpp`
@@ -153,6 +159,7 @@ Third-party code retains the licences listed here.
 - `tests/arch_test.cpp`
 - `tests/build_test.cpp`
 - `tests/config_test.cpp`
+- `tests/fleet_config_test.cpp`
 - `tests/front_test.cpp`
 - `tests/mem_test.cpp`
 - `tests/museglimmer_test.cpp`
@@ -163,15 +170,10 @@ Third-party code retains the licences listed here.
 
 ## Files added by the patches
 
-- `abi/bc_moe_remote.h`
-- `arch/common/bc_moe_remote_block.h`
 - `arch/museglimmer/rad_museglimmer_pipeline.h`
 - `core/bc_plan_memory.cpp`
 - `core/bc_plan_memory.h`
 - `core/mem/packed_kv.h`
-- `core/place/bc_moe_remote.cpp`
-- `core/place/bc_moe_remote_engine.h`
-- `core/place/bc_moe_remote_place.h`
 - `core/plugin/bc_rank_devices.cpp`
 - `core/plugin/bc_rank_devices.h`
 - `core/plugin/bc_rank_engine.cpp`

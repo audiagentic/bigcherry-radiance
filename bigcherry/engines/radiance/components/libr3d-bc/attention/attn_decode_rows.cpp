@@ -1,6 +1,6 @@
-// The remaining attention rows of the units libr3d-bc already builds from libr4d (RCS29 S08c): the gqa-6 page-16 prefill and decode rows (bf16 queries over f8 and i8
-// caches), the gqa-6 / gqa-4 / gqa-2 / windowed gqa-2 and gqa-8 split-KV decode, tree-decode and query-row rows. Their launchers are defined by units/attn.hip
-// (libr4d's r4d_attn_paged_h256_gqa6.hip, S08a), so this adds no compile unit and no rewrite. Descriptors are libr4d's, field for field, after macro expansion
+// H256 GQA6 packed page-16 prefill and decode, plus H128 GQA4 FP8 decode.
+// The private r4d_attn_paged_h256_gqa6 unit omits launchers for four unregistered geometries.
+// Except for the native H256 GQA6 decode launch and scratch, descriptors match libr4d after macro expansion
 // (strings, constraints, priority, tunable, launch, scratch, operand shape, capabilities); tAttnSplit is the shared table of attn_tunables.h. Concurrent 1 is libr4d's answer
 // (no stateful prefix matches); chain 2 for the rows libr4d's kChained and the KV registry's BC_KV_CHAIN (bc_kv_rows.h) name, 0 otherwise.
 // tools/tests/release/test_attn_decode_rows_in_libr3d_bc.py compares this table and the answers with libr4d's, field by field.
@@ -8,6 +8,9 @@
 #include "rad_abi.h"
 #include "r4d_plugin.h"
 #include "attn_tunables.h"
+
+extern "C" int64_t bc_packed_decode_g6_scratch(const RadArgs*);
+extern "C" int bc_packed_decode_g6(const RadArgs*, RadStream);
 
 namespace {
 
@@ -39,7 +42,7 @@ const RadKernelInfo kRows[] = {
      "H256/GQA6/page16",
      "bf16_i8",
      RAD_DOMAIN_DEVICE, R4D_PRIO_ATTN_DECODE, k_attn_decode_h256_gqa6_b16i8, (int)(sizeof(k_attn_decode_h256_gqa6_b16i8) / sizeof(k_attn_decode_h256_gqa6_b16i8[0])), tAttnSplit, (int)(sizeof(tAttnSplit) / sizeof((tAttnSplit)[0])), nullptr, nullptr, nullptr,
-     r4d_rad_attn_decode_h256_gqa6_page16_b16i8, r4d_rad_attn_decode_h256_gqa6_page16_b16i8_scratch, nullptr, nullptr, r4d_shape_attn_paged, nullptr, nullptr, 0},
+     bc_packed_decode_g6, bc_packed_decode_g6_scratch, nullptr, nullptr, r4d_shape_attn_paged, nullptr, nullptr, 0},
     {"attn_decode_h128_gqa4_fp8kv_bc", "attn_paged", "attn",
      "Native E4M3 windowed split-KV for the Qwen35 DFlash2 drafter",
      "H128/GQA4/page16, query length <= 16, window optional",

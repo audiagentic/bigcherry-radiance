@@ -1,6 +1,7 @@
 /* bc_serving_managed_bind.cpp -- bc_serving_managed_bind (RSC02, rad0070): the part of the managed native entry that
  * reads and writes the engine's parsed Config, so it is built into rad_core only with the patch that calls it. */
 #include "bc_serving_managed.h"
+#include "managed_kernels.h"
 
 #include "engine_admission.h"
 
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -55,6 +57,16 @@ int bc_serving_managed_bind(rad::fleet::FleetConfig* fleet) {
         return refuse("memory.card-headroom-mib is not honoured by a single-model managed start on this runtime; remove it");
     rad::fleet::ModelEntry& model = fleet->models.front();
     rad::Config& cfg = model.cfg;
+    // The same test as the inspector's: a list not given, or given empty, is not stated.
+    if ((cfg.given.find("--kernels") == cfg.given.end() || cfg.kernel_hierarchy.empty()) && !a.kernels.empty()) {
+        cfg.kernel_hierarchy = a.kernels;
+        cfg.given.insert_or_assign("--kernels", "engine admission: archs.yaml engine-plugins");
+        std::string list;
+        for (const std::string& kernel : a.kernels) list += (list.empty() ? "" : ",") + kernel;
+        std::fprintf(stderr, "bc-serve: no server.kernels in the config; using %s\n", list.c_str());
+    } else {
+        cfg.kernel_hierarchy = bc::serving::managed_kernels(cfg.tp, cfg.kernel_hierarchy);
+    }
     if (cfg.proceed_incompatible) return refuse("managed native fleet YAML cannot waive engine capability checks");
     if (!a.quality && (cfg.kld() || cfg.calib() || cfg.diagnose_mode() || cfg.debug_graph))
         return refuse("the file selects an offline or debug mode; a managed start serves");

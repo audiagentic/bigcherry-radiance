@@ -16,6 +16,16 @@ policies that construct them.
 Patches `rad0082` and `rad0083` keep only the edits inside upstream's own
 functions and declarations, and the two are composed together.
 
+The scheduler declares its next-step queries in `core/sched/scheduler.h`.
+[engine/scheduler_bc.cpp](engine/scheduler_bc.cpp) implements them in
+`rad_core`, using the same lock and request state as the scheduler.
+The build tracks this file in `engine.toml`.
+
+The scheduler and memory tests include 20 cache cases from [tests/](tests).
+Those files use the fixtures of the including translation unit. Register new
+includes in `engine.toml` so a test change invalidates the cached build.
+The optional `tier-offload` experiment adds its histogram case separately.
+
 Use the [feature report](../../../../docs/guides/RADIANCE_EXTENSIONS.md#trace-a-feature-from-implementation-to-run)
 to distinguish cache encoding, host capacity and prefix reuse. Test
 eviction, cancellation and correct resume with fixed model and placement.

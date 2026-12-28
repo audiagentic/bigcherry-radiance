@@ -199,7 +199,7 @@ inline NativeSessionPlan native_session_inputs(const fs::path& host, const fs::p
         if (end == std::string::npos) break;
         begin = end + 1;
     }
-    std::reverse(kernels.begin(), kernels.end());
+    std::reverse(kernels.begin() + 2, kernels.end());  // Keep both exchange providers first.
     const Json settings = {{"max_batched_tokens", 384}, {"checkpoint_interval", 1536}, {"kv_dtype", "bf16"},
                            {"ngram_placement", resolved.values.at("engine").at("ngram_placement")},
                            {"speculative_tokens", 2}, {"rope_scaling", "yarn:4"}, {"prefix_resume", "exact"},

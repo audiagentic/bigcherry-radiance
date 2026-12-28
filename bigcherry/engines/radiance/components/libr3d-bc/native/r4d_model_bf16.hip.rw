@@ -1,0 +1,27 @@
+# GLM11: use the gfx1100 E4M3 packer with the original clamp, word and byte order.
+@@ find 1
+#include "r4d.h"
+@@ replace
+#include "r4d.h"
+#include "gfx1100/e4m3.h"
+@@ end
+@@ find 2
+__builtin_amdgcn_cvt_pk_fp8_f32(fminf(fmaxf(kf[0], -448.0f), 448.0f),
+@@ replace
+bcg_cvt_pk_fp8_f32(fminf(fmaxf(kf[0], -448.0f), 448.0f),
+@@ end
+@@ find 2
+__builtin_amdgcn_cvt_pk_fp8_f32(fminf(fmaxf(kf[2], -448.0f), 448.0f),
+@@ replace
+bcg_cvt_pk_fp8_f32(fminf(fmaxf(kf[2], -448.0f), 448.0f),
+@@ end
+@@ find 2
+__builtin_amdgcn_cvt_pk_fp8_f32(fminf(fmaxf(vf[0], -448.0f), 448.0f),
+@@ replace
+bcg_cvt_pk_fp8_f32(fminf(fmaxf(vf[0], -448.0f), 448.0f),
+@@ end
+@@ find 2
+__builtin_amdgcn_cvt_pk_fp8_f32(fminf(fmaxf(vf[2], -448.0f), 448.0f),
+@@ replace
+bcg_cvt_pk_fp8_f32(fminf(fmaxf(vf[2], -448.0f), 448.0f),
+@@ end

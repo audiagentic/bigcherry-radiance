@@ -47,6 +47,37 @@ static void stated_amount_sizes_every_pool() {
     require(pools[0].vram_kv_mib == 500, "an amount that does not fit grows nothing");
 }
 
+static void lowered_to_what_fits() {
+    using namespace bc::context;
+    require(fit_length(1000, 0).why.empty() && fit_length(0, 10).why.empty(), "nothing to compare");
+    require(fit_length(1000, 1000).why.empty() && fit_length(999, 1000).tokens == 999, "it fits");
+    const Fitted len = fit_length(1000, 999);
+    require(len.tokens == 999 && !len.refuse && len.why.find("1000") != std::string::npos &&
+            len.why.find("999") != std::string::npos, "one session gets the whole cache, both numbers named");
+
+    require(fit_pool(5000, 0, 16).why.empty() && fit_pool(5000, 0, 16).tokens == 0, "not stated stays not stated");
+    require(fit_pool(0, 4000, 16).tokens == 4000 && fit_pool(0, 4000, 16).why.empty(), "no paged group bounds nothing");
+    require(fit_pool(4000, 4000, 16).why.empty(), "exact fit");
+    require(fit_pool(3999, 4000, 16).tokens == 3984, "one token short: whole blocks");
+    require(fit_pool(3000, 900000000, 16).tokens == 2992, "far too large");
+    const Fitted none = fit_pool(15, 4000, 16);
+    require(none.refuse && none.why.find("less than one block") != std::string::npos, "not one block fits");
+
+    /* Uneven ranks with different block sizes: the least rank decides, the others come down to the same count. */
+    Probe cheap{100}, dear{50};
+    cheap.groups = {Plan{16}, Plan{24}};
+    const std::vector<const Probe*> probes{&cheap, &dear};
+    require(block_tokens(probes) == 48, "a block every group holds a whole number of");
+    std::vector<Pool> pools{{1000}, {600}};
+    const Fitted cache = fit_pool(pool_tokens(probes, pools, -1), 50000, block_tokens(probes));
+    require(cache.tokens > 0 && cache.tokens % 48 == 0 && cache.tokens <= 600 * 50 + 2, "the least rank decides");
+    cap_pools(probes, pools, cache.tokens);
+    require(pools[1].vram_kv_mib <= 600 && pools[0].vram_kv_mib < 1000, "the rank with room gives it back");
+    require(fit_length(100000, cache.tokens).tokens == cache.tokens, "a stated length ends at the cache");
+    require(limit({100000, "model"}, pool_tokens(probes, pools, -1), cache.tokens).tokens == cache.tokens,
+            "and so does a derived one");
+}
+
 int main() {
     stated_amount_sizes_every_pool();
     using namespace bc::context;
@@ -70,12 +101,7 @@ int main() {
     require(is(limit(yarn, 0, 0), 4000, "YaRN"), "no paged group bounds nothing");
     require(is(limit(yarn, 3100, 3000), 3000, "cache"), "the stated amount lowers a derived length");
 
-    require(refuse_stated_length(1000, 0).empty() && refuse_stated_length(0, 10).empty(), "nothing to compare");
-    require(refuse_stated_length(1000, 1000).empty(), "equal is served");
-    require(refuse_stated_length(1000, 999).find("999") != std::string::npos &&
-            refuse_stated_length(1000, 999).find("1000") != std::string::npos, "both numbers are named");
-    require(refuse_pool(5000, 4000).empty() && refuse_pool(100, 0).empty(), "it fits or nothing is stated");
-    require(refuse_pool(3000, 4000).find("holds 3000") != std::string::npos, "how many fit is named");
+    lowered_to_what_fits();
     std::puts("context_limit_test: ok");
     return 0;
 }

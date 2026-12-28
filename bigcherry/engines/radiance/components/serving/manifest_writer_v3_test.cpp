@@ -175,7 +175,7 @@ int main(int argc, char** argv) {
         options.sets = {"memory.host_pool_mib=9216",
                         "engine.model=" + Json(model.string()).dump(),
                         "engine.radiance_home=" + Json(runtime_home.string()).dump()};
-        sv::fixture::use(options, "flashnext-r9700");   // test_config_fixture.h: the preset named after the shipped YAML
+        sv::fixture::use(options, "flashnext-r9700");
         sv::ManifestInputs inputs;
         inputs.resolved = sv::resolve(options, facts);
         inputs.profile = "production";

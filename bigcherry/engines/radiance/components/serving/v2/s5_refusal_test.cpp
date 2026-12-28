@@ -68,6 +68,24 @@ int main() {
         assert(v2::measurement_pool(1, claimable, claimable, 0, MiB, floor, 1).pool_mib == 1);
         assert(v2::measurement_pool(1, claimable, 0, 0, MiB, floor, INT64_MAX).pool_mib == 1);
     }
+    {
+        // RSC55 5c, one card: a session of 3.70 GiB that does not fit beside the experts. Before, the pool stayed and
+        // the refit refused the floor; now what is left after a minimal floor is set aside and the pool takes the rest.
+        constexpr int64_t claimable = 7200 * MiB, statics = 3451 * MiB, stage = 776 * MiB, one = 3789 * MiB,
+                          floor = 6359 * MiB, unit = 3 * MiB;
+        const auto fit = [&](int64_t bytes) {
+            return v2::refit_serving_pools(claimable, statics, bytes, stage, bytes, one, one, one, 0);
+        };
+        assert(!fit(floor));
+        const auto trial = v2::measurement_pool(7208, claimable, statics, stage, one, floor, unit);
+        assert(trial.pool_mib > 7208 && trial.floor_bytes >= 2 * unit && fit(trial.floor_bytes));
+        assert(trial.floor_bytes + (trial.pool_mib - 7208) * MiB == floor + 2 * unit);
+        // a session that leaves 3 MiB, less than the minimal floor, is kept whole as it was: 3 MiB hold 2 of floor
+        const auto tight = v2::measurement_pool(7208, statics + stage + one + 3 * MiB, statics, stage, one, floor, unit);
+        assert(tight.floor_bytes == 2 * MiB && tight.pool_mib == 7208 + (floor - 2 * MiB + 2 * unit) / MiB);
+        // the weights and the minimal floor alone do not fit: nothing is set aside and the pool stays
+        assert(v2::measurement_pool(7208, statics + stage + 2 * unit, statics, stage, one, floor, unit).pool_mib == 7208);
+    }
     v2::EnginePlan expected{};
     expected.vram.statics = 4 * MiB;
     expected.vram.experts = 7 * MiB;

@@ -53,9 +53,8 @@ HelperSettings populated() {
     s.small_lanes = {3, 6};
     s.moe_form = 3;
     s.vecio = false; s.sparse_act = false;
-    s.native = false; s.fp16 = false; s.ahalf = false;
     s.capture = "/c"; s.poison = "one"; s.test_stop_at = "stop";
-    s.capture_every = 5; s.capture_max = 6; s.trace = 7; s.moe_probe = 8;
+    s.capture_every = 5; s.capture_max = 6; s.trace = 7;
     s.sweep_fast = true;
     assert(s.live_policy);   // from the example
     s.live_calibration = bc::serving::v2::LiveCalibration{3, 500, 9000};
@@ -81,7 +80,7 @@ void wire_tests() {
     const HelperSettings s = populated();
     // The size is a tripwire: a member added to HelperSettings changes it, and this test then asks for the wire
     // (helper_settings_to_json / helper_settings_from_json) and for populated() above to learn the new member.
-    static_assert(sizeof(HelperSettings) == 984, "HelperSettings changed: extend the wire and populated()");
+    static_assert(sizeof(HelperSettings) == 968, "HelperSettings changed: extend the wire and populated()");
     const Json j = bc::serving::helper_settings_to_json(s);
     const auto back = bc::serving::helper_settings_from_json(j);
     if (!back) std::cerr << bc::serving::v2::render_human("wire", back.error());
@@ -158,9 +157,9 @@ int main() {
         assert((h0.budgets_mib == std::vector<uint64_t>{22528, 22528, 14336}) && h0.budget_mib == 22528);
         assert((h0.shares == std::vector<uint64_t>{1, 1, 0}));
         assert(h0.small_lanes.empty());
-        assert(h0.native && h0.fp16 && h0.ahalf && h0.vecio && h0.sparse_act);
+        assert(h0.vecio && h0.sparse_act);
         // a production manifest carries no diagnostics: all off
-        assert(h0.capture.empty() && h0.poison == "0" && h0.test_stop_at.empty() && h0.trace == 0 && h0.moe_probe == 0);
+        assert(h0.capture.empty() && h0.poison == "0" && h0.test_stop_at.empty() && h0.trace == 0);
         assert(!h0.sweep_fast);
 
         assert(load("example.flashnext-4gpu.json", "helper1").helper.index == 1);
@@ -172,7 +171,7 @@ int main() {
         assert(!h0.vecio);
         const HelperSettings h2 = load("example.lab-experiment.json", "helper2");
         assert((h2.small_lanes == std::vector<uint32_t>{4, 8}));
-        assert(h2.moe_probe == 1 && h2.trace == 2 && h2.sweep_fast);
+        assert(h2.trace == 2 && h2.sweep_fast);
         assert(h2.capture == "/tmp/bigcherry/capture.lab" && h2.capture_every == 37 && h2.capture_max == 16);
         assert(h2.poison == "0");
     }

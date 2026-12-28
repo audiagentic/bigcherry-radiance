@@ -341,8 +341,6 @@ The specification is `docs/design/serving-manifest-v2/spec.md`; every value belo
 | `/spec/experiment/shape/helpers/[]/role` | string, length ≤ 32, `^helper(?:0\|[1-9][0-9]*)$` | yes | diagnostic |  | Role the override applies to. |
 | `/spec/experiment/shape/helpers/[]/settings` | `helperPatch` | yes | diagnostic |  | Partial helper settings for that role. |
 | `/spec/experiment/diagnostics` | object `Diagnostics` |  | diagnostic |  | Lab diagnostics by concern. |
-| `/spec/experiment/diagnostics/gemv` | object `GemvDiagnostics` |  | diagnostic |  | GEMV diagnostics. |
-| `/spec/experiment/diagnostics/gemv/probe_mode` | one of `0`, `1`, `2` |  | diagnostic |  | GEMV probe mode (0, 1 or 2). |
 | `/spec/experiment/diagnostics/lanes` | object `LaneDiagnostics` |  | diagnostic |  | Lane diagnostics. |
 | `/spec/experiment/diagnostics/lanes/capture_file` | string, length ≥ 1 or null |  | diagnostic |  | Lane capture file; null disables capture. |
 | `/spec/experiment/diagnostics/lanes/capture_every` | `positive` |  | diagnostic |  | Capture every Nth request. |
@@ -419,9 +417,6 @@ The seven helper concern groups (spec §2.1). C++ `HelperCommon`.
 | `$defs/helperCommon/combine/min_rows` | `positive` | yes | policy |  | Fewest rows a combine is used for. |
 | `$defs/helperCommon/combine/threads` | `positive` | yes | policy |  | Combine worker threads. |
 | `$defs/helperCommon/kernels` | object `HelperKernels` | yes | policy |  | Kernel choices. |
-| `$defs/helperCommon/kernels/native` | boolean | yes | policy |  | Use native kernels. |
-| `$defs/helperCommon/kernels/fp16` | boolean | yes | policy |  | Use fp16 kernels. |
-| `$defs/helperCommon/kernels/ahalf` | boolean | yes | policy |  | Use half-precision activations. |
 | `$defs/helperCommon/kernels/moe_form` | one of `0`, `1`, `2` | yes | policy |  | No longer used, accepted for stored manifests (0, 1 or 2). |
 | `$defs/helperCommon/kernels/vecio` | boolean | yes | policy |  | Vectorized I/O. |
 | `$defs/helperCommon/kernels/sparse_act` | boolean | yes | policy |  | Sparse activations. |

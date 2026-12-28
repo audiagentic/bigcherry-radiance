@@ -2381,23 +2381,6 @@
               "additionalProperties": false,
               "required": [],
               "properties": {
-                "gemv": {
-                  "description": "GEMV diagnostics.",
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [],
-                  "properties": {
-                    "probe_mode": {
-                      "description": "GEMV probe mode (0, 1 or 2).",
-                      "enum": [
-                        0,
-                        1,
-                        2
-                      ]
-                    }
-                  },
-                  "minProperties": 1
-                },
                 "lanes": {
                   "description": "Lane diagnostics.",
                   "type": "object",
@@ -2835,26 +2818,11 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "native",
-            "fp16",
-            "ahalf",
             "moe_form",
             "vecio",
             "sparse_act"
           ],
           "properties": {
-            "native": {
-              "description": "Use native kernels.",
-              "type": "boolean"
-            },
-            "fp16": {
-              "description": "Use fp16 kernels.",
-              "type": "boolean"
-            },
-            "ahalf": {
-              "description": "Use half-precision activations.",
-              "type": "boolean"
-            },
             "moe_form": {
               "description": "No longer used, accepted for stored manifests (0, 1 or 2).",
               "enum": [
@@ -2960,18 +2928,6 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "native": {
-              "description": "Use native kernels.",
-              "type": "boolean"
-            },
-            "fp16": {
-              "description": "Use fp16 kernels.",
-              "type": "boolean"
-            },
-            "ahalf": {
-              "description": "Use half-precision activations.",
-              "type": "boolean"
-            },
             "moe_form": {
               "description": "No longer used, accepted for stored manifests (0, 1 or 2).",
               "enum": [

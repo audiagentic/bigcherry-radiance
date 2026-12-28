@@ -68,7 +68,7 @@ void fit(Candidate& c, const std::map<std::string, int>& cards) {
 } // namespace
 
 std::vector<Candidate> candidates(const std::vector<fs::path>& dirs, const std::string& model,
-                                  const std::map<std::string, int>& cards) {
+                                  const std::map<std::string, int>& cards, std::vector<std::string>* unreadable) {
     std::vector<Candidate> out;
     for (const fs::path& dir : dirs) {
         std::error_code error;
@@ -77,7 +77,7 @@ std::vector<Candidate> candidates(const std::vector<fs::path>& dirs, const std::
         for (const auto& entry : fs::directory_iterator(dir))
             if (entry.is_regular_file() && entry.path().extension() == ".yaml") files.push_back(entry.path());
         std::sort(files.begin(), files.end());
-        for (const fs::path& file : files) {
+        for (const fs::path& file : files) try {
             Candidate c;
             c.name = file.stem().string();
             c.path = file;
@@ -95,6 +95,9 @@ std::vector<Candidate> candidates(const std::vector<fs::path>& dirs, const std::
                 c.recommended = c.doc.at("x-bigcherry").at("recommended") == true;
             fit(c, cards);
             out.push_back(std::move(c));
+        } catch (const std::exception& error) {
+            if (!unreadable) throw;
+            unreadable->push_back(file.string() + ": " + error.what());
         }
     }
     std::stable_sort(out.begin(), out.end(), [](const Candidate& a, const Candidate& b) {

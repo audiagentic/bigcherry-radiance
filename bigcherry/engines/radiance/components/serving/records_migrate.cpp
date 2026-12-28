@@ -50,8 +50,9 @@ void write_atomic(const fs::path& p, const std::string& bytes) {
     }
 }
 
-// The helper kernel switches removed with the private lane front end and gated quantiser (RUM26 C3).
-bool removed_kernel_leaf(const std::string& leaf) { return leaf == "fuseroute" || leaf == "lane_quant"; }
+// Exact helper leaves only. Engine settings moe_native, moe_fp16 and moe_ahalf stay.
+const std::set<std::string> removed_switches{"fuseroute", "lane_quant", "native", "fp16", "ahalf"};
+constexpr char probe_path[] = "/spec/experiment/diagnostics/gemv";
 
 // Erases the removed kernel switches wherever a `kernels` object carries them (the processes' common settings, a helper's
 // settings, an experiment's shape overlay).
@@ -59,7 +60,7 @@ bool strip_kernel_switches(Json& node, const std::string& key) {
     bool any = false;
     if (node.is_object()) {
         if (key == "kernels")
-            for (const char* leaf : {"fuseroute", "lane_quant"}) any = node.erase(leaf) > 0 || any;
+            for (const auto& leaf : removed_switches) any = node.erase(leaf) > 0 || any;
         for (auto it = node.begin(); it != node.end(); ++it) any = strip_kernel_switches(it.value(), it.key()) || any;
     } else if (node.is_array()) {
         for (Json& item : node) any = strip_kernel_switches(item, "") || any;
@@ -73,6 +74,17 @@ bool strip_removed(Json& doc) {
     if (doc.contains("spec")) any = strip_kernel_switches(doc["spec"], "spec");
     if (doc.contains("spec") && doc["spec"].is_object()) {
         Json& spec = doc["spec"];
+        if (doc.contains(Json::json_pointer(probe_path))) {
+            auto& experiment = spec["experiment"];
+            auto& diagnostics = experiment["diagnostics"];
+            auto& gemv = diagnostics["gemv"];
+            if (gemv.is_object() && gemv.erase("probe_mode")) {
+                any = true;
+                if (gemv.empty()) diagnostics.erase("gemv");
+                if (diagnostics.empty()) experiment.erase("diagnostics");
+                if (experiment.empty()) spec.erase("experiment");
+            }
+        }
         if (spec.contains("handoff") && spec["handoff"].is_object() && spec["handoff"].contains("transport") &&
             spec["handoff"]["transport"].is_object())
             any = spec["handoff"]["transport"].erase("gemv_large_rows") > 0 || any;
@@ -94,9 +106,10 @@ bool strip_removed(Json& doc) {
                                      (k.size() >= 14 && (k.compare(k.size() - 14, 14, "/settings/gemv") == 0 ||
                                                          k.find("/settings/gemv/") != std::string::npos));
             const size_t slash = k.rfind('/');
-            const bool kernel_switch = slash != std::string::npos && removed_kernel_leaf(k.substr(slash + 1)) &&
-                                       k.find("/kernels/") != std::string::npos;
-            if (kernel_switch || k == "/spec/handoff/transport/gemv_large_rows" || k == "/spec/processes/helper_common/gemv" ||
+            const bool kernel_switch = slash != std::string::npos && removed_switches.count(k.substr(slash + 1)) &&
+                                       k.substr(0, slash).ends_with("/kernels");
+            if (kernel_switch || k == probe_path || k == std::string(probe_path) + "/probe_mode" ||
+                k == "/spec/handoff/transport/gemv_large_rows" || k == "/spec/processes/helper_common/gemv" ||
                 k.rfind("/spec/processes/helper_common/gemv/", 0) == 0 || helper_gemv)
                 drop.push_back(k);
         }

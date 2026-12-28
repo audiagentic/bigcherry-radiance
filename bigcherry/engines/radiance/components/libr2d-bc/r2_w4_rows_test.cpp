@@ -6,7 +6,7 @@
 // Every check is named; the mutation checks are named "mutation-a/b/c" after the design's
 // required mutations (swapping token versus routed rows, changing the GU split pitch, admitting
 // K=127) and must each fail their assertion under that mutation.
-#include "r2_w4_rows_contract.h"
+#include "../kernel-shared/w4/r2_w4_rows_contract.h"
 
 #include "rad_abi.h"
 #include "rad_plugin.h"

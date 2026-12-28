@@ -1,6 +1,6 @@
 // The engine's explicit factory bind against the REAL built mailbox libraries (RUM06 S1): load each, resolve
 // bc_moe_remote_plugin_open on its own handle (what Registry::plugin(...)->handle is), and open generations through the
-// engine's actual generation code (core/place/bc_moe_remote.cpp of the patched tree). Host-only: no helper process runs,
+// engine's actual generation code (moe-remote/engine/core/place/bc_moe_remote.cpp). Host-only: no helper process runs,
 // so the plugin refuses the open (no shared segment) -- which must leave nothing bound and nothing mapped. A successful
 // open and the plugin's own BUSY (second engine while one holds the helper hook) need a live helper and a card; the
 // engine-side BUSY (a bound slot refused before the factory runs) is proven in moe_remote_generation_test.

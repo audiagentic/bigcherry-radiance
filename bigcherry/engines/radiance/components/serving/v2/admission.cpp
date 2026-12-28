@@ -60,7 +60,15 @@ MeasurementPool measurement_pool(int64_t pool_mib, int64_t claimable, int64_t st
         if (n < 0 || n > kMaxBytes) return unchanged;
     if (pool_mib < 0 || pool_mib > kMaxBytes / mib || !one_session) return unchanged;
     const auto ceil_mib = [](int64_t n) { return (n + mib - 1) / mib; };
-    const int64_t available = claimable - stage - statics - ceil_mib(one_session) * mib;
+    if (unit > (kMaxBytes - mib) / 2) return unchanged;
+    // One session may not fit even beside the smallest floor the planner keeps (two units, and a MiB for rounding):
+    // set aside what is left after that floor. The pool then pages less than a full session and the engine says so.
+    const int64_t beside = claimable - stage - statics - ceil_mib(2 * unit + mib) * mib;
+    int64_t session = ceil_mib(one_session) * mib;
+    // Only where the whole session leaves nothing: one that fits, however tightly, is kept whole.
+    if (claimable - stage - statics - session < mib) session = beside / mib * mib;
+    if (session <= 0) return unchanged;
+    const int64_t available = claimable - stage - statics - session;
     if (available < mib) return unchanged;
     // Weights and KV round independently. Leave one MiB for rounding weights.
     const int64_t room = (available / mib - 1) * mib;

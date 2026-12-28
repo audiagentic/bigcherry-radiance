@@ -140,7 +140,6 @@ Exit 4 is used for a real resource-admission refusal even if the operator could 
 - Correctly rehashed stable memory-plan drift (statics, expert floor or ceiling, KV ceiling or expert-plane geometry; a card capacity below the measured one; an automatic placement that resolves differently from the measured plan) ⇒ `BC_CFG_PLAN_MISMATCH` / -9 / exit 2. A live staging region or expert residency that differs from the measured one is not drift, and neither is a card capacity above the measured one.
 - Each admission check 1 byte short (expert residency below its floor; claimable below statics + live experts + live stage + resolved KV) ⇒ `BC_CFG_ADMISSION_REFUSED` / -6 / exit 4; equality passes. No amount of KV is required: a resolved pool below one full-length session passes. The shared vectors in `admission-vectors.json` are the cases every implementation must reproduce.
 - Missing `helper2` or a nonexistent GPU BDF ⇒ `BC_CFG_UNRESOLVED_REFERENCE` / -17 / exit 2.
-- Invalid `bc_r4d_configure_helper` struct version ⇒ `BC_CFG_ABI_MISMATCH` / -10 / exit 2.
 - Missing manifest file ⇒ `BC_CFG_IO_FAILURE` / -13 / exit 3.
 - Decode/validation errors must preserve code, path, source location and hint across all three entry points.
 

@@ -1,5 +1,5 @@
 // The owner plan alone (plan_owner_map, what the P1 producer reads) against the owner map and helper settings of the full manifest
-// (build_manifest), for EVERY layout the release ships (layouts/radiance/*/*.yaml, through the generated presets) on the
+// (build_manifest), for EVERY layout the release ships (layouts/radiance/*/*.yaml, read as test_config_fixture.h does) on the
 // card-free four-card host. They must agree byte for byte; a layout the full path refuses must be refused by the plan alone too.
 #include "manifest_writer.h"
 #include "test_manifest_fixture.h"
@@ -93,7 +93,7 @@ int main() {
         const uint32_t experts = fixture_experts(layout);
         bc::test::write_rad(host / "model.rad", 4, experts, 128, 128, {});
         write_heat(experts);
-        check(sv::fixture::has_preset(layout), layout + ": a generated preset exists for every shipped YAML");
+        check(sv::fixture::has_preset(layout), layout + ": the fixture finds the layout");
         const auto resolve_with = [&](bool helpers_outside_session) {
             sv::Options options;
             options.sys_root = host;
@@ -103,7 +103,7 @@ int main() {
             if (helpers_outside_session)   // a layout with helpers names its heat and histogram files, as a real start does
                 options.sets.insert(options.sets.end(), {"handoff.heat=" + Json(heat.string()).dump(),
                                                          "handoff.histogram=" + Json((host / "vram-histogram").string()).dump()});
-            sv::fixture::use(options, layout, fs::path(BC_CONFIGS_DIR));   // the generated preset of this shipped YAML
+            sv::fixture::use(options, layout, fs::path(BC_CONFIGS_DIR));
             return sv::resolve(options, facts);
         };
         sv::ManifestInputs inputs;

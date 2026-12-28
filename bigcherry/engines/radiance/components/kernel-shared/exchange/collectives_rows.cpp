@@ -1,18 +1,7 @@
-// libr4d's host-mailbox collective rows (RCS29 collectives). They keep libr4d's NAMES (no _bc suffix) and every all_reduce band cut libr4d's rows make: ranks of different
-// cards (--rank-devices: two gfx1100 ranks here, a gfx1201 rank on libr4d) must issue the same collective kernels, by name, over the same bands, and they meet at one
-// rendezvous by arrival order. ar_twoshot_8rank_exact_host is registered for its cut (numel >= 8193) as much as for itself: without it the gfx1100 ranks make one
-// all-reduce instance fewer than the gfx1201 rank and engine start times out (S13). test_collective_rows_in_libr3d_bc.py pins the whole contract.
-// The ten rows no peer access is needed for, which every served multi-card layout on this host selects (there
-// is no peer-to-peer link): the two-rank ar_gather_2rank_host, ar_oneshot_2rank_exact_host, ar_oneshot_2rank_wht6_host, ar_oneshot_2rank_wht6_lane_host, ar_rmsnorm_had_quant_iq8r_host,
-// ar_hc_write_host and ar_gather_hc_write_host, and the three-rank ar_gather_3rank_host, ar_oneshot_3rank_exact_host and ar_twoshot_3rank_exact_host (the 27B tp3 layouts). libr4d derives each from its peer-to-peer row at load (r4d_rows.cpp host_twins: the same operation, kernel, launch, priority and
-// tunables, device.p2p == 1 turned into == 0, `_host` appended to the name, the init replaced by the one that keeps every rank's exchange buffers in pinned host memory, and
-// "over P2P IPC scratch" / "peer-accessible" reworded); this table spells the derived rows out, field for field. The launchers, the host inits (r4d_rad_ar_*host_init), fini and
-// the fusion hook of ar_gather_hc_write_host (r4d_fuse_ar_gather_hc_write, fuse.cpp) are libr4d's: the units r4d_ar_entry, r4d_ar_gather_2rank,
-// r4d_ar_oneshot_2rank_exact, r4d_ar_oneshot_2rank_wht6 and r4d_ar_ln_had_quant_i8 are built in this plugin (units/ar_*.hip) through the shim headers with the one
-// store-counter rewrite of rewrites.txt (libr3's rule: the gfx12 s_wait_storecnt becomes s_waitcnt_vscnt) and BC_LIBR3_NATIVE, as libr3 builds them. The launch axes
-// are libr4d's tAr / tArLane (ar_tunables.h), read through r4d_cfg_ar (r4d_cfg.cpp). Concurrent 0 (collectives are stateful) and chain 2 for ar_hc_write_host, ar_gather_hc_write_host and ar_oneshot_3rank_exact_host
-// (libr4d's kChainedHostTwins) are libr4d's answers. The peer-to-peer rows, the 4-rank rows and the other 8-rank rows are not registered here.
-// tools/tests/release/test_collective_rows_in_libr3d_bc.py compares this table with libr4d's derived twins after macro expansion, field by field.
+// Host twins of libr4d's peer rows, with device.p2p == 0 and a host mailbox init.
+// Every rank needs the same band boundaries, including the eight-rank cut at
+// 8,193 elements, so the rendezvous instances match in number and order.
+// test_collective_rows_in_libexchange.py checks this table against the pin.
 #include <cstring>
 #include "rad_abi.h"
 #include "r4d_plugin.h"
@@ -150,5 +139,3 @@ int bc_collectives_chain(const RadKernelInfo* k) {
     for (const char* n : kChainedRows) if (std::strcmp(k->name, n) == 0) return 2;
     return 0;
 }
-// Every row here is a collective (rad_kernel_collective): the registry answers it for these rows.
-int bc_collectives_is_collective(const RadKernelInfo* k) { return bc_collectives_owns(k); }

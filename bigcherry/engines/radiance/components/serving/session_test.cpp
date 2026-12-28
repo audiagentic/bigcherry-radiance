@@ -667,6 +667,102 @@ void engine_refuses_the_stored_plan() {
     assert(fs::exists(busy_entry));
 }
 
+// Host memory that shrank between the plan and the start: the same command serves once more and says why. The stored
+// entry stays. Never twice, never for a lab run, and not under --strict-production-features.
+void shrunken_host_memory_is_planned_again_in_the_same_start() {
+    enum class Cause { engine_exit, owner_check };
+    struct Outcome { int code; int makes; Json record; bool entry_kept; };
+    const fs::path meminfo = g_host / "proc/meminfo";
+    const std::string full = text(meminfo);
+    const auto run = [&](const std::string& name, Cause cause, bool second_refuses, bool lab, bool strict) {
+        Case first(name + "-first");
+        Case second(name + "-second");
+        if (cause == Cause::engine_exit) {
+            first.behaviour["exit_at_start"] = 4;
+            first.behaviour["stderr_at_start"] =
+                "BC_SERVING_ADMISSION_REFUSAL={\"resource\":\"vram\",\"device_bdf\":\"0000:03:00.0\","
+                "\"required_bytes\":2048,\"available_bytes\":1024}\n";
+            if (second_refuses) second.behaviour["exit_at_start"] = 4;
+        }
+        second.port = first.port;
+        first.prepare();
+        second.prepare();
+        const fs::path entry = first.run / "stored-entry.json";
+        std::ofstream(entry) << "{}\n";
+        first.prepared.reused_store = entry;
+        const fs::path makes = first.run / "makes";
+        const auto make = [&]() -> ss::Session {
+            std::ofstream(makes, std::ios::app) << 'x';
+            const bool again = fs::file_size(makes) > 1;
+            // the plans were sealed with the host's full memory; the owner's check reads what is free now
+            if (cause == Cause::owner_check)
+                std::ofstream(meminfo) << (again && !second_refuses
+                    ? full : std::regex_replace(full, std::regex("MemAvailable:\\s+\\d+"), "MemAvailable: 1024"));
+            ss::Session s = again ? second.session : first.session;
+            s.run_dir = first.run;
+            s.publish_feature_states = true;
+            s.strict_production_features = strict;
+            s.lab_run = lab;
+            s.may_measure_again = [] { return true; };
+            return s;
+        };
+        std::cout.flush();
+        const pid_t pid = ::fork();
+        if (pid == 0) std::_Exit(ss::serve_measuring_again(make));
+        g_owners.push_back(pid);
+        if (!second_refuses && !lab && !strict) {   // strict and lab runs never start twice
+            first.wait_state({"running"});
+            assert(ss::control(first.run, "stop", 10s)->value("ok", false));
+        }
+        const int code = exit_code(pid);
+        std::ofstream(meminfo) << full;
+        return Outcome{code, static_cast<int>(fs::file_size(makes)), ss::read_record(first.run).value_or(Json::object()),
+                       fs::exists(entry)};
+    };
+    const auto warned = [](const Json& record) {
+        return record.contains("effective") &&
+               record.at("effective").value("warnings", Json::array()).dump().find("memory: free memory changed") !=
+                   std::string::npos;
+    };
+    for (const auto cause : {Cause::engine_exit, Cause::owner_check}) {
+        const std::string name = cause == Cause::engine_exit ? "room-engine" : "room-owner";
+        const auto ok = run(name, cause, false, false, false);
+        assert(ok.code == 0 && ok.makes == 2 && ok.entry_kept && ok.record.at("state") == "stopped" && warned(ok.record));
+        if (cause == Cause::engine_exit)
+            assert(ok.record.at("effective").at("warnings").dump().find(
+                       "too little vram on 0000:03:00.0: needed 2048 bytes, available 1024 bytes") != std::string::npos);
+        const auto twice = run(name + "-twice", cause, true, false, false);
+        assert(twice.code != 0 && twice.makes == 2 && twice.record.at("state") == "failed");
+    }
+    const auto lab = run("room-lab", Cause::engine_exit, false, true, false);
+    assert(lab.code != 0 && lab.makes == 1 && lab.record.at("state") == "failed");
+    const auto strict = run("room-strict", Cause::engine_exit, false, false, true);
+    assert(strict.code != 0 && strict.makes == 1 && strict.record.at("state") == "failed" &&
+           any_error_contains(strict.record, "refused its host memory plan"));
+}
+
+// A stated wait below the sum of its phases is raised to the sum and reported, not refused.
+void a_short_time_limit_is_raised_to_its_phases() {
+    Case c("short-limit");
+    c.session.timing.detached_start_timeout = 1s;
+    c.session.publish_feature_states = true;
+    // the start measures and then serves: the wait has to cover both phases, not the longer one
+    const auto plan = c.session.plan;
+    c.session.plan = [plan](const fs::path& dir, const ss::Hooks& hooks) {
+        hooks.phase.require("test.phase", true, size_t{0});
+        return plan.require("test.plan", dir, hooks);
+    };
+    const auto both = std::chrono::duration_cast<std::chrono::seconds>(c.session.timing.measuring_total(0) +
+                                                                       c.session.timing.serving_total(0));
+    const pid_t owner = c.owner();
+    c.wait_state({"running"});
+    assert(c.record().at("effective").at("warnings").dump().find("x-bigcherry.limits.detached-start-s is 1 s") !=
+           std::string::npos);
+    assert(c.record().at("start_wait_s").get<int64_t>() >= both.count());
+    assert(ss::control(c.run, "stop", 10s)->value("ok", false));
+    assert(exit_code(owner) == 0);
+}
+
 // A stored measurement the engine's plan check refuses does not fail the start: after a clean teardown the same command
 // serves once more, which measures. Never twice, and never for any other failure.
 void a_refused_stored_measurement_is_measured_in_the_same_start() {
@@ -3157,7 +3253,7 @@ int test_main(int argc, char** argv) {
     static const std::vector<std::vector<void (*)()>> groups = {
         {real_session_power_returned_errors, manifest_writer_before_durable_admission, native_config_inspector_before_admission, callback_exception_matrix, power_hook_returned_status_errors, stop_while_waiting_for_health, stop_during_plan, unwritable_record_still_stops},
         {typed_diagnostics_reach_the_engine_at_exec, native_only_planning_refusals, stored_plan_follows_the_stated_options, limited_pool_is_fixed_across_measurements, automatic_host_kv_never_causes_a_second_measurement, an_omitted_context_length_is_measured_once_and_sealed, stop_waits_for_the_engines_cards, stop_waits_for_a_failed_measuring_engines_cards, power_apply_reaches_the_admitted_plan, native_profile_ops_reaches_the_start, host_kv_auto_sizes_the_admitted_tier, unstated_host_kv_takes_the_larger_of_the_default_and_auto, resumable_checkpoint_store_reaches_the_engine, engine_first_remeasure_is_derived_and_falls_back, predicted_host_pool_saves_a_round, premeasurement_manifest_hook_integration, serve_status_stop, helpers_order_and_killed, calibration_ingest_never_fails_serving, helper_power_hook_boundary, canary_fails, engine_ignores_sigint, unknown_command_and_no_owner, no_record_no_session},
-        {injected_owner_plan_exception, feature_state_start_status_and_warning, feature_state_invalid_manifest_prevents_child, helper_failure_unwinds, helper_shared_segment_gate, long_run_dir, shared_run_dir_and_stale_socket, engine_refuses_the_stored_plan, a_refused_stored_measurement_is_measured_in_the_same_start, a_stop_between_the_two_attempts_prevents_the_second, engine_never_healthy, plan_refused},
+        {injected_owner_plan_exception, feature_state_start_status_and_warning, feature_state_invalid_manifest_prevents_child, helper_failure_unwinds, helper_shared_segment_gate, long_run_dir, shared_run_dir_and_stale_socket, engine_refuses_the_stored_plan, a_refused_stored_measurement_is_measured_in_the_same_start, a_stop_between_the_two_attempts_prevents_the_second, shrunken_host_memory_is_planned_again_in_the_same_start, a_short_time_limit_is_raised_to_its_phases, engine_never_healthy, plan_refused},
         {recorder_parallel_endpoint_pulls_then_final_owner_snapshot,
          recorder_capture_contract_rejects_ambiguous_json, recorder_sigint_timeout_keeps_end_capture,
          recorder_normal_stop_and_concurrent_validation, recorder_partial_and_missing_provider,

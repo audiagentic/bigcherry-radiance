@@ -370,21 +370,6 @@ cpp = "HelperKernels"
 doc = "Kernel choices."
 
 [[field]]
-path = "$defs/helperCommon/kernels/native"
-kind = "boolean"
-doc = "Use native kernels."
-
-[[field]]
-path = "$defs/helperCommon/kernels/fp16"
-kind = "boolean"
-doc = "Use fp16 kernels."
-
-[[field]]
-path = "$defs/helperCommon/kernels/ahalf"
-kind = "boolean"
-doc = "Use half-precision activations."
-
-[[field]]
 path = "$defs/helperCommon/kernels/moe_form"
 kind = "int_enum"
 values = [0, 1, 2]
@@ -3227,21 +3212,6 @@ kind = "object"
 cpp = "Diagnostics"
 min_properties = 1
 doc = "Lab diagnostics by concern."
-
-[[field]]
-path = "/spec/experiment/diagnostics/gemv"
-optional = true
-kind = "object"
-cpp = "GemvDiagnostics"
-min_properties = 1
-doc = "GEMV diagnostics."
-
-[[field]]
-path = "/spec/experiment/diagnostics/gemv/probe_mode"
-optional = true
-kind = "int_enum"
-values = [0, 1, 2]
-doc = "GEMV probe mode (0, 1 or 2)."
 
 [[field]]
 path = "/spec/experiment/diagnostics/lanes"

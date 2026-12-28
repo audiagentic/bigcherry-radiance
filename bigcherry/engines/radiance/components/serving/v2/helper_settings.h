@@ -46,10 +46,8 @@ struct HelperSettings {
     uint64_t budget_mib = 0;
     uint32_t moe_form = 0;
     bool vecio = true, sparse_act = true;
-    bool native = true, fp16 = true, ahalf = true;
     std::string capture, poison = "0", test_stop_at;
     uint32_t capture_every = 37, capture_max = 16, trace = 0;
-    uint32_t moe_probe = 0;
     bool sweep_fast = false;
     /* Live placement (spec.handoff.placement.live_policy): present when the manifest runs the policy. */
     std::optional<v2::LivePolicy> live_policy;

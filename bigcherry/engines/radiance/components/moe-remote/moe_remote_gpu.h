@@ -1,5 +1,4 @@
 #pragma once
-#include "worker_plugin_config.h"
 #include "helper_plugin_set.h"
 
 #include "moe_lane_common.h"
@@ -1541,14 +1540,13 @@ private:
     }
 
     /* The libraries as one ordered registry set (helper_plugin_set.h): the registry loads, orders, checks and opens them, takes the
-     * generic build by its marker, and closes them on any refusal. The helper configuration reaches each provider after the set is
-     * loaded and before any callback runs. The IQ2 layout row is the first provider's. */
+     * generic build by its marker, and closes them on any refusal. */
     bool load_plugin() {
         const auto& conf = r3_serving::settings();
         r3_serving::HelperPluginPlan plan;
         std::string why;
         if (!r3_serving::plan_helper_plugins(conf.plugin, conf.plugins, conf.radiance_home, &plan, &why) ||
-            !r3_serving::load_helper_plugins(native_registry_, plan, 0, arch_, conf, &why)) {
+            !r3_serving::load_helper_plugins(native_registry_, plan, 0, arch_, &why)) {
             std::fprintf(stderr, "r3_moe_worker: %s\n", why.c_str());
             return false;
         }

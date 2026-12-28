@@ -1,6 +1,7 @@
 """Build the packed-cache units from upstream's own sources.
 
 generate.py LIBR3D OUT GQA: the H256 page-4 attention entries from libr3d's templates, 12 queries a cache head (libr3d-exp) or 8 (libr3d-bc).
+generate.py LIBR3D OUT 6: H256 page-16 decode for six queries per KV head (libr3d-bc).
 generate.py LIBR3D OUT h128: Glimmer page-16 attention on the XTX.
 generate.py SOURCE OUT qkv: the fused q/k norm, rotary and store at head size 128 from libgeneric (libr3d-bc and libr4d-bc)."""
 import sys
@@ -38,6 +39,12 @@ def unit(root, stage, gqa):
             if body.count(old) != count:
                 raise ValueError(f"{name}: expected {count} matches for {old}")
             body = body.replace(old, new)
+    if gqa == 6:
+        # The stock XTX split_of returns zero. Row 23 accepts explicit split overrides.
+        key = "const int sp = split_of(a);"
+        if body.count(key) != 2:
+            raise ValueError("expected scratch and launch split readers")
+        body = body.replace(key, 'const int sp = (int)r3dh_geti_or(a, "splits", 0);')
     return f"#define BC_PACKED_GQA {gqa}\n" + body + (here / (stage + ".inc")).read_text()
 
 
@@ -65,6 +72,9 @@ def qkv_unit(source_root):
 if __name__ == "__main__":
     if sys.argv[3] == "qkv":
         (Path(sys.argv[2]) / "packed_qkv.hip").write_text(qkv_unit(Path(sys.argv[1])))
+        sys.exit()
+    if sys.argv[3] == "6":
+        (Path(sys.argv[2]) / "packed_decode_g6.hip").write_text(unit(Path(sys.argv[1]), "decode", 6))
         sys.exit()
     if sys.argv[3] == "h128":
         for stage in ("prefill", "decode"):

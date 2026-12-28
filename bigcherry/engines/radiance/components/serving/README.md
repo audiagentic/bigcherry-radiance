@@ -236,6 +236,11 @@ plans a clang AST inventory and CI gate with negative counterexamples.
 
 ## Detail
 
+Managed multi-rank starts prepend `libexchange_gfx11,libexchange` to the kernel list when neither is named.
+Inspection and startup use the same rule. A direct `radiance --config` start bypasses this rule.
+If listing kernels by hand, place each engine architecture's exchange provider before its ordinary plugins.
+The [serving manifest](../../../../docs/reference/engines/radiance/SERVING_MANIFEST.md) describes validation.
+
 CPU-only static library `bc_serving` and `bc-serve`, packaged at
 `radiance_home/bin/bc-serve`. One C++ schema and strict TOML loader;
 no Python schema or shell parser; session and helper/engine process ownership
@@ -245,8 +250,8 @@ Build with `-DCMAKE_PREFIX_PATH=<installed radiance>` and
 `-DRADIANCE_SRC=<radiance source>`; build `bc-serve bc_serving_test`
 then run `ctest --output-on-failure`. Tests are CPU-only, including a
 synthetic KFD/PCI/proc/sysfs tree. The resolver tests are engine-free: they select a
-config through a C++ preset (`test_config_fixture.h`), generated from the shipped `layouts/radiance/test/NAME.yaml` by
-`gen_fixture_presets.py` (a test fails when they drift); the production resolver reads a config only from its YAML.
+config through a C++ preset (`test_config_fixture.h`), read at run time from the layout of that name under
+`layouts/radiance`; no layout value is copied into this folder.
 
 Commands: `--detect [--json]`, `--schema`, `--validate <site> [profile]`, `--explain [--json]` (read-only). The manifest is written
 by the session owner in-process (there is no `--write-manifest` command); the engine admits the plan its own start was given.
@@ -391,6 +396,23 @@ published, the start warns and goes on, and the store is unchanged. Without
 measures. The old `--set layout.name=...` serving path remains on its original
 planner.
 
+**Free memory that shrank while starting** is handled the same way. If the
+owner's own host-memory check before the launch refuses the plan, or the serving
+engine exits with its room refusal (host RAM, pinned memory or a card), the
+stored entry stays and the start runs once more, sized to the memory free now: a
+usable stored plan is sealed again with a smaller RAM cache, and a measurement is
+made only where one is needed. Not for lab, quality or calibration runs, which
+need the stated sizes, nor with `--strict-production-features`. The second start
+lists a `memory:` warning in its start report, `effective.v1.json` and `status`,
+with the resource and the needed and available bytes where the refusal names
+them. If it is refused too, it stops.
+
+A stated `x-bigcherry.limits.detached-start-s` or `stop-wait-s` below what its
+phases allow is not used: the sum of the phases is, with a warning.
+`--strict-production-features` stops a start before `running` when its report has
+any warning; use it for speed tests and release checks, so that they never pass
+on a value that was changed.
+
 A named start replays a stored manifest only after the static, live and power checks below (there is no command that replays an arbitrary manifest file); the stored manifest's bytes stay immutable, with a separate atomic `FILE.replay-index.json` attestation (its original byte fingerprint, model stat identity and RSC12 static key).
 A missing attestation or config source, changed input, changed model/
 selected device, invalid digest, stale calibration or insufficient current
@@ -450,6 +472,11 @@ written; running it again changes nothing. Serving never computes the old key.
 
 ## Converting stored manifests (records-migrate)
 
+After upgrading, run `bc-serve records-migrate --root <work-root>/cache/named-configs --apply` once to reuse
+measurements. Otherwise the first start of each affected layout measures again. Conversion removes helper
+kernel switches `native`, `fp16`, `ahalf`, `fuseroute` and `lane_quant`, the diagnostic `gemv/probe_mode`
+and their provenance. It preserves the engine settings `moe_native`, `moe_fp16` and `moe_ahalf`.
+
 Stored measured manifests written before the helper's private GEMV was removed carry `spec.handoff.transport.gemv_large_rows`,
 `spec.processes.helper_common.gemv` (and a helper's `settings.gemv`); the strict reader refuses those fields and serving has no
 reader for the old form. `bc-serve records-migrate --root DIR [--root DIR ...] [--apply]` converts them once, by hand. Without
@@ -461,6 +488,51 @@ measurement itself (plan cache entries, owner receipts, the static key) is not t
 leaves the static inputs, so the next start finds the stored plan `carried` (sealed again without a card measurement). A second
 `--apply` changes nothing. A manifest that fails for another reason (for example one written before `heat_form` became required)
 is reported and left as it is. The live-policy stores need no conversion: `measured_under` is provenance, never matched.
+
+## One listener for several managed configurations
+
+Run the front with a dedicated run directory. This example listens on
+127.0.0.1 port 8080. The named environment variable must contain a nonempty
+Bearer token. The front removes it from the environment before starting a child.
+
+```sh
+bc-serve front --configs layouts/radiance/production --work-root WORK_DIR --model-root MODEL_DIR \
+  --run-dir RUN_DIR --api-key-env FRONT_KEY --idle-stop 30m
+```
+
+A swap stops the engine, so the conversations in its cache are lost: the next
+request of a conversation reads its whole prompt again.
+
+Without a key the front accepts only a loopback bind. Use a TLS terminator
+for network access. The child must bind 127.0.0.1 on a different port.
+`--configs` can be given more than once, and `BIGCHERRY_CONFIGS` (folders
+separated by `:`) is used without it. The first folder that holds a name wins.
+Without a folder, or without one layout to serve, the front stops at once.
+Use a trusted config directory and restart the front after editing its files.
+`GET /v1/models` lists the layouts it can serve. Each other layout is left out with one
+line at the start, `front: not served: FILE: reason`: a file that cannot be read, a
+`min-release` above this release, several models, a model file that is not under
+the model root, or an engine that does not listen on 127.0.0.1 with its own port.
+
+Use a config name in the request's `model` field. A unique engine model key
+also works. For shared keys, select a config with `--default KEY=CONFIG`.
+The front accepts JSON POST requests to `/v1/chat/completions`,
+`/v1/completions`, `/v1/responses` and `/v1/embeddings`. The selected
+engine must support the endpoint. A different config waits until current
+generations finish and the owner stops. Later requests cannot bypass the swap.
+Waiting streams receive SSE comments and failures arrive as error events.
+Other waiting requests get HTTP 503 with Retry-After on timeout or start failure.
+
+`--swap-wait` defaults to the session health timeout. It bounds queue time only.
+`--idle-stop` is off by default. Supply positive seconds or use s, m or h.
+`--hold 'COMMAND ARG ... --'` prefixes the managed child with a command,
+split on whitespace without shell expansion. The prefix must keep the child
+in its process group and wait for its exit. A prefix refusal may expose the
+first 2 KiB of diagnostics to the requesting client. Keep secrets out of diagnostics.
+Power changes still require explicit `--allow-power-apply`.
+
+If the front is killed abruptly, its owner can survive. Run
+`bc-serve stop --run-dir RUN_DIR` and verify teardown before restarting.
 
 ### Changes since the last successful start
 

@@ -1,6 +1,6 @@
 // libr4d's fused gate / norm quantiser rows (RCS29 S10): gate_quant_fp8 and gated_quant_fp8 (E4M3 codes), gate_had_quant_{i8g,iq8r}, gated_had_quant_{i8g,iq8r} and
-// rmsnorm_had_quant_iq8r (int8 codes at the 128 or 256 group). The launchers are libr4d's, from the unit r4d_fused_quant (built in units/fused_quant.hip through the shim
-// headers). That unit is libr4d's text plus the one textual rule of rewrites.txt: the all-reduce quantiser kernels of the same unit end a peer store with
+// rmsnorm_had_quant_iq8r (int8 codes at the 128 or 256 group). The launchers are libr4d's, from the private r4d_fused_quant unit with the gfx1100 packer in r4d_q8.h.
+// That unit is libr4d's text plus the one textual rule of rewrites.txt: the all-reduce quantiser kernels of the same unit end a peer store with
 // the gfx12 instruction s_wait_storecnt, which gfx11 does not have (libr3's rewrites.txt carries the same rule, to s_waitcnt_vscnt, the same counter); the rows here run
 // none of those kernels, but the unit does not compile without it. Exit: RUM42 (guard the wait by architecture upstream). Constraints, priority (R4D_PRIO_ONLY), strings,
 // operand shapes (r4d_shape_*) and the fusion hooks of the two fp8 rows (r4d_fuse_gate_quant_fp8, r4d_fuse_gated_quant_fp8) are libr4d's, field for field; no row has a

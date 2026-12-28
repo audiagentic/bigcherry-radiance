@@ -1,4 +1,6 @@
 #include "moe_remote_hook.h"
+#include "engine/abi/bc_moe_remote.h"
+#include <cstddef>
 #include "hook_identity.h"
 #include "helper_registration_wait.h"
 #include "layer_map_wait.h"
@@ -69,40 +71,40 @@ struct RankState {
     bool ready = false;
 };
 
-/* The engine's remote-MoE extension point (patch rad0002, abi/bc_moe_remote.h), mirrored here so libr3moe builds
- * against an unpatched radiance tree. The engine accepts the table only if struct_size matches its own; the tests
- * compare both field lists. The engine finds bc_moe_remote_plugin_open on this plugin's own handle and calls it once per
- * engine generation. */
-constexpr int kOpenRefused = -1;   /* BC_MOE_REMOTE_REFUSED */
-constexpr int kOpenBusy = -3;      /* BC_MOE_REMOTE_BUSY */
-using BcMoeRemoteExpert = ExpertForm; /* the segment carries the engine's own layout */
-struct EngineOpenArgs {
-    uint32_t struct_size;
-    uint32_t capacity_limit;
-    int32_t slot_base;
-    int32_t ranks;
-};
-struct EnginePlugin {
-    uint32_t struct_size;   /* the head (struct_size, self, close) leads every table; the engine presets struct_size */
-    void* self;
-    void (*close)(void* self);
-    void (*layer_map)(void* self, int layer, int n_expert, const int32_t* slot_of_expert, const BcMoeRemoteExpert* expert);
-    int (*owns_expert)(void* self, int layer, int expert);
-    void (*burst)(void* self, int active);
-    int (*before_pass)(void* self, int rank, StepTicket ticket, void* stream);
-    int (*admit)(void* self, StepTicket* out, int try_only, int world_size);
-    int (*bind)(void* self, StepTicket ticket, int64_t scheduler_step);
-    int (*cancel)(void* self, StepTicket ticket);
-    int (*host_done)(void* self, StepTicket ticket);
-    int (*rank_done)(void* self, int rank, StepTicket ticket, void* stream);
-    void (*fault)(void* self);   /* a fault stop: wake every waiter; never called on a clean stop */
-    void (*finish_admission)(void* self);
-    int (*wait_finished)(void* self, int64_t timeout_ms);
-    int64_t stop_budget_ms;   /* the protocol's quiesce bound: how long the engine waits to drain at stop */
-    uint64_t owner;           /* the generation's never-reused serial: the engine puts it in every mailbox op */
-    int (*layer_needed)(void* self, int layer); /* immutable startup graph admission */
-    const char* (*route_observer)(void* self, int layer); /* the counting op of a dropped layer, or NULL */
-};
+/* The engine ABI and the shared mailbox are separate contracts. */
+static_assert(sizeof(BcMoeRemoteTicket) == sizeof(StepTicket));
+static_assert(offsetof(BcMoeRemoteTicket, placement_epoch) == offsetof(StepTicket, placement_epoch));
+static_assert(offsetof(BcMoeRemoteTicket, generation_slot) == offsetof(StepTicket, generation_slot));
+static_assert(offsetof(BcMoeRemoteTicket, reserved) == offsetof(StepTicket, reserved));
+static_assert(offsetof(BcMoeRemoteTicket, ticket_id) == offsetof(StepTicket, ticket_id));
+static_assert(sizeof(BcMoeRemoteExpert) == sizeof(ExpertForm));
+static_assert(offsetof(BcMoeRemoteExpert, swiglu_limit) == offsetof(ExpertForm, swiglu_limit));
+static_assert(offsetof(BcMoeRemoteExpert, swiglu_alpha) == offsetof(ExpertForm, swiglu_alpha));
+static_assert(offsetof(BcMoeRemoteExpert, situ_gate_cap) == offsetof(ExpertForm, situ_gate_cap));
+static_assert(offsetof(BcMoeRemoteExpert, situ_up_cap) == offsetof(ExpertForm, situ_up_cap));
+static_assert(offsetof(BcMoeRemoteExpert, flags) == offsetof(ExpertForm, flags));
+static_assert(offsetof(BcMoeRemoteExpert, format) == offsetof(ExpertForm, format));
+
+constexpr StepTicket mailbox_ticket(BcMoeRemoteTicket t) {
+    return {t.placement_epoch, t.generation_slot, {t.reserved[0], t.reserved[1], t.reserved[2]}, t.ticket_id};
+}
+
+constexpr BcMoeRemoteTicket engine_ticket(StepTicket t) {
+    return {t.placement_epoch, t.generation_slot, {t.reserved[0], t.reserved[1], t.reserved[2]}, t.ticket_id};
+}
+
+constexpr ExpertForm mailbox_expert(BcMoeRemoteExpert f) {
+    return {f.swiglu_limit, f.swiglu_alpha, f.situ_gate_cap, f.situ_up_cap, f.flags, f.format};
+}
+
+static_assert([] {
+    constexpr auto t = engine_ticket(mailbox_ticket({17, 1, {2, 3, 4}, 1ULL << 40}));
+    constexpr auto f = mailbox_expert({1., 2., 3., 4., 5, 6});
+    return t.placement_epoch == 17 && t.generation_slot == 1 && t.reserved[0] == 2 &&
+           t.reserved[1] == 3 && t.reserved[2] == 4 && t.ticket_id == (1ULL << 40) &&
+           f.swiglu_limit == 1. && f.swiglu_alpha == 2. && f.situ_gate_cap == 3. &&
+           f.situ_up_cap == 4. && f.flags == 5 && f.format == 6;
+}());
 
 /* Each admission owns its events; never reuse one global step-end event
  * as evidence of several queued parents. An event is recorded after every
@@ -381,7 +383,7 @@ void settle_layer_maps(HookState& g) {
     }
 }
 
-void publish_layer_map(HookState& g, int layer, int n_expert, const int32_t* slot_of_expert, const BcMoeRemoteExpert* form) {
+void publish_layer_map(HookState& g, int layer, int n_expert, const int32_t* slot_of_expert, const ExpertForm* form) {
     static std::atomic<int> seen{0};
     if (seen.fetch_add(1) == 0)
         std::fprintf(stderr, "libr3: R3_MOE_WORKER first layer map: layer %d n_expert %d\n", layer, n_expert);
@@ -1000,7 +1002,11 @@ HookState& hook(void* self) { return *static_cast<HookState*>(self); }
 
 /* Callbacks of the engine's generation: thin adapters from the engine's `self`-carrying table to this hook. The
  * hook is the generation's own R3MoeHook, which `self` names. */
-void cb_layer_map(void* self, int layer, int n, const int32_t* m, const BcMoeRemoteExpert* f) { publish_layer_map(hook(self), layer, n, m, f); }
+void cb_layer_map(void* self, int layer, int n, const int32_t* m, const BcMoeRemoteExpert* f) {
+    if (!f) return publish_layer_map(hook(self), layer, n, m, nullptr);
+    const ExpertForm form = mailbox_expert(*f);
+    publish_layer_map(hook(self), layer, n, m, &form);
+}
 int cb_owns_expert(void* self, int layer, int expert) { return owner_query(hook(self), layer, expert); }
 int cb_layer_needed(void* self, int layer) {
     return r3::layer_map::graph_layer_needed(hook(self).layer_graph, layer);
@@ -1012,12 +1018,17 @@ const char* cb_route_observer(void* self, int layer) {
     return hp && *hp && !r3::layer_map::graph_layer_needed(hook(self).layer_graph, layer) ? "moe_route_observe" : nullptr;
 }
 void cb_burst(void* self, int active) { burst_transition(hook(self), active); }
-int cb_before_pass(void* self, int rank, StepTicket t, void* stream) { return before_pass(hook(self), rank, t, stream); }
-int cb_admit(void* self, StepTicket* out, int try_only, int world) { return admit_ticket(hook(self), out, try_only, world); }
-int cb_bind(void* self, StepTicket t, int64_t step) { return bind_ticket(hook(self), t, step); }
-int cb_cancel(void* self, StepTicket t) { return cancel_ticket(hook(self), t); }
-int cb_host_done(void* self, StepTicket t) { return host_done_ticket(hook(self), t); }
-int cb_rank_done(void* self, int rank, StepTicket t, void* stream) { return rank_done_ticket(hook(self), rank, t, stream); }
+int cb_before_pass(void* self, int rank, BcMoeRemoteTicket t, void* stream) { return before_pass(hook(self), rank, mailbox_ticket(t), stream); }
+int cb_admit(void* self, BcMoeRemoteTicket* out, int try_only, int world) {
+    StepTicket t{};
+    const int rc = admit_ticket(hook(self), out ? &t : nullptr, try_only, world);
+    if (out) *out = engine_ticket(t);
+    return rc;
+}
+int cb_bind(void* self, BcMoeRemoteTicket t, int64_t step) { return bind_ticket(hook(self), mailbox_ticket(t), step); }
+int cb_cancel(void* self, BcMoeRemoteTicket t) { return cancel_ticket(hook(self), mailbox_ticket(t)); }
+int cb_host_done(void* self, BcMoeRemoteTicket t) { return host_done_ticket(hook(self), mailbox_ticket(t)); }
+int cb_rank_done(void* self, int rank, BcMoeRemoteTicket t, void* stream) { return rank_done_ticket(hook(self), rank, mailbox_ticket(t), stream); }
 /* The fault stop: interrupt so every blocked admission and completion wait fails now. A clean stop never calls this. */
 void cb_fault(void* self) { hook(self).ledger.interrupt(); }
 void cb_finish_admission(void* self) { (void)hook(self).ledger.finish_admission(); }
@@ -1036,24 +1047,24 @@ void cb_close(void* self) {
  * The state lives in the generation (this allocates it; cb_close frees it). Only one generation can hold the helper
  * segment at a time, because the segment is one named process-wide resource: a second engine asking while one holds
  * it is refused with BUSY before anything is mapped. */
-extern "C" int bc_moe_remote_plugin_open(const EngineOpenArgs* args, EnginePlugin* out) {
+extern "C" int bc_moe_remote_plugin_open(const BcMoeRemoteOpenArgs* args, BcMoeRemotePlugin* out) {
     /* Failure-atomic: every check precedes the first allocation, and every later failure releases what it took; the
      * engine never calls close for a failed open. */
-    if (!args || !out || args->struct_size != sizeof(EngineOpenArgs) || out->struct_size != sizeof(EnginePlugin) ||
+    if (!args || !out || args->struct_size != sizeof(BcMoeRemoteOpenArgs) || out->struct_size != sizeof(BcMoeRemotePlugin) ||
         args->capacity_limit == 0 || args->ranks < 1 || args->slot_base < 0)
-        return kOpenRefused;
+        return BC_MOE_REMOTE_REFUSED;
     static std::mutex open_mu;
     std::lock_guard<std::mutex> lock(open_mu);
-    if (g_live.busy()) return kOpenBusy;
+    if (g_live.busy()) return BC_MOE_REMOTE_BUSY;
     auto* h = new (std::nothrow) HookState;
-    if (!h) return kOpenRefused;
+    if (!h) return BC_MOE_REMOTE_REFUSED;
     h->slot_base = args->slot_base;
     h->ranks = args->ranks;
     /* Publish first: the hook's own placement thread starts inside open_mailbox and calls the entry points by serial. */
-    if (!g_live.publish(h)) { delete h; return g_live.exhausted() ? kOpenRefused : kOpenBusy; }
-    if (!open_mailbox(*h, args->capacity_limit)) { g_live.unpublish(h); delete h; return kOpenRefused; }
+    if (!g_live.publish(h)) { delete h; return g_live.exhausted() ? BC_MOE_REMOTE_REFUSED : BC_MOE_REMOTE_BUSY; }
+    if (!open_mailbox(*h, args->capacity_limit)) { g_live.unpublish(h); delete h; return BC_MOE_REMOTE_REFUSED; }
     h->opened = true;
-    *out = EnginePlugin{sizeof(EnginePlugin), h, cb_close, cb_layer_map, cb_owns_expert, cb_burst, cb_before_pass, cb_admit,
+    *out = BcMoeRemotePlugin{sizeof(BcMoeRemotePlugin), h, cb_close, cb_layer_map, cb_owns_expert, cb_burst, cb_before_pass, cb_admit,
                         cb_bind, cb_cancel, cb_host_done, cb_rank_done, cb_fault, cb_finish_admission,
                         cb_wait_finished,
                         (int64_t)(r3::epoch::Deadlines{}.quiesce_ns / 1000000ull),

@@ -4,11 +4,19 @@
 
 A separate `r3_moe_worker` process per helper card owns routed experts and computes their rows over a pinned-host mailbox with GPU-side signals. `libbc_moe_host.so` is the engine's host side of the production `rad0002_moe_remote_handoff` hooks; the kernel libraries that fill their operations are the `libr3moe` component's.
 
+## Engine integration
+
+The [engine directory](engine/) owns the factory ABI, generation lifetime, placement and block helpers, and architecture test fakes. The route observer and idle-prefetch hooks live here too. Both sides of the factory use the same ABI header. Tickets and expert forms cross into the mailbox field by field, with size and offset checks at compile time.
+
+The native build checks for the rad0002 include in `core/engine.h` before adding the engine source, header paths, SDK headers and factory test. The unpatched native recipe skips them. The host scheduler gate snapshots the remote MoE component and uses the same CMake entry point with HIP off, so it links admission into `rad_core` and skips the GPU worker. Changes here leave the helper protocol, layout keys and cache budget unchanged.
+
 ## Outcome
 
 The **engine hand-off patch** is validated in the Radiance production `serving-core` set; the component's individual settings retain their own states in `component.toml` (some are experimental/diagnostic rather than production defaults). See the [Flash-Next results](../../../../docs/reference/engines/radiance/models/qwen3.8-flash-next.md) for measured helper deployments.
 
 ## Detail
+
+The worker checks each provider and its target card through the registry. Its W4 launcher uses the [default engine snapshot](RSC06_KERNEL_CONFIG.md). Older stored plans can be [converted once](../serving/README.md#converting-stored-manifests-records-migrate).
 
 For live placement control, read [ADMISSION.md](ADMISSION.md): the per-step **admission ledger**, GPU consumption proof, safe lane/helper **drain**, placement quiescence and reopen, and same-placement **epoch cycles**. Draining gates admission and requires proof that the old placement has finished before a new epoch can begin; epoch cycles alone do **not** move expert ownership or migrate weights.
 

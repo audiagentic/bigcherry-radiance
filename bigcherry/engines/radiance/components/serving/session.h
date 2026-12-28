@@ -32,6 +32,7 @@
 #include <nlohmann/json.hpp>
 
 #include "callback_boundary.h"
+#include "session_control.h"
 #include "helper_vram.h"
 #include "lab_experiment.h"
 #include "serving.h"
@@ -270,6 +271,7 @@ struct QualityScore {
 struct HeldControl {
     int lock = -1, listen = -1;
     std::filesystem::path socket;
+    std::vector<std::string> warnings;   // why the first owner gave up, for the second one's start report
     HeldControl() = default;
     HeldControl(const HeldControl&) = delete;
     HeldControl& operator=(const HeldControl&) = delete;
@@ -278,8 +280,9 @@ struct HeldControl {
 
 struct Session {
     PowerHook power_hook;
-    // Set: this owner may end in kMeasureAgain when the engine's plan check refuses a stored measurement; it asks only
-    // after every child exited and power was restored, and the answer says whether this process may still use the cards.
+    // Set: this owner may end in kMeasureAgain when the engine's plan check refuses a stored measurement, or when the
+    // host has less free memory at the start than the plan was made for; it asks only after every child exited and power
+    // was restored, and the answer says whether this process may still use the cards.
     Callback<bool()> may_measure_again;
     HeldControl* held_control = nullptr;   // set by serve_measuring_again
     std::optional<QualityScore> quality;   // foreground native-v3 score against a recorded reference
@@ -327,8 +330,8 @@ struct Session {
 
 // serve()'s result when the same start must run again (only with Session::may_measure_again).
 inline constexpr int kMeasureAgain = -1;
-// serve(), and when the engine refused a stored measurement, exactly one more serve() of a freshly made session, which
-// finds no stored entry and measures.
+// serve(), and when it ended in kMeasureAgain, exactly one more serve() of a freshly made session, which plans again:
+// it measures where the stored entry was refused and removed, and sizes itself to the memory free now.
 int serve_measuring_again(const Callback<Session()>& make);
 
 /* The owner, in the foreground: 0 after a requested stop with every child exited; non-zero after a refusal, a
@@ -341,13 +344,6 @@ int serve(const Session& session);
  * (1). */
 int start_detached(const std::vector<std::string>& self_argv, const std::filesystem::path& run_dir,
                    std::chrono::milliseconds timeout);
-
-/* The control socket client: "status" or "stop". The owner's reply (JSON), or nothing when no owner answers. */
-std::optional<nlohmann::json> control(const std::filesystem::path& run_dir, const std::string& command,
-                                      std::chrono::milliseconds timeout);
-
-/* The last session record in the run directory, if any. */
-std::optional<nlohmann::json> read_record(const std::filesystem::path& run_dir);
 
 /* --- the engine-only plan step
  * ------------------------------------------------------------------------------------ */

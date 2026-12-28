@@ -28,8 +28,10 @@ std::map<std::string, int> cards_by_arch(const nlohmann::json& facts);
 // Every config in `dirs` whose name or model path contains `model` (empty: every config), with whether this host's cards
 // fit it and why not. Sorted best first: fitting configs, most cards used, recommended, longest
 // context, then name.
+// With `unreadable`, a file that cannot be read is named there, with the reason, instead of ending the search.
 std::vector<Candidate> candidates(const std::vector<std::filesystem::path>& dirs, const std::string& model,
-                                  const std::map<std::string, int>& cards);
+                                  const std::map<std::string, int>& cards,
+                                  std::vector<std::string>* unreadable = nullptr);
 
 // The text written for the chosen candidate: a header naming the template and the detected cards, then the template's
 // YAML unchanged.

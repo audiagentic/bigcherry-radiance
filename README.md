@@ -1,3 +1,22 @@
+# BigCherry's build of Radiance
+
+**This branch is not upstream Radiance.** It is BC Radiance 2130.7.0: Radiance v2.13.0 with
+BigCherry's patches applied to the engine and BigCherry's own parts in [`bigcherry/`](bigcherry/README.md): kernel
+libraries, the `bc-serve` and `bc-release` tools, helper cards for MoE experts, and the KV cache and scheduling code.
+[What each feature does and how to turn it on](bigcherry/docs/BIGCHERRY_FEATURES.md).
+
+Build from the root of this clone (needs the ROCm SDK; default GPU targets `gfx1201`, `--targets` narrows them):
+
+```sh
+bigcherry/build.sh --rocm "$ROCM_PATH" --out ../build
+```
+
+[Details of this branch](bigcherry/README.md) and the
+[BigCherry source of this release](https://github.com/audiagentic/bigcherry/tree/c693c30835231c31a4f687c2bfe8a07bd09d3a39).
+What follows is upstream's own README.
+
+---
+
 # radiance
 
 An inference server for AMD GPUs written in C++20 and HIP. It serves language and vision-language models, embeddings, rerankers, speech recognition, text-to-speech, music, image, video and 3D generation behind one process and one port.

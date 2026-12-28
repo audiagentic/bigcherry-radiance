@@ -109,8 +109,27 @@ inline void collect_ranks(Json& doc, const Json& run) {
         doc["stated_cache_spill"] = true;
 }
 
+// The max-model-len row shows the length that is served. The engine's own row says what was asked: a derived length the
+// cache cut short still reads as the model's, and a stated one that was lowered reads as if it had been stated so.
+inline void served_length(Json& doc, const std::string& stated) {
+    auto* row = find(doc.at("rows"), "max-model-len");
+    if (!row || !row->contains("value") || !doc.contains("max_model_len") || !(doc.at("max_model_len") > 0)) return;
+    const std::string served = doc.at("max_model_len").dump();
+    const auto text = [](const Json& v) { return v.is_string() ? v.get<std::string>() : v.dump(); };
+    const std::string shown = text(row->at("value"));
+    const bool lowered = !stated.empty() && stated != served;
+    if (!lowered && shown == served) return;
+    (*row)["value"] = served;
+    (*row)["source"] = "derived";
+    (*row)["why"] = lowered ? "lowered from " + stated : "limited by the cache; the model allows " + shown;
+    if (lowered) (*row)["asked_for"] = stated;
+}
+
 inline Json collect(Json doc, const Json& engine) {
     auto& rows = doc.at("rows");
+    std::string stated;   // the config's own max-model-len, before the engine's row replaces the launcher's
+    if (const auto* own = find(rows, "max-model-len"); own && own->value("source", "") == "config" && own->contains("value"))
+        stated = own->at("value").is_string() ? own->at("value").get<std::string>() : own->at("value").dump();
     for (const auto& group : {"configuration", "derived"}) {
         const bool derived = std::string_view(group) == "derived";
         if (!engine.at(group).is_array()) throw std::invalid_argument("invalid diagnostics");
@@ -146,6 +165,7 @@ inline Json collect(Json doc, const Json& engine) {
         doc["engine_version"] = run.value("version", "");
         if (run.contains("host_weight_bytes") && run.at("host_weight_bytes").is_number_integer())
             doc["host_weight_bytes"] = run.at("host_weight_bytes");
+        served_length(doc, stated);
     }
     return doc;
 }

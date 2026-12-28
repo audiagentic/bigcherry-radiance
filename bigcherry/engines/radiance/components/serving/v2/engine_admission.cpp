@@ -31,6 +31,7 @@ Json engine_admission_to_json(const EngineAdmission& a) {
             {"measuring", a.measuring},
             {"bdfs", a.bdfs},
             {"rank_devices", a.rank_devices ? Json(*a.rank_devices) : Json(nullptr)},
+            {"kernels", a.kernels},
             {"host", {{"pool_mib_per_rank", a.host_pool_mib_per_rank}, {"kv_mib", a.host_kv_mib},
                       {"reserve_mib", a.host_reserve_mib},
                       {"kv_tier_verify", a.kv_tier_verify},
@@ -63,6 +64,7 @@ v2::Result<EngineAdmission> engine_admission_from_json(const Json& j) {
         a.bdfs = strings(w.at("bdfs"), w.path("bdfs"));
         if (a.bdfs.empty()) throw Fault{v2::ConfigErrorCode::invalid_value, w.path("bdfs"), "no engine device"};
         if (const Json& r = w.at("rank_devices"); !r.is_null()) a.rank_devices = strings(r, w.path("rank_devices"));
+        a.kernels = strings(w.at("kernels"), w.path("kernels"));
         {
             Wire h(w.at("host"), "engine_admission.host");
             const auto size = [&](const char* key) {
@@ -158,6 +160,7 @@ v2::Result<EngineAdmission> engine_admission_from_manifest(const v2::Manifest& m
     a.measuring = measuring;
     a.bdfs = spec.processes.engine.device.gpus;
     a.rank_devices = spec.processes.engine.device.rank_devices;
+    a.kernels = spec.processes.engine.runtime.kernels;
     a.host_pool_mib_per_rank = spec.resources.host.pool_mib;
     a.host_kv_mib = spec.resources.host.kv_mib;
     a.host_reserve_mib = spec.resources.host.reserve_mib;

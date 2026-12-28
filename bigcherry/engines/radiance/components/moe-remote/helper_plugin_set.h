@@ -4,13 +4,10 @@
 // the configured order (an override library ahead of the card's own), the generic marker (rad_plugin_uses_generic /
 // rad_plugin_generic: the shared-kernel build is kept and ranked after the last library that imports it), the ABI version and
 // layout fingerprint checks, rad_plugin_open / close, and the registry's own cleanup of a set that did not finish loading.
-// What stays here is what the Registry does not know: an architecture-family check against the card, and the helper
-// configuration each provider takes once, before any callback runs.
+// The helper checks that each named provider covers its card.
 #pragma once
-#include "worker_plugin_config.h"
 #include "plugin/registry.h"
 #include <cstring>
-#include <dlfcn.h>
 #include <string>
 #include <vector>
 
@@ -84,11 +81,9 @@ inline bool names_plugin(const HelperPluginPlan& plan, const rad::Plugin& p) {
 }
 
 // Loads the planned libraries into `registry` for card `device` (architecture `arch`; device -1 filters nothing), refusing a set
-// that cannot serve it, and hands each provider the helper configuration, which a library accepts once. On a refusal the loaded
-// set stays in `registry`, whose destructor closes every opened library (rad_plugin_close); the helper then ends, so a library
-// configured before the refusal is never used.
+// that cannot serve it. The registry closes every opened library on destruction.
 inline bool load_helper_plugins(rad::Registry& registry, const HelperPluginPlan& plan, int device, const std::string& arch,
-                                const bc::serving::HelperSettings& settings, std::string* why) {
+                                std::string* why) {
     registry.set_code_device(device);
     const int rc = registry.load_dirs({plan.dir}, plan.hierarchy);
     if (rc != RAD_OK) {
@@ -128,27 +123,6 @@ inline bool load_helper_plugins(rad::Registry& registry, const HelperPluginPlan&
     }
     if (!any) {
         if (why) *why = "no kernel library loaded";
-        return false;
-    }
-    // Every loaded kernel library that exports the configuration takes it, and one that exports it and refuses is a refusal. A
-    // library with no export is skipped, named or not: an imported shared-kernel build may export none, and upstream's own
-    // library for a card (the unpatched one listed after BigCherry's) cannot. The helper must still be configured, so a plan
-    // that names libraries is refused when none of them took the configuration (a mistyped or stripped library cannot leave it
-    // silently unconfigured).
-    bool names_any = false, named_configured = false;
-    for (const rad::Plugin& p : registry.plugins()) {
-        if (p.kind != RAD_PLUGIN_KERNEL) continue;
-        const bool named = names_plugin(plan, p);
-        names_any = names_any || named;
-        if (!dlsym(p.handle, "bc_r4d_configure_helper")) continue;
-        if (!configure_plugin(p.handle, settings)) {
-            if (why) *why = "kernel library " + p.name + " refused the helper configuration";
-            return false;
-        }
-        named_configured = named_configured || named;
-    }
-    if (names_any && !named_configured) {
-        if (why) *why = "no kernel library the configuration names exports bc_r4d_configure_helper, so the helper settings were not installed";
         return false;
     }
     return true;

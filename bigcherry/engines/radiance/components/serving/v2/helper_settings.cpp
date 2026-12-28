@@ -72,9 +72,6 @@ v2::Result<HelperSettings> helper_settings(const v2::Manifest& m, std::string_vi
     s.vecio = c.kernels.vecio;
     s.sparse_act = c.kernels.sparse_act;
     s.moe_form = u32(c.kernels.moe_form);
-    s.native = c.kernels.native;
-    s.fp16 = c.kernels.fp16;
-    s.ahalf = c.kernels.ahalf;
 
     s.live_policy = h.placement.live_policy;
     s.live_calibration = h.placement.live_calibration;
@@ -85,9 +82,6 @@ v2::Result<HelperSettings> helper_settings(const v2::Manifest& m, std::string_vi
     }
     if (m.spec.experiment && m.spec.experiment->diagnostics) {
         const v2::Diagnostics& d = *m.spec.experiment->diagnostics;
-        if (d.gemv) {
-            if (d.gemv->probe_mode) s.moe_probe = u32(*d.gemv->probe_mode);
-        }
         if (d.lanes) {
             if (d.lanes->capture_file && *d.lanes->capture_file) s.capture = **d.lanes->capture_file;
             if (d.lanes->capture_every) s.capture_every = u32(*d.lanes->capture_every);
@@ -155,16 +149,12 @@ Json helper_settings_to_json(const HelperSettings& s) {
     o["moe_form"] = s.moe_form;
     o["vecio"] = s.vecio;
     o["sparse_act"] = s.sparse_act;
-    o["native"] = s.native;
-    o["fp16"] = s.fp16;
-    o["ahalf"] = s.ahalf;
     o["capture"] = s.capture;
     o["poison"] = s.poison;
     o["test_stop_at"] = s.test_stop_at;
     o["capture_every"] = s.capture_every;
     o["capture_max"] = s.capture_max;
     o["trace"] = s.trace;
-    o["moe_probe"] = s.moe_probe;
     o["sweep_fast"] = s.sweep_fast;
     o["live_policy"] = s.live_policy ? v2::encode(*s.live_policy) : Json(nullptr);
     o["live_calibration"] = s.live_calibration ? v2::encode(*s.live_calibration) : Json(nullptr);
@@ -224,16 +214,12 @@ v2::Result<HelperSettings> helper_settings_from_json(const Json& j) {
         s.moe_form = w.u32("moe_form");
         s.vecio = w.boolean("vecio");
         s.sparse_act = w.boolean("sparse_act");
-        s.native = w.boolean("native");
-        s.fp16 = w.boolean("fp16");
-        s.ahalf = w.boolean("ahalf");
         s.capture = w.text("capture");
         s.poison = w.text("poison");
         s.test_stop_at = w.text("test_stop_at");
         s.capture_every = w.u32("capture_every");
         s.capture_max = w.u32("capture_max");
         s.trace = w.u32("trace");
-        s.moe_probe = w.u32("moe_probe");
         s.sweep_fast = w.boolean("sweep_fast");
         s.live_policy = nested<v2::LivePolicy>(w, "live_policy");
         s.live_calibration = nested<v2::LiveCalibration>(w, "live_calibration");

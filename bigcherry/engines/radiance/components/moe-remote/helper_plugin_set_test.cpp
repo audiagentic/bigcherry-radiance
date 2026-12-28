@@ -32,11 +32,10 @@ static std::string scenario(const char* name, std::initializer_list<const char*>
     return dir.string();
 }
 static std::vector<std::string> names(std::initializer_list<const char*> v) { return {v.begin(), v.end()}; }
-static bool load(rad::Registry& r, const std::string& dir, std::initializer_list<const char*> hierarchy, const char* arch, std::string* why,
-                 bc::serving::HelperSettings s = {}) {
+static bool load(rad::Registry& r, const std::string& dir, std::initializer_list<const char*> hierarchy, const char* arch, std::string* why) {
     r3_serving::HelperPluginPlan plan{dir, names(hierarchy)};
     struct Dump { std::string* w; ~Dump() { if (getenv("MOCK_VERBOSE") && w) std::fprintf(stderr, "why: %s\n", w->c_str()); } } dump{why};
-    return r3_serving::load_helper_plugins(r, plan, -1, arch, s, why);
+    return r3_serving::load_helper_plugins(r, plan, -1, arch, why);
 }
 static int plugin_index(const rad::Registry& r, const char* name) {
     for (size_t i = 0; i < r.plugins().size(); ++i) if (r.plugins()[i].name == name) return (int)i;
@@ -148,38 +147,6 @@ int main(int argc, char** argv) {
         }
         const std::string events = log_text();
         assert(count(events, "mock_a open") == 1 && count(events, "mock_a close") == 1);
-    }
-    // The configuration: delivered to every provider once the set loaded; a provider without the export refuses the set.
-    {
-        const std::string dir = scenario("config", {"mock_a", "mock_b", "mock_gen"});
-        bc::serving::HelperSettings s;
-        s.native = 1; s.fp16 = 0; s.ahalf = 1; s.moe_probe = 2;
-        rad::Registry r;
-        assert(load(r, dir, {"libmock_a.so", "libmock_b.so"}, "gfx1100", &why, s));
-        for (const rad::Plugin& p : r.plugins()) {
-            if (p.kind != RAD_PLUGIN_KERNEL) continue;
-            auto cur = reinterpret_cast<const BcR4dHelperConfig* (*)()>(dlsym(p.handle, "bc_r4d_helper_config"));
-            assert(cur && cur() && cur()->native == 1 && cur()->fp16 == 0 && cur()->ahalf == 1 && cur()->moe_probe == 2);
-        }
-        // A named library with no export is skipped when another named library took the configuration (upstream's own library
-        // listed after BigCherry's cannot export it); that other library holds the settings.
-        const std::string dir2 = scenario("noconf", {"mock_a", "mock_noconf"});
-        rad::Registry r2;
-        assert(load(r2, dir2, {"libmock_a.so", "libmock_noconf.so"}, "gfx1100", &why, s));
-        for (const rad::Plugin& p : r2.plugins()) {
-            if (p.kind != RAD_PLUGIN_KERNEL) continue;
-            auto cur = reinterpret_cast<const BcR4dHelperConfig* (*)()>(dlsym(p.handle, "bc_r4d_helper_config"));
-            if (p.name == "mock_a") assert(cur && cur() && cur()->native == 1);
-            else assert(!cur);   // the skipped library was not configured
-        }
-        // No named library took the configuration: refused, so the helper is never left silently unconfigured.
-        const std::string dir3 = scenario("noconf-only", {"mock_noconf"});
-        rad::Registry r3;
-        assert(!load(r3, dir3, {"libmock_noconf.so"}, "gfx1100", &why) && why.find("exports bc_r4d_configure_helper") != std::string::npos);
-        // A library that exports the entry and rejects the configuration still refuses the set, whatever else took it.
-        const std::string dir4 = scenario("reject", {"mock_a", "mock_reject"});
-        rad::Registry r4;
-        assert(!load(r4, dir4, {"libmock_a.so", "libmock_reject.so"}, "gfx1100", &why) && why.find("mock_reject") != std::string::npos);
     }
     std::puts("helper_plugin_set_test: ok");
     return 0;

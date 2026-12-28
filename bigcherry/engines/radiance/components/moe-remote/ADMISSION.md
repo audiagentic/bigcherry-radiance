@@ -123,7 +123,7 @@ There is **no hard scheduler bound** on outstanding GPU parents:
   rather than waiting. The ring is a resource ceiling reference, **not**
   evidence that upstream restricts prefill to that many live parents.
 
-rad0002's own core/place/bc_moe_remote.cpp derives the ledger ceiling as
+The component’s `engine/core/place/bc_moe_remote.cpp` derives the ledger ceiling as
 `extent(RouteSlot::staging) + BcMoeRemoteAdmission::kIssueAheadDepth`:
 the engine's existing ring plus its single explicit ahead reservation
 (33 at this pin). Registration passes this ceiling through the size-checked

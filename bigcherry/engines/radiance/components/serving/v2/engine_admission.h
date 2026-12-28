@@ -22,6 +22,7 @@ struct EngineAdmission {
     bool measuring = false;               // the measuring start (rad0011 --plan-memory): no expected plan exists yet
     std::vector<std::string> bdfs;        // the ordered engine rank devices, as BDFs
     std::optional<std::vector<std::string>> rank_devices;
+    std::vector<std::string> kernels;     // the plan's kernel list; the engine takes it when its config states none
     int64_t host_pool_mib_per_rank = 0, host_kv_mib = 0, host_reserve_mib = 0;
     std::string kv_tier_verify;           // --kv-tier-verify with a host tier; "" without one
     std::optional<int64_t> checkpoint_slots;

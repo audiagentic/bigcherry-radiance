@@ -7,7 +7,28 @@ static void check(bool ok) {
     if (!ok) throw std::runtime_error("unexpected feature report");
 }
 
+// RSC55: the row shows the served length, with where it came from when that is not what was asked.
+static void served_length_rows() {
+    namespace eff = bc::serving::effective;
+    const auto report = [](const char* source, const char* launched, const char* engine_value, int served) {
+        Json doc = {{"config", "k"}, {"rows", Json::array({{{"option", "max-model-len"}, {"value", std::stoi(launched)},
+                                                              {"source", source}, {"why", "layout"}}})}};
+        const Json engine = {{"configuration", Json::array({{{"option", "--max-model-len"}, {"value", engine_value},
+                                                             {"source", "default"}}})},
+                             {"derived", Json::array()},
+                             {"hardware", {{"run", {{"version", "x"}, {"max_model_len", served}}}}}};
+        return eff::collect(doc, engine).at("rows").at(0);
+    };
+    const auto derived = report("derived", "89040", "1048576", 89040);
+    check(derived["value"] == "89040" && derived["why"] == "limited by the cache; the model allows 1048576");
+    const auto lowered = report("config", "262144", "257808", 257808);
+    check(lowered["value"] == "257808" && lowered["asked_for"] == "262144" && lowered["why"] == "lowered from 262144");
+    const auto same = report("config", "4096", "4096", 4096);
+    check(same["value"] == "4096" && !same.contains("asked_for") && same["source"] != "derived");
+}
+
 int main() {
+    served_length_rows();
     auto doc = launcher(Json::object(), Json::object(), "");
     const std::string ready = "r3_moe_worker: state prequeue=on lanes=2 wanted=2 reason=ready experts=35 bytes=6000000000\n";
     const std::string off = "r3_moe_worker: state prequeue=off lanes=0 wanted=0 reason=";
@@ -54,4 +75,11 @@ int main() {
     }
     report_features(doc, "engine ready", {});
     check(doc["warnings"].size() == 2);
+    auto lowered = doc;
+    lowered["warnings"] = lowered["warnings"].array();   // only this report's warnings are counted
+    const std::string said = "W setting lowered: kv-cache-tokens 9 does not fit; 8 used";
+    report_features(lowered, said + "\n" + said + "\nengine ready", {});
+    // said twice, listed once, ahead of the features that are not acting
+    check(lowered["warnings"][0] == "kv-cache-tokens 9 does not fit; 8 used");
+    check(std::count(lowered["warnings"].begin(), lowered["warnings"].end(), lowered["warnings"][0]) == 1);
 }

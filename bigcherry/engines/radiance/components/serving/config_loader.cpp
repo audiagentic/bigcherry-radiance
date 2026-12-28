@@ -16,7 +16,7 @@ namespace {
 const std::set<std::string> kSettingsTables = {"service", "engine", "tuning", "memory", "helper", "handoff", "kernels", "diagnostics"};
 }  // namespace
 
-std::filesystem::path config_yaml_for(const std::string& name, const std::vector<std::filesystem::path>& given) {
+std::vector<fs::path> config_dirs(const std::vector<fs::path>& given) {
     std::vector<fs::path> dirs = given;
     if (dirs.empty())
         if (const char* env = std::getenv("BIGCHERRY_CONFIGS"))
@@ -25,6 +25,11 @@ std::filesystem::path config_yaml_for(const std::string& name, const std::vector
                 std::getline(parts, part, ':');
                 if (!part.empty()) dirs.emplace_back(part);
             }
+    return dirs;
+}
+
+fs::path config_yaml_for(const std::string& name, const std::vector<fs::path>& given) {
+    const auto dirs = config_dirs(given);
     if (name.empty() || name.find('/') != std::string::npos) return {};
     for (const fs::path& dir : dirs) {
         const fs::path candidate = fs::is_directory(dir) ? dir / (name + ".yaml") : fs::path{};

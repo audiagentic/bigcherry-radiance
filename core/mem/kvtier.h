@@ -16,10 +16,13 @@
  *                                        ^                                  |
  *                                        +------------(a hit restores)------+
  *
- * Host memory is the last tier. What is copied, which host-only entries make room and which
- * entries leave VRAM are the cache method's decisions (BigCherry's components/kv-cache, chosen by
- * --kv-cache-method); this object and the prefix cache check each one against what they own. A
- * copy the method gives up on is not taken and its entry stays in VRAM only. Nothing goes to disk: a disk tier would be written at the prefill rate to save re-prefills
+ * With BigCherry the cache method decides which copies to keep (components/kv-cache).
+ * Host memory is the last tier. When a copy needs a slot and the arena is full, the least
+ * valuable host-only entries are dropped, one per copy refused, and only ones less valuable than
+ * that copy: older, or as old and deeper in their chain. A copy nothing can make room for is not
+ * taken and its entry stays in VRAM only. A conversation larger than the tier so keeps its start
+ * on the host, the part a lookup reaches first, instead of dropping its first block for its last
+ * one. Nothing goes to disk: a disk tier would be written at the prefill rate to save re-prefills
  * only for what outgrows VRAM and host memory together. Every entry also expires after
  * --prefix-cache-ttl seconds unused, from whichever tier holds it (PrefixCache::expire).
  *

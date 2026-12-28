@@ -160,7 +160,7 @@
     const auto r3_settings = r3_moe_settings();
     const bool r3_native = !I8 && W4 == 2 && r3_settings.native;
     const uint32_t r3_form = !r3_native ? 0u : !r3_settings.fp16 ? 1u :
-        2u + 2u * (r3_settings.moe_probe & 3u) + (r3_settings.ahalf ? 1u : 0u);
+        2u + (r3_settings.ahalf ? 1u : 0u);
     if (r3_form && parts > 0xFFFF) return R4D_NO(RAD_E_SHAPE);
     const uint32_t mode = (a_sorted ? 1u : 0u) | (cshift << 1) | ((uint32_t)(skip_mod6 + 1) << 4) |
                           (a_group != (long long)kBlock ? 8u : 0u) | ((uint32_t)parts << 8) | (r3_form << 24);

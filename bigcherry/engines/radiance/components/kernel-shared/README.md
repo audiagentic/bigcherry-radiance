@@ -8,3 +8,4 @@ Source that more than one kernel library compiles, each for its own card. It bui
 - `mxfp4/` holds the group-32 activation constraints and the fused operand shape extractor for `libr2d-bc` and `libr3d-bc`. Both build against the same pinned upstream row table.
 - `generic/` builds the upstream generic fallback under the plugin name for each card. Both `libr2d` and `libgeneric-gfx11` include `bc_generic.cmake` and call `bc_add_generic(name targets)`.
 - `host/registry.cpp` registers the rotated input quantiser and the component's extra rows for `libr2d-bc` and `libr4d-bc`. Each component compiles upstream `libr4d/r4d_shapes.cpp` directly.
+- `w4/` holds the W4 GEMV launch, host row contract, per-card row bands and decode kernels for all three card libraries.

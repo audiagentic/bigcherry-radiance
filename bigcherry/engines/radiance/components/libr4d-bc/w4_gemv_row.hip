@@ -5,7 +5,7 @@
 #include <atomic>
 #include <cstdio>
 
-#include "../libr2d-bc/r2_w4_gemv_launch.h"
+#include "../kernel-shared/w4/r2_w4_gemv_launch.h"
 #include "r4d_plugin.h"
 
 namespace bc_w4_gemv {

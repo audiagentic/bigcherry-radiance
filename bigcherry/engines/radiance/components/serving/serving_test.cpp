@@ -1,7 +1,11 @@
 #ifdef NDEBUG
 #undef NDEBUG // Assertions are test requirements even in RelWithDebInfo.
 #endif
+#include "managed_kernels.h"
+#include "start_rates.h"
 #include "records_rekey.h"
+#include "records_migrate.h"
+#include "jcs.h"
 #include "../moe-remote/heat_publication.h"
 #include "calibration.h"
 #include "config_loader.h"
@@ -69,7 +73,7 @@
 
 namespace {
 // An engine-free resolver test names a config; production gets it from its YAML through the inspector, so the test hands
-// the resolver the matching preset (test_config_fixture.h: one per shipped layouts/radiance/test/NAME.yaml).
+// the resolver the matching preset (test_config_fixture.h reads it from the layout of that name).
 bc::serving::Resolved tresolve(bc::serving::Options options, const nlohmann::json& facts,
                                const bc::serving::NativeEngineSettings* native = nullptr) {
     if (!options.inspected)
@@ -1805,7 +1809,9 @@ void session_engine_plan(Fixture& t) {
             if (end == std::string::npos) break;
             begin = end + 1;
         }
-        std::reverse(expected_kernels.begin(), expected_kernels.end());
+        assert(expected_kernels.at(0) == "libexchange_gfx11");
+        assert(expected_kernels.at(1) == "libexchange");
+        std::reverse(expected_kernels.begin() + 2, expected_kernels.end());  // Keep both exchange providers first.
         const int native_port = select_free_port();
         const Json execution_settings = {
             {"max_batched_tokens", 384}, {"checkpoint_interval", 1536}, {"kv_dtype", "i8"},
@@ -1862,6 +1868,12 @@ void session_engine_plan(Fixture& t) {
                     assert(plan.argv.empty() && plan.helpers.empty());   // nothing was prepared to start
                 } catch (const ss::PlanFailed& error) {
                     refusal = error.what();
+                } catch (const std::runtime_error& error) {
+                    // resolve() checks provider presence and order before the planner wraps failures.
+                    refusal = error.what();
+                    if (refusal.find("native config admission: kernel list lacks topology plugin libexchange") != 0 &&
+                        refusal.find("native config admission: libexchange") != 0)
+                        throw;
                 }
                 for (const ss::ChildKind kind : kinds)
                     assert(kind == ss::ChildKind::native_config_inspector);   // never a writer, helper or engine
@@ -1874,6 +1886,22 @@ void session_engine_plan(Fixture& t) {
             };
             if (const std::string pass = preflight([](ss::Env&) {}); !pass.empty())
                 throw std::runtime_error("preflight: a matching YAML was refused: " + pass);
+            // No server.kernels: the list comes from archs.yaml engine-plugins, so the start is not refused.
+            if (const std::string pass = preflight([](ss::Env& env) { env["TEST_NATIVE_INSPECT_KERNELS"] = "[]"; });
+                !pass.empty())
+                throw std::runtime_error("preflight: a YAML without server.kernels was refused: " + pass);
+            for (size_t i : {0u, 1u}) {
+                const auto exchange = expected_kernels.at(i).get<std::string>();
+                Json list = expected_kernels;
+                list.erase(i);
+                refused_for("kernel list lacks topology plugin " + exchange, [&](ss::Env& env) {
+                    env["TEST_NATIVE_INSPECT_KERNELS"] = list.dump();
+                });
+                list.push_back(exchange);
+                refused_for(exchange + " must precede", [&](ss::Env& env) {
+                    env["TEST_NATIVE_INSPECT_KERNELS"] = list.dump();
+                });
+            }
             // Trace is a property of the matched binary, not an authored config or runtime flag.
             for (const std::string capability : {"false", "missing", "true", "1"}) {
                 const auto failure = preflight([&](ss::Env& env) {
@@ -2254,14 +2282,47 @@ void session_engine_plan(Fixture& t) {
                fs::path(ss::read_stored_index(cache_tripwire).directory) / carried.manifest.filename());
         fs::remove(native_yaml);
 
+        // A release change preserves the lookup key. Recreate an old helper field in an
+        // otherwise current hit, keeping the index and S8 evidence consistent with it.
+        const auto old_helper_plan = [&] {
+            auto entry = ss::read_stored_index(cache_tripwire);
+            const fs::path path = fs::path(entry.directory) / entry.manifest_filename;
+            Json old = Json::parse(read_text(path));
+            // This engine-only fixture has no helper_common. Use the retired diagnostic
+            // so migration must remove its now-empty optional ancestors as well.
+            old["spec"]["experiment"]["diagnostics"]["gemv"]["probe_mode"] = 1;
+            std::string digest, why;
+            assert(bc::serving::manifest_content_digest(old, &digest, &why));
+            old["metadata"]["content_digest"] = digest;
+            fs::permissions(path, fs::perms::owner_write, fs::perm_options::add);
+            std::ofstream(path) << old.dump(2) << '\n';
+            const fs::path evidence = path.string() + ".s8-evidence.json";
+            Json s8 = Json::parse(read_text(evidence));
+            s8["manifest_digest"] = digest;
+            fs::permissions(evidence, fs::perms::owner_write, fs::perm_options::add);
+            std::ofstream(evidence) << s8.dump(2) << '\n';
+            assert(Json::parse(read_text(path)) == old && Json::parse(read_text(evidence)) == s8);
+            entry.digest = ss::complete_file_identity(path);
+            entry.s8_digest = ss::complete_file_identity_bytes(read_text(evidence));
+            ss::write_stored_index(cache_tripwire, entry);
+            const fs::path index = path.string() + ".replay-index.json";
+            auto beside = ss::read_stored_index(index);
+            beside.digest = entry.digest;
+            beside.s8_digest = entry.s8_digest;
+            ss::write_stored_index(index, beside);
+            assert(ss::lookup_stored_manifest(cache_tripwire, entry.key).manifest == path);
+        };
+
         // A stored measurement the new inputs cannot use measures afresh: here the stored plan's rank record is
         // removed, so nothing can be carried.
-        {
+        // An unconverted helper field must also fall back to measuring without stopping.
+        for (bool old_helper : {false, true}) {
             const auto entry = ss::read_stored_index(cache_tripwire);
             const fs::path attempt_cache = fs::path(entry.directory) / "measurement-attempts" /
                                            entry.native_measurement->attempt_id / "plan-cache";
-            for (const auto& file : fs::directory_iterator(attempt_cache)) fs::remove(file.path());
-            const fs::path unusable_run = run / "native-unusable-store";
+            if (old_helper) old_helper_plan();
+            else for (const auto& file : fs::directory_iterator(attempt_cache)) fs::remove(file.path());
+            const fs::path unusable_run = run / (old_helper ? "native-old-helper" : "native-unusable-store");
             fs::create_directories(unusable_run);
             std::ofstream(native_yaml, std::ios::binary) << native_yaml_bytes;
             const size_t before = inspector_roles.size();
@@ -2286,6 +2347,9 @@ void session_engine_plan(Fixture& t) {
         // from the runtime home: no replay is attempted (it would refuse for the paths the stored manifest embeds), the one reuse line names
         // the carry, no measuring engine runs, and the stored measurement is sealed again under this prefix.
         {
+            old_helper_plan();
+            const auto converted = bc::serving::records_migrate({cache_tripwire.parent_path()}, true);
+            assert(converted.size() == 1 && converted.front().converted == 1 && converted.front().failed.empty());
             const auto entry_before = ss::read_stored_index(cache_tripwire);
             const fs::path first_prefix = rebuilt_home.parent_path().parent_path().parent_path();
             fs::remove_all(first_prefix);
@@ -3581,6 +3645,45 @@ void min_release_check() {
     if (!ok) throw std::runtime_error("min-release: an older release refuses, others do not");
 }
 
+static void test_managed_kernels() {
+    using bc::serving::managed_kernels;
+    auto check = [](bool ok, const char* message) {
+        if (!ok) throw std::runtime_error(message);
+    };
+    using List = std::vector<std::string>;
+    const List old{"libr3d-bc", "libr4d", "libref"};
+    const List both{"libexchange_gfx11", "libexchange", "libr3d-bc", "libr4d", "libref"};
+    check(managed_kernels(1, old) == old, "single rank acquired exchange providers");
+    check(managed_kernels(2, old) == both, "two ranks need exchange providers first");
+    check(managed_kernels(3, old) == both, "three ranks need exchange providers first");
+    check(managed_kernels(3, both) == both, "duplicate providers");
+    for (const auto& explicit_list : {List{"libexchange", "libr4d"}, List{"libexchange_gfx11", "libr3d-bc"},
+                                     List{"libr4d", "libexchange", "libexchange_gfx11"}})
+        check(managed_kernels(3, explicit_list) == explicit_list, "explicit list escaped validation");
+}
+
+static void test_start_rates() {
+    using bc::serving::start_rates;
+    const auto check = [](const std::string& got, const std::string& want) {
+        if (got != want) throw std::runtime_error("start rates: got '" + got + "', want '" + want + "'");
+    };
+    const std::string engine =
+        "I placement: n-gram table copied into pinned memory the cards read, 47.68 GiB in 20.0 s\n"
+        "I placement: n-gram table copied into pinned memory the cards read, 2 B in 0.0 s\n"
+        "I load: one pass over the container, 20.02 GiB read in 8.0 s (2.7 GB/s) for 1 rank(s); 8.0 s of that was the disk\n";
+    const std::string helper = "noise\nr3_moe_worker: bootstrap_stage_timing {\"helper\":0,\"totals\":"
+                               "{\"read\":[22000000000,9,5000000000,1],\"layer_load\":[0,49,25000000000,1]}}\nready\n";
+    check(start_rates(engine, {helper, helper}, 60.0),
+          "start 60.0 s; helpers 22.0 GB in 25.0 s (0.88 GB/s), 22.0 GB in 25.0 s (0.88 GB/s); "
+          "table 51.2 GB in 20.0 s (2.56 GB/s); weights 21.5 GB in 8.0 s (2.69 GB/s); rest 7.0 s");
+    check(start_rates(engine, {}, 20.0),
+          "start 20.0 s; table 51.2 GB in 20.0 s (2.56 GB/s); weights 21.5 GB in 8.0 s (2.69 GB/s)");
+    check(start_rates("I placement: n-gram table in pinned memory the cards read, 1.00 GiB in shared file /x in y, "
+                      "reused (probes match) in 0.5 s\n", {"bootstrap_stage_timing {broken"}, 9.0),
+          "start 9.0 s; table reused (0.5 s); rest 8.5 s");
+    check(start_rates("I server: listening\n", {"no timing line"}, 9.0), "");
+}
+
 int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--bc-serve-exe" && i + 1 < argc) {
@@ -3591,6 +3694,8 @@ int main(int argc, char** argv) {
         }
     }
     try {
+        test_managed_kernels();
+        test_start_rates();
         sha256_vectors();
         config_source_precedence();
         min_release_check();

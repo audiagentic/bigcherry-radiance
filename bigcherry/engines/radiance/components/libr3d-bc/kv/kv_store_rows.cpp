@@ -1,8 +1,8 @@
 // libr4d's KV-store rows (RCS29 S08e part 3): kv_store_fp8 (E4M3 paged cache), kv_store_page16_b16i8 (the resident packed int8 page-16 store) and
 // qk_norm_rope_gate_kv_store_page16_b16i8 (its fused norm / rope / gate form). The launchers are libr4d's: r4d_rad_kv_store_fp8 and r4d_rad_kv_store_b16i8 come from the
-// unit r4d_model_bf16 (built in units/model_bf16.hip), r4d_rad_qk_norm_rope_gate_kv_store from r4d_qk_norm_rope_gate (units/qk_norm.hip); both through the shim headers,
-// no rewrite of either (libr3 carries no block for them). Constraints, priority (R4D_PRIO_ONLY), strings, operand shapes and the fusion hook of the fused row
-// (r4d_fuse_qk_norm_rope_gate_kv_store, libr4d's own, built by fuse.cpp) are libr4d's, field for field; none has a scratch hook or tunable. The other rows of the two units (the
+// unit r4d_model_bf16 (private gfx1100 copy), r4d_rad_qk_norm_rope_gate_kv_store directly from r4d_qk_norm_rope_gate.hip,
+// with the named E4M3 packer in the model unit. Constraints, priority (R4D_PRIO_ONLY), strings, operand shapes and the fusion hook of the fused row
+// (r4d_fuse_qk_norm_rope_gate_kv_store, libr4d's own, from r4d_fuse.cpp) are libr4d's, field for field; none has a scratch hook or tunable. The other rows of the two units (the
 // b16f8, streamed, fp8v4, k6v4 and i4r stores, the logits GEMMs, the streamed fused form) are not selected by any shipped config and stay in libr3
 // (docs/design/radiance-libr3-row-disposition.md). Concurrent 1 is libr4d's answer; chain 2 for the fused row (BigCherry's KV chain list).
 // tools/tests/release/test_kv_store_rows_in_libr3d_bc.py compares this table with libr4d's after macro expansion, field by field.

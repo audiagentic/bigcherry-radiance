@@ -66,21 +66,6 @@ row:
     basis: "component_default"
     from: "helper.combine_threads"
 
-  - leaf: "kernels/native"
-    setting: "R3_MOE_NATIVE"
-    value: true
-    basis: "component_default"
-
-  - leaf: "kernels/fp16"
-    setting: "R3_MOE_FP16"
-    value: true
-    basis: "component_default"
-
-  - leaf: "kernels/ahalf"
-    setting: "R3_MOE_AHALF"
-    value: true
-    basis: "component_default"
-
   - leaf: "kernels/moe_form"
     setting: "R3_MOE_WORKER_MOE_FORM"
     value: 0

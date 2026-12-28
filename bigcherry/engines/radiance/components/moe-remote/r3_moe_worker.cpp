@@ -119,11 +119,6 @@ int main(int argc, char** argv) {
             lanes += s;
         (void)::setenv("GPU_MAX_HW_QUEUES", std::to_string(lanes + 3).c_str(), 0);
     }
-    // Activation markers remain unchanged for log-based performance checks.
-    if (settings.native && settings.fp16)
-        std::fprintf(stderr, "r3_moe_worker: R3_MOE_FP16 on - f16 WMMA MoE GEMM\n");
-    if (settings.native && settings.fp16 && settings.ahalf)
-        std::fprintf(stderr, "r3_moe_worker: R3_MOE_AHALF on - activation tile widened to half at staging\n");
     if (settings.vecio)
         std::fprintf(stderr, "r3_moe_worker: R3_MOE_WORKER_VECIO on - 16-byte lane I/O\n");
     if (settings.sparse_act)

@@ -1,6 +1,5 @@
-// The vision tower's dense attention row and the int8 activation quantiser rows of libr4d (RCS29 S08e part 2): attn_vit_h72_bf16 (unit r4d_attn_vit_h72_bf16, built in units/vit.hip),
-// quant_act_i8g, had_quant_act_i8g and had_quant_act_iq8r (unit r4d_quant_act_fp8, built in units/quant_act.hip). Both units are libr4d's text through the shim, with no rewrite block
-// (libr3 carries none for them). Constraints, priority (R4D_PRIO_ONLY), strings and launchers are libr4d's, field for field; none has a scratch hook, tunable, layout hook or operand shape.
+// quant_act_i8g and had_quant_act_i8g use r4d_quant_act_fp8.hip via had_quant_act_fp8.hip.
+// The conversion primitives come from bc_gfx11_compat.h. The row fields match libr4d.
 // Concurrent 1 is libr4d's answer (no stateful prefix matches); chain 2 for the rows libr4d's kChained names.
 // tools/tests/release/test_quant_vit_rows_in_libr3d_bc.py compares this table with libr4d's after macro expansion, field by field.
 #include <cstring>

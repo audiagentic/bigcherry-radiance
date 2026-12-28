@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <nlohmann/json.hpp>
 #include <charconv>
 #include <cstdio>
@@ -65,6 +66,15 @@ inline void report_features(Json& doc, std::string_view engine, const std::vecto
     auto& features = doc["features"] = Json::object();
     auto& warnings = doc["warnings"];
     if (warnings.is_null()) warnings = Json::array();
+    // RSC55: a size the engine lowered to what fits, one line each.
+    {
+        constexpr std::string_view mark = "setting lowered: ";
+        for (size_t at = engine.find(mark); at != std::string_view::npos; at = engine.find(mark, at + mark.size())) {
+            const auto from = at + mark.size();
+            const Json line = std::string(engine.substr(from, engine.find('\n', from) - from));
+            if (std::find(warnings.begin(), warnings.end(), line) == warnings.end()) warnings.push_back(line);
+        }
+    }
     auto add = [&](const char* id, std::string state, std::string reason) {
         features[id] = {{"state", state}, {"reason", reason}};
         if (state == "not acting") warnings.push_back(std::string(id) + ": " + reason);

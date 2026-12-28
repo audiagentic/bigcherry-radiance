@@ -1,8 +1,8 @@
 // The registered S09 rows are the recurrent GDN update and its two conv-fused forms,
-// BF16 m16, W2A8 and prefetch. The scan and m64 units supply launcher dependencies.
+// BF16 m16, W2A8 and prefetch. The m16 launcher calls m64.
 // Each launcher comes from its own S09 unit.
 // Priority, constraints, strings, operand shapes, layout hooks
-// and the fusion hook (r4d_fuse_gdn_conv_recurrent_update, libr4d's own, built by fuse.cpp) are libr4d's, field for field. The three tunable tables and the geometry
+// and the fusion hook (r4d_fuse_gdn_conv_recurrent_update, libr4d's own, from r4d_fuse.cpp) are libr4d's, field for field. The three tunable tables and the geometry
 // legality callback r4d_tune_valid_gemm are libr4d's text (r4d_rows.cpp): the callback is compared with the pinned source by tools/tests/release/test_dense_gdn_rows_in_libr3d_bc.py,
 // the tables key by key. Concurrent 1 is libr4d's answer for every row here (no stateful prefix matches); chain 2 for the rows libr4d's chain list names. The other rows of
 // these families (the w4/w5/w8 quantised GEMMs, the bf16x12 and logits rows, the gdn tree variants, ...) stay in libr3 (docs/design/radiance-libr3-row-disposition.md).
@@ -11,6 +11,14 @@
 #include "rad_abi.h"
 #include "r4d_plugin.h"
 #include "r4d_args.h"
+
+// The recurrent unit checks this geometry even when the scan row is absent.
+// Match r4d_gdn_args.h and keep the nullable output contract.
+extern "C" void r4d_gdn_dims(int* head_k, int* head_v, int* chunk) {
+    if (head_k) *head_k = 128;
+    if (head_v) *head_v = 128;
+    if (chunk) *chunk = 64;
+}
 
 namespace {
 

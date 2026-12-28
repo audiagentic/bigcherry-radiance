@@ -1,3 +1,4 @@
+#include "front.h"
 #include "serving.h"
 #include "data_files.h"
 #include "config_init.h"
@@ -84,11 +85,14 @@ void usage() {
            "                      (default for serve/start/quality/explain: live-policy-calibration.toml in --work-root, if present)\n"
            "  records-rekey [--dry-run] CONFIG --work-root DIR --model-root DIR [explain's options]   (once per config, before its model\n"
            "      is moved: key its stored plan by the container, not path and mtime)\n"
-           "  records-migrate --root DIR [--root DIR ...] [--apply]   (convert stored manifests written before the private GEMV was removed; dry run unless --apply)\n"
+           "  records-migrate --root DIR [--root DIR ...] [--apply]   (convert stored manifests with retired helper settings; dry run unless --apply)\n"
            "  calibration-migrate --store FILE [--model-root DIR] [--layouts-from DIR] [--dry-run]   (convert a store to the one row form; backs up first)\n"
            "No process is started by these commands.\n"
            "\n"
            "Serving sessions (RSC02; engine-only configs for now):\n"
+           "  front --run-dir DIR --work-root DIR --model-root DIR [--configs DIR] [--host IPv4] [--port PORT]\n"
+           "        [--api-key-env NAME] [--default KEY=CONFIG] [--hold PREFIX] [--allow-power-apply]\n"
+           "        [--swap-wait DURATION] [--idle-stop DURATION]   (s, m, h; default listener 127.0.0.1:8080)\n"
            "  serve CONFIG --run-dir DIR [--configs FILE|DIR] [--site FILE] [--profile FILE] [--model-root "
            "DIR] "
            "[--set k=v]\n"
@@ -890,6 +894,8 @@ int main(int argc, char** argv) {
                 bc::serving::set_data_dir(*prefix / "data");
         if (argc > 1) {
             const std::string cmd(argv[1]);
+            if (cmd == "front")
+                return bc::serving::front::command(argc, argv);
             if (cmd == "explain" || cmd == "records-rekey")
                 return explain_command(argc, argv);
             if (cmd == "init")
