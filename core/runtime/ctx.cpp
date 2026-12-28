@@ -58,6 +58,10 @@ int Ctx::init(const CtxDesc& d) {
         own_stream_ = true;
     }
 
+#if RAD_HAVE_HIP
+    if (!props.is_host_backend && std::strcmp(device_backend_name(), "aql") == 0)
+        aql::note_compute_queue(stream_);
+#endif
     /* The second lane is created lazily; see lane_init(). */
 
     int s = prepare();
