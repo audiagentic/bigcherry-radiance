@@ -18,6 +18,7 @@ namespace aql {
  * stamping is on, and what rad_dev_flush_stamps() calls for a process that exits by std::_Exit()
  * and so skips atexit. No-op when nothing was stamped; safe twice. */
 void stamps_at_exit();
+void note_compute_queue(void* stream);
 
 /* ------------------------------------------------------------------ code objects */
 
