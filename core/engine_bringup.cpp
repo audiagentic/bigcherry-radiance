@@ -4275,6 +4275,21 @@ int Engine::start() {
                 r->xp_pool_epoch = r->mover.pool_ranges_epoch();
             }
         }
+    /* BC_RSC61: with the prefetch's queue open, a queue for the tiers' copies beside it slows the decode step (the
+     * two together, not either alone). The copies then go on the step's stream, one batch a pass. */
+    {
+        std::vector<std::pair<bool, bool>> streams;
+        for (auto& r : ranks_) streams.emplace_back(r->mover.shares_compute_stream(), r->ctx.xp_on());
+        if (TierExec::on_step_stream(pump_ != nullptr, cfg_.handoff_pool_mib > 0 || cfg_.handoff_p2p_mib > 0, streams)) {
+            bool all = true;
+            for (auto& r : ranks_) all = r->tierx.use_compute_stream(r->ctx.stream()) && all;
+            if (all) {
+                pump_->max_beside = TierExec::beside_batch(pump_->max_copy, ranks_[0]->tierx.max_batch(), true);
+                RAD_INFO("kv tiers: copies go on the step's stream, %.1f MiB beside a step, so the expert prefetch keeps its "
+                         "queue to itself", (double)ranks_[0]->tierx.batch_bytes() / 1048576.0);
+            }
+        }
+    }
     /* The CPU tail (core/runtime/cputail.h): off unless RADIANCE_CPU_TAIL=1, and under
      * --deterministic, since its sums run in another order than the card's and which experts it
      * takes follows the residency. */
