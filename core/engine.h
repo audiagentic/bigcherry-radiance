@@ -57,6 +57,7 @@
 #include <thread>
 
 namespace rad {
+class RankChoices;
 namespace ds41vision { class Cache; }
 
 /* While on, the sweeps' pinned staging is kept for the next sweep, for a process that restores
@@ -1109,7 +1110,8 @@ private:
      * before the step or pass that first reads them. */
     void clear_fresh_states();
     bool serial_drafting() const;
-    int  advance_all(int mode, int round, bool from_proposal, int rows = -1);
+    std::shared_ptr<RankChoices> rank_choices_;
+    int  advance_all(int mode, int round, bool from_proposal, int rows = -1, int sampled = 0);
     int  issue_serial_drafter(int step, StepOut& so);
     /* The next step's forward pass, issued before this one is read back; null when the scheduler
      * wants this step committed first. See Scheduler::step_next. */
