@@ -558,7 +558,7 @@ inline int Dflash2::declare(RadBuilder* b, Names& nm, const Geom& geom, const Co
                                            head_rows(g), g.n_embd, dh_split, grp_model(),
                                            true, false));
         /* BC_VTP14_N2F_DFLASH_HEAD_SPAN: BF16 has no scale plane. */
-        if (dh_shard && g.tp_owned) {
+        if (dh_shard && (g.tp_owned || vocab_head_uneven(g))) {
             RAD_ARCH_TRY(rad_weight_shard_span(b, dhead.w_dh, g.vocab_off, g.vocab_off + g.n_vocab));
             if (dhead.w_dhs)
                 RAD_ARCH_TRY(rad_weight_shard_span(b, dhead.w_dhs, g.vocab_off, g.vocab_off + g.n_vocab));
@@ -1920,6 +1920,13 @@ inline int declare_dflash2_from_meta(RadBuilder* b, Names& nm, const RadModelMet
         }
     }
     if (o.on_wire) RAD_ARCH_TRY(o.on_wire(b, dg, qr, sr, *df, dw, o.on_wire_ctx));
+    if (dg.rank == 0 && !dc.lili && !df->w_lm && !df->w_thead) {
+        static const bool noted = [] {
+            std::fprintf(stderr, "radiance: DFlash2 uses the coarse draft head without exact candidate rescoring\n");
+            return true;
+        }();
+        (void)noted;
+    }
     dw.dlog    = decl_b(b, nm.f("df_dlog"), df->w_thead ? (uint32_t)RAD_F32 : dg.act_dtype,
                         {sr, Dflash2::head_rows(dg)});
 
