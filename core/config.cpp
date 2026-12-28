@@ -3,6 +3,7 @@
  * and the operator's to make; re-optimising it quietly would make benchmarks irreproducible
  * (spec §6).
  */
+#include "cache_method.h"
 #include "rad_core.h"
 #include "mem/packed_kv.h"
 #include "bc_prefill_governor.h" /* BC_VTP42_GOV_INCLUDE */
@@ -1050,6 +1051,32 @@ const std::vector<ConfigOpt>& config_opts() {
                 "                                    and KV/state layout (default off)",
                 &Config::handoff_mixed_quant),
 
+        opt_custom("--overlap-size", "SIZE",
+                "overlap window: auto, reserve, responsive, all, Nx reserve, N% kv or NMiB",
+                [](const char*, const char* v, Config* c, ParseCtx*) {
+                    if (!bc::kv_cache::Window{}.parse(v)) {
+                        RAD_ERR("invalid --overlap-size value: %s", v);
+                        return false;
+                    }
+                    c->overlap_size = v;
+                    return true;
+                },
+                [](const Config& c) { return c.overlap_size.empty() ? std::string("auto") : c.overlap_size; }),
+        opt_custom("--kv-cache-method", "NAME",
+                "which entries the host KV tier copies and gives up, and which\n"
+                "                                    leave VRAM: copy-all (default) or overlap",
+                [](const char*, const char* v, Config* c, ParseCtx*) {
+                    if (!bc::kv_cache::is_cache_method(v)) {
+                        RAD_ERR("--kv-cache-method takes %s, not '%s'", bc::kv_cache::cache_method_list().c_str(), v);
+                        return false;
+                    }
+                    c->kv_cache_method = v;
+                    return true;
+                },
+                [](const Config& c) {
+                    return c.kv_cache_method.empty() ? std::string(bc::kv_cache::kDefaultCacheMethod) : c.kv_cache_method;
+                }),
+
         opt_custom("--lora", "ADAPTER",
                 "NAME=PATH: serve a LoRA adapter beside the base model\n"
                 "                                    (repeatable). A text model takes a PEFT directory and\n"
@@ -2076,6 +2103,10 @@ int config_parse(int argc, char** argv, Config* c, bool dry_run) {
     /* Both variables are read as the tools read them (rad_home() and rad_hierarchy_from_env() in
      * tools/iface.cpp), so a plugin validated with rad-kbench or rad-tune serves the same way. Set
      * but empty is unset, as for RADIANCE_KERNELS: an empty home would load no plugin at all. */
+    if (!c->overlap_size.empty() && c->kv_cache_method != "overlap") {
+        RAD_ERR("--overlap-size requires --kv-cache-method overlap");
+        return RAD_E_INVAL;
+    }
     if (c->radiance_home.empty()) {
         const char* h = getenv("RADIANCE_HOME");
         const bool set = h && *h;
