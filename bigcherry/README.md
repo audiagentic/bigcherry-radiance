@@ -1,7 +1,7 @@
-# BigCherry's build of Radiance: bc-radiance-2.14.0-r0
+# BigCherry's build of Radiance: BigCherry main
 
 BigCherry generates this branch from Radiance v2.14.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/f210beb097ae164725db3cd24bc327858aac86a0).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/51ec424a2beaa4eb37fd5c0b908afd2bc803165f).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -24,12 +24,8 @@ upstream's kernels, compiled here and not tested by BigCherry.
 
 [What each feature does and how to turn it on](docs/BIGCHERRY_FEATURES.md)
 
-[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2140.0.0)
-
 Supply your own configurations and heat files. The serving integration tests
 use fixtures from the BigCherry checkout. Build here with BUILD_TESTING=OFF.
-
-bigcherryrad-773b7b58fcff9c10cf0edc83342d1ac5.tar.gz SHA-256: 3d31be6612383be6770b2af07eb1b8888f9eb5e4aec092b31bfcb309c6631760
 
 ## Licensing
 
@@ -165,6 +161,7 @@ Third-party code retains the licences listed here.
 ## Files added by the patches
 
 - `arch/museglimmer/rad_museglimmer_pipeline.h`
+- `core/bc_exchange_park.h`
 - `core/bc_plan_memory.cpp`
 - `core/bc_plan_memory.h`
 - `core/mem/packed_kv.h`

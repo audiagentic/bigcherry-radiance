@@ -14,6 +14,9 @@ static void admission_wake_case(WakeCase scenario) {
     struct Stream { RadStream handle{}; ~Stream() { if (handle) rad_stream_destroy(handle); } } stream;
     REQUIRE_EQ(rad_stream_create(&stream.handle, 0), RAD_OK);
     Fixture f(32, 64, scenario == WakeCase::Prefill ? 128 : 512, 4096, false, false);
+    // The host stream copies from the scheduler's staging ring on its own thread: drain it before `f` frees the ring,
+    // as Engine::~Engine drains its streams before it tears the scheduler down.
+    struct Drain { RadStream handle; ~Drain() { (void)rad_stream_sync(handle); } } drain{stream.handle};
     f.cfg.vram_weights_mib = f.cfg.vram_kv_mib = f.cfg.gpu_headroom_mib = 1;
     if (scenario == WakeCase::Prefill) f.cfg.vram_kv_mib = 8;
     f.cfg.host_pool_mib = 0;
