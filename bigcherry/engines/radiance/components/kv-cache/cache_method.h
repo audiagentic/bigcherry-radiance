@@ -174,7 +174,7 @@ public:
 };
 
 /* The compiled methods. An empty name is the default one. */
-inline constexpr std::string_view kDefaultCacheMethod = "copy-all";
+inline constexpr std::string_view kDefaultCacheMethod = "overlap";
 const std::vector<std::string_view>& cache_method_names();
 bool is_cache_method(std::string_view name);
 /* Null for a name that is not registered. */

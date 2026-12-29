@@ -3405,15 +3405,19 @@ int Engine::plan() {
                      (long long)(rank_cfg_[i].vram_weights_mib + add), (long long)cap);
             rank_cfg_[i].vram_weights_mib += add;
         }
-        /* NCK06_SPARES */ // Symmetric mistrallarge5 worlds can hit both pool ceilings. The payload
-        // ceiling excludes the mover spares. Spend only whole MiB of
-        // otherwise unused room, without changing KV or admitting a partial fit.
-        if (meta_.arch_id && std::string(meta_.arch_id) == "mistrallarge5" &&
-            ranks_.size() <= 2 && cfg_.placement == "expert_tiered" &&
+        /* NCK06_SPARES */ // The payload ceiling excludes the mover spares. Spend only whole MiB
+        // of unused room, with the KV pool unchanged. A stated cache leaves
+        // this room fixed, so exact helper ownership can size its reservation
+        // from what fits beside the spares on the first measure.
+        const bool nano_world = ranks_.size() <= 2 &&
+            meta_.arch_id && std::string(meta_.arch_id) == "mistrallarge5";
+        const bool stated_helper_world = ranks_.size() == 1 && cfg_.kv_cache_tokens > 0 &&
+            bc_plan_memory_exact_helper_ownership();
+        if ((nano_world || stated_helper_world) && cfg_.placement == "expert_tiered" &&
             !broker_ && cfg_.vram_claim <= 0 && cfg_.gpu_memory_mib <= 0 &&
             !cfg_.copyless_residents && !cfg_.weights_disk_tier && !cfg_.kv_streams &&
             vb.unusable >= 0) {
-            const auto nano_spares = [&]() {
+            const auto fit_mover_spares = [&]() {
                 if (facts.size() != ranks_.size() || wfs.size() != ranks_.size() ||
                     rank_cfg_.size() != ranks_.size()) return;
                 const int64_t available = (vb.weights + vb.kv + vb.unusable) / kMiB;
@@ -3446,7 +3450,7 @@ int Engine::plan() {
                     rc.vram_weights_mib = want[i];
                 }
             };
-            nano_spares();
+            fit_mover_spares();
         }
         /* BC_RSC53: the per-rank step. The rule's own pools and count, whatever the re-splits above chose. */
         if (bc_first.per_rank) {

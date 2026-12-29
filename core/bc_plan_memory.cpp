@@ -231,11 +231,13 @@ void bc_plan_memory_propose(const std::string& split, const std::string& reason)
 void bc_plan_memory_note_cache(int64_t tokens) { g_rank_cache_tokens = tokens; }
 
 extern "C" int bc_serving_remote_settings(int64_t*, uint32_t*, uint32_t*, uint32_t*);
-void bc_plan_memory_helper_cap(int64_t bytes) {
-    if (bc_plan::rank_measure_out().empty()) return;
+bool bc_plan_memory_exact_helper_ownership() {
     int64_t rows = 0;
     uint32_t skip = 0, shadow = 0, mask = 0;
-    if (bc_serving_remote_settings(&rows, &skip, &shadow, &mask) && rows > 0 && skip && !shadow && !mask)
+    return bc_serving_remote_settings(&rows, &skip, &shadow, &mask) && rows > 0 && skip && !shadow && !mask;
+}
+void bc_plan_memory_helper_cap(int64_t bytes) {
+    if (!bc_plan::rank_measure_out().empty() && bc_plan_memory_exact_helper_ownership())
         g_rank_helper_cap = std::max<int64_t>(0, bytes);
 }
 

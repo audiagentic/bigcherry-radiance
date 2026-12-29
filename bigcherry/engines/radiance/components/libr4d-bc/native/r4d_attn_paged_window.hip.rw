@@ -191,3 +191,15 @@ extern "C" {
 #endif
 /* Called at declare with no tensors. Partials are capped at kPartBudget (tile, head, split)
 @@ end
+
+# RUM82: every barrier of this unit is the full fence again, as in 2.13. Upstream 2.14.0 changed __syncthreads() to the local-only lds_barrier(), which lets the
+# compiler move the K/V loads across it: the windowed 16/8 row (attn_window_h128_gqa16_b16i8kv_bc) then takes 193 vector registers instead of 191. 192 is the
+# most that leaves 8 waves a SIMD (1536 registers in blocks of 24), so one 16-wave workgroup fitted a WGP instead of two, and a 2048-token prompt chunk on the
+# R9700 took 1.46 ms instead of 0.92. Changing only the barriers around fetch() leaves 193. Keep this through version bumps; the built-plugin test holds it
+# (docs/evidence/2026-12-30-rum82.md).
+@@ find 1
+#include "r4d_common.h"
+@@ replace
+#include "r4d_common.h"
+#define lds_barrier __syncthreads
+@@ end

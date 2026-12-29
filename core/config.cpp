@@ -1068,7 +1068,7 @@ const std::vector<ConfigOpt>& config_opts() {
                 [](const Config& c) { return c.overlap_size.empty() ? std::string("auto") : c.overlap_size; }),
         opt_custom("--kv-cache-method", "NAME",
                 "which entries the host KV tier copies and gives up, and which\n"
-                "                                    leave VRAM: copy-all (default) or overlap",
+                "                                    leave VRAM: overlap (default) or copy-all",
                 [](const char*, const char* v, Config* c, ParseCtx*) {
                     if (!bc::kv_cache::is_cache_method(v)) {
                         RAD_ERR("--kv-cache-method takes %s, not '%s'", bc::kv_cache::cache_method_list().c_str(), v);
@@ -2121,7 +2121,7 @@ int config_parse(int argc, char** argv, Config* c, bool dry_run) {
     /* Both variables are read as the tools read them (rad_home() and rad_hierarchy_from_env() in
      * tools/iface.cpp), so a plugin validated with rad-kbench or rad-tune serves the same way. Set
      * but empty is unset, as for RADIANCE_KERNELS: an empty home would load no plugin at all. */
-    if (!c->overlap_size.empty() && c->kv_cache_method != "overlap") {
+    if (!c->overlap_size.empty() && !c->kv_cache_method.empty() && c->kv_cache_method != "overlap") {
         RAD_ERR("--overlap-size requires --kv-cache-method overlap");
         return RAD_E_INVAL;
     }

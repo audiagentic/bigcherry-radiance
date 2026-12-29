@@ -34,6 +34,8 @@ void bc_plan_memory_note(rad::Config& cfg, const std::vector<rad::VramFacts>& fa
                          const std::vector<int64_t>& emb_bytes, const std::vector<rad::WeightFootprint>& wfs,
                          int64_t ngram_bytes, int64_t ck_slot, int64_t host_arenas, int64_t kv_one, int64_t ctx,
                          const rad::Program& prog, const std::vector<std::unique_ptr<rad::KVManager>>& kv_probes);
+/* The selected helper map removes experts from the engine's runtime weights. */
+bool bc_plan_memory_exact_helper_ownership();
 /* Optional cap on single-rank helper reservations, in expert payload bytes. */
 void bc_plan_memory_helper_cap(int64_t bytes);
 /* Publish rank demand only after the rank split, before configuring pools. */

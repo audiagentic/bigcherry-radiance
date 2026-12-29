@@ -80,7 +80,7 @@ struct Scenario {
     int under;      /* blocks a long-lived sequence holds at the bottom of the pool (of 512): the rest is what is left */
     bool comes_and_goes;   /* that sequence ends and returns, leaving entries stranded above a loan's mark */
     int ops;
-    const char* method = "";   /* empty: the default, whose lines the fixtures hold */
+    const char* method = "copy-all";   /* method recorded by the golden fixtures */
 };
 
 class Run {
@@ -514,13 +514,14 @@ int main(int argc, char** argv) {
     /* The same sequences under the overlap method: no fixtures, the invariants after every op. */
     if (!record && !print)
         for (Scenario sc : kScenarios) {
-            sc.method = "overlap";
+            sc.method = "";   /* exercise the engine default */
             Run run(sc);
             if (!run.build()) {
                 std::fprintf(stderr, "%s: setup failed\n", sc.name);
                 return 2;
             }
             const auto baseline = digests(run.trace());
+            sc.method = "overlap";   /* explicit overlap must match the default */
             for (const char* name : {"auto", "reserve"}) {
                 Run sized(sc);
                 if (!sized.build(name) || digests(sized.trace()) != baseline || !sized.broken_.empty()) {

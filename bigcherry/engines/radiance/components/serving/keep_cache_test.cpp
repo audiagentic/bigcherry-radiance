@@ -6,6 +6,8 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <csignal>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -56,6 +58,18 @@ int main() {
         return files.size();
     };
     assert(mailbox_reserve(dir, 0) == 0);
+    // Force the first eight-byte write to fail even when testing as root.
+    struct rlimit original{};
+    assert(getrlimit(RLIMIT_FSIZE, &original) == 0);
+    auto limited = original;
+    limited.rlim_cur = 0;
+    auto handler = std::signal(SIGXFSZ, SIG_IGN);
+    assert(handler != SIG_ERR);
+    assert(setrlimit(RLIMIT_FSIZE, &limited) == 0);
+    assert(mailbox_reserve(dir, 100) == 0);
+    assert(setrlimit(RLIMIT_FSIZE, &original) == 0);
+    assert(std::signal(SIGXFSZ, handler) != SIG_ERR);
+    assert(fs::file_size(dir / ".mailbox-bytes") == 0);
     assert(mailbox_reserve(dir, 100) == 0);
     assert(mailbox_reserve(dir, 60) == 40);
     assert(mailbox_reserve(dir, 0) == 100);

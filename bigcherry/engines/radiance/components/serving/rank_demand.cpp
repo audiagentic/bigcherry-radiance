@@ -52,17 +52,21 @@ bool every_rank_holds_its_experts(const EngineRankDemand& measured) {
     return true;
 }
 
+std::optional<uint64_t> measured_expert_slots(const EngineRankGpuDemand& gpu) {
+    if (!gpu.expert_plane_bytes || !gpu.expert_unit_bytes) return std::nullopt;
+    // Dense ranks publish a zero unit because there are no routed experts.
+    return *gpu.expert_unit_bytes == 0 ? 0 : static_cast<uint64_t>(*gpu.expert_plane_bytes / *gpu.expert_unit_bytes);
+}
+
 uint64_t engine_resident_units(const EngineRankDemand& measured) {
     if (measured.gpu.empty()) throw std::runtime_error("engine expert reservation: no rank facts; remeasure");
     uint64_t units = UINT64_MAX;
     for (const EngineRankGpuDemand& gpu : measured.gpu) {
-        if (!gpu.expert_plane_bytes || !gpu.expert_unit_bytes)
+        const auto slots = measured_expert_slots(gpu);
+        if (!slots)
             throw std::runtime_error("engine expert reservation: rank " + gpu.bdf +
                                      " has no expert-plane facts; remeasure");
-        // A rank with no routed unit (a dense model reports 0) can hold none, so nothing is reserved.
-        const uint64_t rank_units =
-            *gpu.expert_unit_bytes == 0 ? 0 : static_cast<uint64_t>(*gpu.expert_plane_bytes / *gpu.expert_unit_bytes);
-        units = std::min(units, rank_units);
+        units = std::min(units, *slots);
     }
     return units;
 }
