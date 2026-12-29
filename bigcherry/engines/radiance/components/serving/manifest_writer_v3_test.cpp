@@ -141,6 +141,21 @@ void check_unconsumed_histogram() {
 }
 
 int main(int argc, char** argv) {
+    {
+        constexpr uint64_t expert_bytes = 2534400;
+        const std::vector<sv::HelperExpertRoom> room{
+            {23499ull << 20, 9694 * expert_bytes, 9694},
+            {23499ull << 20, 9694 * expert_bytes, 9694},
+            {3826ull << 20, 0, 0},
+        };
+        check(sv::reduce_engine_reservation(5690, 2038, room) == 5633,
+              "empty tail makes room for 56 head experts and one tail expert");
+        check(!sv::reduce_engine_reservation(2038, 2038, room),
+              "engine reservation never releases the protected layers");
+        check(sv::reduce_engine_reservation(2070, 2038, room) == 2038,
+              "an oversized reduction stops at the protected layers");
+    }
+
     check_unconsumed_histogram();
     try {
         check(argc == 1 || argc == 2, "expected an optional engine consumer executable");

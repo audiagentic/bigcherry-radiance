@@ -203,7 +203,7 @@ struct Container {
 struct OwnerPolicy {
     std::string heat, heat_form, placement, formats;   // heat_form: hot-first or counts, declared with the file
     std::string shares;                    // R3_MOE_WORKER_SHARES text ("w0,w1,.."; "" = equal), parsed where the worker parsed it
-    uint64_t engine_units = 0;             // RUM36: the hottest this many distinct units stay with the engine; helpers rank the rest
+    uint64_t engine_units = 0;             // RUM36: local layers first, then the hottest distinct units up to this count
 };
 
 struct Owned {
@@ -233,6 +233,7 @@ bool select_owned(const Container& f, const OwnerPolicy& p, const std::string& a
 struct OwnerMap {
     std::vector<Owned> helpers;
     std::vector<std::pair<uint32_t, uint32_t>> unowned;   // in (layer, expert) order
+    uint64_t required_local = 0;                           // normal experts on layers the engine keeps
     uint64_t routed = 0;                                   // routed experts the container holds
 };
 bool plan_owners(const Container& f, const std::vector<OwnerPolicy>& policies, const std::vector<std::string>& archs,

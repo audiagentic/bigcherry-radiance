@@ -82,4 +82,14 @@ int main() {
     // said twice, listed once, ahead of the features that are not acting
     check(lowered["warnings"][0] == "kv-cache-tokens 9 does not fit; 8 used");
     check(std::count(lowered["warnings"].begin(), lowered["warnings"].end(), lowered["warnings"][0]) == 1);
+    auto ownership = doc;
+    ownership["warnings"] = nlohmann::json::array();
+    ownership["host_weight_bytes"] = 4ull << 30;
+    report_features(ownership, "libr3: R3_MOE_WORKER layer 2 has protected experts; kept local",
+                    {ready + "\nr3_moe_worker: warning: helper 0 planned 24 experts, holds 14; "
+                             "excluded layers 2,7\n"});
+    check(ownership["warnings"][0] == "Helper 0 holds 14 of 24 planned experts. Excluded layers 2,7.");
+    check(ownership["warnings"][1] == "4.00 GiB of engine expert weights are in RAM on the fullest card. "
+                                      "Layers with protected experts must stay on the engine path.");
+
 }

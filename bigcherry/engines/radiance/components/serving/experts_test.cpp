@@ -8,6 +8,7 @@
 #include "test_rad_fixture.h"
 #include "golden/golden_cases.h"
 
+#include <algorithm>
 #include <cassert>
 #ifdef NDEBUG
 #error "assert-based test built with NDEBUG: its assertions would not run"
@@ -109,6 +110,30 @@ int main(int argc, char** argv) {
         assert(!bc::experts::backend_accepts(bad, "gfx1100", "w4nl64", false, nullptr));
         bad.expert[1 * bad.experts + 3][0] = nullptr;
         assert(bc::experts::backend_accepts(bad, "gfx1100", "w4nl64", false, nullptr));
+    }
+    {   // RSC72: a whole layer stays with the engine when one expert is protected.
+        const auto path = root / "protected.rad";
+        bc::test::write_rad(path, 4, 16, 128, 128, bc::test::embedded_profile(4, 16),
+                            0, 0, false, {{1, 15}});
+        bc::experts::Container protected_layer;
+        assert(protected_layer.open(path.c_str()));
+        const std::vector<std::string> cards = {"gfx1100", "gfx1100"};
+        const std::vector<uint64_t> budgets = {48 * 25344, 48 * 25344};
+        std::vector<bc::experts::OwnerPolicy> policies(2);
+        for (auto& policy : policies) policy.formats = "w4nl64";
+        bc::experts::OwnerMap before, reserved, more;
+        std::string why;
+        assert(bc::experts::plan_owners(protected_layer, policies, cards, budgets, &before, &why));
+        assert(before.routed == 63 && before.unowned.size() == 15);
+        for (const auto& [layer, expert] : before.unowned) assert(layer == 1 && expert < 15);
+        for (auto& policy : policies) policy.engine_units = 15;
+        assert(bc::experts::plan_owners(protected_layer, policies, cards, budgets, &reserved, &why));
+        assert(digest(before) == digest(reserved) && before.unowned == reserved.unowned);
+        for (auto& policy : policies) policy.engine_units = 19;
+        assert(bc::experts::plan_owners(protected_layer, policies, cards, budgets, &more, &why));
+        assert(more.routed == 63 && more.unowned.size() == 19);
+        for (const auto& local : before.unowned)
+            assert(std::find(more.unowned.begin(), more.unowned.end(), local) != more.unowned.end());
     }
     // RUM38: an IQR-V4 container (u4 trellis codes, f32 row scales, a 2^16-byte trellis table a matrix) is described, sized and admitted
     // by a backend that lists "iqr", and refused by one that does not. The plane roles and dtypes are those of the Qwen4-35B-A3B IQ4R container.

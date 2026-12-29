@@ -2936,7 +2936,7 @@ void engine_first_remeasure_is_derived_and_falls_back() {
     int single_pass_measures = 0;   // the no-facts arm: the fixture's host pool change makes this more than one
     std::map<std::string, std::string> single_pass_plan;   // the sealed engine plan of each arm
     std::map<std::string, size_t> plan_files;   // what each arm's run folder holds
-    for (const char* name : {"no-facts", "no-room", "big-card", "helper-empty", "tail-empty", "derived", "remeasure-fails", "room-shrinks", "room-shrinks-again", "holds-all", "pool-moves"}) {
+    for (const char* name : {"no-facts", "no-room", "big-card", "helper-empty", "tail-empty", "tail-no-fit", "derived", "remeasure-fails", "room-shrinks", "room-shrinks-again", "holds-all", "pool-moves"}) {
         const std::string n = name;
         const std::string after = std::to_string(single_pass_measures + 1);   // the first measure after the derivation
         // The ranks could hold far more than the model routes: the helpers keep their first-measure count and the engine
@@ -2952,8 +2952,10 @@ void engine_first_remeasure_is_derived_and_falls_back() {
                 : n == "holds-all"  ? Arm{name, {{"TEST_FAKE_EXPERT_UNIT", "1"}, {"TEST_FAKE_EXPERT_ROOM", "500"},
                                                   {"TEST_FAKE_CARD_BYTES", "1000"}}, 0, 0}
                 // 63 of the model's 64 routed experts reserved: one of the two helpers would have none (RSC51)
-                : n == "helper-empty" || n == "tail-empty" ? Arm{name, {{"TEST_FAKE_EXPERT_UNIT", "1"}, {"TEST_FAKE_EXPERT_ROOM", "63"},
-                                                    {"TEST_FAKE_CARD_BYTES", "1000"}}, 0, 0}
+                : n == "helper-empty" || n == "tail-empty" || n == "tail-no-fit"
+                    ? Arm{name, {{"TEST_FAKE_EXPERT_UNIT", "1"}, {"TEST_FAKE_EXPERT_ROOM", n == "tail-no-fit" ? "41" : "63"},
+                                 {"TEST_FAKE_CARD_BYTES", "1000"}}, n == "tail-empty" ? 2 : 0,
+                                                                  n == "tail-empty" ? uint64_t{22} : uint64_t{0}}
                 // the single pass on the same fake card as helper-empty: the fake plan states the card's size
                 : n == "big-card"   ? Arm{name, {{"TEST_FAKE_CARD_BYTES", "1000"}}, 0, 0}
                 : n == "no-facts"   ? Arm{name, {}, 0, 0}
@@ -2972,15 +2974,32 @@ void engine_first_remeasure_is_derived_and_falls_back() {
         auto native = bc::test::native_session_inputs(g_host, g_root / (std::string("engine-first-") + arm.name),
                                                       bc::test::free_port(), Json::object(),
                                                       bc::test::SessionLayout::helpers);
-        // The same reservation under a tail placement: the planner accepts the helper it leaves empty, so only the probe's
-        // reading of the owner map stops the second measure (production's three-helper case).
-        if (n == "tail-empty")
-            native.inputs.native_admission->runtime_overrides["TEST_NATIVE_INSPECT_XBIGCHERRY"] =
-                Json{{"schema", 1}, {"description", "flashnext-2xtx fixture, one head and one tail helper"},
-                     {"ranks", Json::array({{{"arch", "gfx1201"}, {"count", 1}}})},
-                     {"helpers", Json::array({{{"arch", "gfx1100"}, {"count", 1}, {"placement", "head"}},
-                                              {{"arch", "gfx1100"}, {"count", 1}, {"placement", "tail"}}})}}
-                    .dump();
+        // With a 1 MiB head the retry takes 41 experts off the reservation, leaving one for the tail.
+        // With only 42 experts a one-expert engine reservation fills the head and still leaves the tail empty.
+        if (n == "tail-empty" || n == "tail-no-fit") {
+            Json layout{{"schema", 1}, {"description", "one head and one tail helper"},
+                        {"ranks", Json::array({{{"arch", "gfx1201"}, {"count", 1}}})},
+                        {"helpers", Json::array({{{"arch", "gfx1100"}, {"count", 1}, {"placement", "head"}},
+                                                 {{"arch", "gfx1100"}, {"count", 1}, {"placement", "tail"}}})}};
+            native.inputs.native_admission->runtime_overrides["TEST_NATIVE_INSPECT_XBIGCHERRY"] = layout.dump();
+        }
+        if (n == "tail-no-fit") {
+            const auto model = g_host / "tail-no-fit.rad";
+            const auto heat = g_host / "tail-no-fit.hot-first";
+            bc::test::write_rad(model, 3, 14, 128, 128, {});
+            const std::vector<uint32_t> counts(128 * 14, 0);
+            std::ofstream(heat, std::ios::binary)
+                .write(reinterpret_cast<const char*>(counts.data()), static_cast<std::streamsize>(counts.size() * sizeof counts[0]));
+            native.yaml_bytes = "cards: [0]\nmodels:\n  tiny: {model: " + Json(model.string()).dump() + "}\n";
+            std::ofstream(native.yaml, std::ios::binary) << native.yaml_bytes;
+            auto& overrides = native.inputs.native_admission->runtime_overrides;
+            overrides["TEST_NATIVE_INSPECT_MODEL"] = model.string();
+            overrides["TEST_NATIVE_INSPECT_EXPECT_YAML"] = native.yaml_bytes;
+            for (auto& [name, value] : native.inputs.options.decisions) {
+                if (name == "engine.model") value = model.string();
+                if (name == "handoff.heat") value = heat.string();
+            }
+        }
         const fs::path log = g_root / (std::string("engine-first-") + arm.name + ".measures");
         auto& env = native.inputs.native_admission->runtime_overrides;
         env["TEST_FAKE_MEASURE_LOG"] = log.string();
@@ -3004,18 +3023,25 @@ void engine_first_remeasure_is_derived_and_falls_back() {
         for (const auto& item : fs::recursive_directory_iterator(plan_dir))
             plan_files[n] += item.is_regular_file() &&
                 item.path().filename().string().find("-measuring-") == std::string::npos;
-        if (n == "helper-empty" || n == "tail-empty") {
+        if (n == "helper-empty" || n == "tail-no-fit") {
             std::ifstream counted(log);
             std::cerr << "test: " << n << " measures="
                       << std::count(std::istreambuf_iterator<char>(counted), std::istreambuf_iterator<char>(), '\n')
                       << " no-facts measures=" << single_pass_measures << std::endl;
             std::cerr << "test: " << n << " unplannable=" << start.summary.value("engine_first_unplannable", "") << std::endl;
             assert(start.summary.value("engine_first_unplannable", "")
-                       .find(n == "tail-empty" ? "would own no experts" : "owned-expert selection refused") != std::string::npos);
-            assert(said.str().find("engine-first helper_would_be_empty: reserving 63 experts") != std::string::npos);
+                       .find(n == "tail-no-fit" ? "would own no experts" : "owned-expert selection refused") != std::string::npos);
+            const std::string rejected = n == "tail-no-fit" ? "41" : "63";
+            assert(said.str().find("engine-first helper_would_be_empty: reserving " + rejected + " experts") != std::string::npos);
             assert(said.str().find("engine_first_fallback") == std::string::npos);
             assert(said.str().find("could not be planned") == std::string::npos);
-            assert(plan_files.at(n) == plan_files.at("big-card"));   // the probe leaves nothing behind
+            if (n == "helper-empty")
+                assert(plan_files.at(n) == plan_files.at("big-card")); // the probe leaves nothing behind
+        } else if (n == "tail-empty") {
+            assert(start.summary.value("engine_first_unplannable", "").empty());
+            assert(said.str().find("reduced the reservation from 63 to 22 experts") != std::string::npos);
+            const auto& helpers = start.admitted->spec.plan.owner_map.helpers;
+            assert(helpers.size() == 2 && helpers[0].count == 41 && helpers[1].count == 1);
         }
         int measures = 0;
         {
@@ -3035,7 +3061,6 @@ void engine_first_remeasure_is_derived_and_falls_back() {
     // depend on the reservation), so a start never regresses against today.
     assert(single_pass_plan.at("no-room") == single_pass_plan.at("no-facts"));
     assert(single_pass_plan.at("helper-empty") == single_pass_plan.at("big-card"));
-    assert(single_pass_plan.at("tail-empty") == single_pass_plan.at("big-card"));
     assert(single_pass_plan.at("remeasure-fails") == single_pass_plan.at("no-facts"));
     assert(single_pass_plan.at("room-shrinks-again") == single_pass_plan.at("no-facts"));
 }
