@@ -81,7 +81,7 @@ struct BuiltManifest {
     nlohmann::json document;
     std::string text;    // the document as written: two-space indent, trailing newline
     std::string digest;  // "sha256:" + hex, also in document.metadata.content_digest
-    uint64_t routed_experts = 0, helper_experts = 0;  // the owner planner's counts; 0 for an engine-only layout
+    uint64_t routed_experts = 0, helper_experts = 0, required_local_experts = 0;  // the owner planner's counts; 0 for an engine-only layout
     std::optional<int64_t> unowned_expert_bytes;     // routed experts no helper holds; empty when not counted
 };
 

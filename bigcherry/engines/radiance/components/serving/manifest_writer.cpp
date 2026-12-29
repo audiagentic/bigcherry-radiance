@@ -735,7 +735,7 @@ static BuiltManifest build_document(const ManifestInputs& in, OwnerPlan* owner_m
                   {"contract_version", v2::kContractVersion}, {"content_digest", "sha256:" + sha_hex_of_zero()}}},
                 {"spec", std::move(spec)}, {"provenance", std::move(provenance)}};
 
-    uint64_t routed_experts = 0, helper_experts = 0;
+    uint64_t routed_experts = 0, helper_experts = 0, required_local_experts = 0;
     std::optional<int64_t> unowned_bytes;
     // The owner map is the planner's answer for the placement this very document declares: decode a draft with an empty
     // map, ask the shared planner (the policies come from the draft), write its sets and digests into the document.
@@ -766,6 +766,7 @@ static BuiltManifest build_document(const ManifestInputs& in, OwnerPlan* owner_m
         if (!bc::experts::plan_owners(container, owner_policies(m), helper_archs(m), helper_budgets(m), &planned, &why))
             throw OwnerPlanRefused("the declared placement cannot be planned for this model: " + why);
         routed_experts = planned.routed;
+        required_local_experts = planned.required_local;
         helper_experts = planned.routed - planned.unowned.size();
         std::set<std::pair<uint32_t, uint32_t>> held;
         for (const auto& helper : planned.helpers)
@@ -816,6 +817,7 @@ static BuiltManifest build_document(const ManifestInputs& in, OwnerPlan* owner_m
     out.text = out.document.dump(2) + "\n";
     out.routed_experts = routed_experts;
     out.helper_experts = helper_experts;
+    out.required_local_experts = required_local_experts;
     out.unowned_expert_bytes = unowned_bytes;
     out.digest = out.document.at("metadata").at("content_digest").get<std::string>();
     // The gate: what a consumer will do with these bytes.

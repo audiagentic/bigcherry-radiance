@@ -5045,26 +5045,50 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
                 std::cerr << "plan: engine-first: the engine ranks have room for " << room.units << " experts and the model routes "
                           << finished.built.routed_experts << "; the helpers keep the " << finished.built.helper_experts
                           << " they held\n";
-            // RSC51: ask the owner planner, which takes no card, whether the reservation leaves every helper an expert.
-            // One without any cannot be measured or started, so the second measure could only fail. A round-robin
-            // placement is refused by the planner; a tail placement plans the empty helper, so its map is read too.
+            // The owner planner can check a reservation without starting another measuring
+            // engine. If a tail winds up empty, give the heads room to finish filling and
+            // the tail one unit, then check once more before paying for a measure.
             std::optional<std::string> unplannable;
             if (first.reason == EngineFirstReason::derived) {
-                try {
+                auto probe_reservation = [&](uint64_t units, std::optional<uint64_t>* retry) -> std::optional<std::string> {
                     NativeWriterRequest probe = draft_request;
-                    probe.engine_resident_units = first.units;
+                    probe.engine_resident_units = units;
                     const NativeWriterOutcome probed = write_native_manifest(probe);
-                    if (probed.kind == NativeWriterOutcome::Kind::built) {
-                        const Json doc = Json::parse(probed.built.text);
-                        const Json& owned = doc.at("spec").at("plan").at("owner_map").at("helpers");
-                        for (size_t i = 0; i < owned.size() && !unplannable; ++i)
-                            if (owned.at(i).at("count").get<int64_t>() == 0)
-                                unplannable = "helper " + std::to_string(i) + " (" +
-                                    doc.at("spec").at("processes").at("helpers").at(i).at("gpu").get<std::string>() +
+                    if (probed.kind != NativeWriterOutcome::Kind::built)
+                        throw std::runtime_error("the planner did not build an owner map");
+                    const Json& spec = probed.built.document.at("spec");
+                    const Json& owned = spec.at("plan").at("owner_map").at("helpers");
+                    const Json& processes = spec.at("processes").at("helpers");
+                    std::vector<HelperExpertRoom> rooms;
+                    std::optional<std::string> empty;
+                    for (size_t i = 0; i < owned.size(); ++i) {
+                        const auto count = owned.at(i).at("count").get<uint64_t>();
+                        const Json& helper = processes.at(i);
+                        rooms.push_back({helper.at("vram_budget_mib").get<uint64_t>() << 20,
+                                         owned.at(i).at("bytes").get<uint64_t>(), count});
+                        if (!count && !empty)
+                            empty = "helper " + std::to_string(i) + " (" + helper.at("gpu").get<std::string>() +
                                     ") would own no experts";
                     }
+                    if (empty && retry)
+                        *retry = reduce_engine_reservation(units, probed.built.required_local_experts, rooms);
+                    return empty;
+                };
+                try {
+                    std::optional<uint64_t> retry;
+                    unplannable = probe_reservation(first.units, &retry);
+                    if (retry) {
+                        if (const auto still_empty = probe_reservation(*retry, nullptr)) {
+                            unplannable = still_empty;
+                        } else {
+                            std::cerr << "plan: engine-first reduced the reservation from " << first.units << " to " << *retry
+                                      << " experts so every helper can start (" << *unplannable
+                                      << " at the original reservation)\n";
+                            first.units = *retry;
+                            unplannable.reset();
+                        }
+                    }
                 } catch (const OwnerPlanRefused& refused) {
-                    // Only the reservation differs from the draft this round planned: a helper would be left with none.
                     unplannable = refused.what();
                 } catch (const PlanStopped&) {
                     throw;

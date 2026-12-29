@@ -134,6 +134,7 @@ std::set<std::string> native_paths(const std::string& path) {
         {"kv-cache-method", {"settings.kv_cache_method"}},
         {"rope-scaling", {"settings.rope_scaling"}},
         {"num-speculative-tokens", {"settings.speculative_tokens"}},
+        {"kv-cache-tokens", {}},
         {"draft-depth", {}},
         {"draft-depth-load", {}},
         {"draft-verify", {}},

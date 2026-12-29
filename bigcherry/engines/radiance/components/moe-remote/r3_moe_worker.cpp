@@ -506,11 +506,23 @@ int main(int argc, char** argv) {
         gpu->end_read_ahead();
     }
     Owned runtime_owned;
+    std::set<uint32_t> dropped_layers;
     for (auto [l, e] : owned.expert) {
-        if (!load(&h->layer_map_ready[l]) || layer_slot(map, l, e) < 0) continue;
+        if (!load(&h->layer_map_ready[l]) || layer_slot(map, l, e) < 0) {
+            dropped_layers.insert(l);
+            continue;
+        }
         runtime_owned.expert.emplace_back(l, e);
         const int64_t eb = laid_out_bytes(model, gpu.get(), l, e);
         if (eb > 0) runtime_owned.bytes += (uint64_t)eb;
+    }
+    if (!dropped_layers.empty()) {
+        std::string layers;
+        for (const uint32_t layer : dropped_layers)
+            layers += (layers.empty() ? "" : ",") + std::to_string(layer);
+        std::fprintf(stderr,
+                     "r3_moe_worker: warning: helper %u planned %zu experts, holds %zu; excluded layers %s\n",
+                     helper_index, owned.expert.size(), runtime_owned.expert.size(), layers.c_str());
     }
     owned = std::move(runtime_owned);
     /* The final owner removal is above. Each helper release-publishes that

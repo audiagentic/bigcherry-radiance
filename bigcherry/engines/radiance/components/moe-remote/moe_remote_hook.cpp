@@ -184,13 +184,6 @@ bool hip_ok(hipError_t e, const char* what) {
     return false;
 }
 
-/* R3_MOE_WORKER_LAYERS=MIN-MAX (diagnostic, RAD13): only layers in the range are served by the workers; every other layer's map is
- * published all-local (the same state as a layer with protected experts), so the engine runs it itself. Bisects a quality or
- * correctness difference by layer range without touching the engine's own path. Unset: every layer. */
-bool layer_enabled(int) {
-    return true;   // R3_MOE_WORKER_LAYERS (a MIN-MAX bisection aid, RAD13) is no longer read from the environment (RSC12): every layer
-}
-
 /* All parent tickets originate in this coordinator. Neither a scheduler
  * number nor an in-flight tape's arguments are admission authority. */
 bool committed(HookState& g, uint32_t* epoch, uint8_t* slot) {
@@ -406,9 +399,9 @@ void publish_layer_map(HookState& g, int layer, int n_expert, const int32_t* slo
     }
     /* Layers with protected experts stay fully local for now: shadow still disagrees on exactly those
      * layers (34/44/46/47 on Flash-Next) after the runtime map. An all-local map means the helper owns
-     * nothing there and publish sends nothing. A layer outside R3_MOE_WORKER_LAYERS is kept local the same way. */
+     * nothing there and publish sends nothing. An ineligible layer is kept local the same way. */
     bool local = false;
-    const auto map = r3::layer_map::helper_map(slot_of_expert, n_expert, g.hdr->expert_count, layer_enabled(layer),
+    const auto map = r3::layer_map::helper_map(slot_of_expert, n_expert, g.hdr->expert_count, r3::layer_map::layer_enabled((uint32_t)layer),
                                                &local);
     if (load(&g.hdr->layer_map_ready[layer])) {
         if (std::memcmp(dst, map.data(), map.size() * sizeof(int32_t)) != 0)

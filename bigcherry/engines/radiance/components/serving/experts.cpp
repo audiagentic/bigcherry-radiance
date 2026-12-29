@@ -1,4 +1,5 @@
 #include "experts.h"
+#include "layer_map_wait.h"
 #include "worker_share.h"
 #include "lq_ggml_planes.h"
 
@@ -194,6 +195,25 @@ int64_t laid_out_bytes(const Container& f, bool device_layout, uint32_t l, uint3
 static_assert(r3::moe_shm::kCombineMaskBits <= r3::worker_share::kMaxHelperShares,
               "the planner's helper bound is the runtime protocol's, which the share arithmetic must cover");
 
+static std::pair<std::vector<uint8_t>, uint64_t> required_engine_layers(const Container& f) {
+    // The hook publishes an all-local map for a disabled layer or any
+    // protected slot. In the container the protected slots have no helper pair;
+    // exclude the entire routed layer before giving it a ranking or a budget.
+    std::vector<uint8_t> engine_only(f.layers, 0);
+    uint64_t engine_only_units = 0;
+    for (uint32_t l = 0; l < f.layers; ++l) {
+        uint32_t standard = 0;
+        for (uint32_t e = 0; e < f.experts; ++e)
+            standard += f.weight(l, e, 0) != nullptr;
+        if (standard == 0) continue;
+        if (standard < f.experts || !r3::layer_map::layer_enabled(l)) {
+            engine_only[l] = 1;
+            engine_only_units += standard;
+        }
+    }
+    return {std::move(engine_only), engine_only_units};
+}
+
 bool select_owned(const Container& f, const OwnerPolicy& policy, const std::string& arch, bool device_layout,
                   const bc::serving::callback::Guarded<bool()>& layout_check, const uint64_t* budgets,
                   uint32_t helper, uint32_t helpers, Owned* out) {
@@ -220,6 +240,7 @@ bool select_owned(const Container& f, const OwnerPolicy& policy, const std::stri
                      helpers, (unsigned)r3::moe_shm::kCombineMaskBits);
         return false;
     }
+    const auto [engine_only, engine_only_units] = required_engine_layers(f);
     std::vector<const RadFileProfile*> order;
     /* A container converted without calibration has no profile: take experts expert-major (unsorted)
      * so the budget spreads over all layers. */
@@ -251,10 +272,10 @@ bool select_owned(const Container& f, const OwnerPolicy& policy, const std::stri
         if (policy.heat_form == "counts")
             for (uint32_t l = 0; l < f.layers; ++l)
                 for (uint32_t e = 0; e < f.experts; ++e)
-                    if (f.weight(l, e, 0)) largest = std::max(largest, heat[(size_t)l * f.experts + e]);
+                    if (!engine_only[l] && f.weight(l, e, 0)) largest = std::max(largest, heat[(size_t)l * f.experts + e]);
         for (uint32_t l = 0; l < f.layers; ++l)
             for (uint32_t e = 0; e < f.experts; ++e)
-                if (f.weight(l, e, 0)) {
+                if (!engine_only[l] && f.weight(l, e, 0)) {
                     const uint32_t key = heat[(size_t)l * f.experts + e];
                     flat.push_back(RadFileProfile{(int32_t)l, (int32_t)e,
                                                   (float)(policy.heat_form == "counts" ? largest - key : key), 0.0f});
@@ -270,13 +291,13 @@ bool select_owned(const Container& f, const OwnerPolicy& policy, const std::stri
          * leaves the high ids in its host pool (measured: every host-pool route was expert >= 302). */
         for (uint32_t e = f.experts; e-- > 0;)
             for (uint32_t l = 0; l < f.layers; ++l)
-                if (f.weight(l, e, 0)) flat.push_back(RadFileProfile{(int32_t)l, (int32_t)e, 0.0f, 0.0f});
+                if (!engine_only[l] && f.weight(l, e, 0)) flat.push_back(RadFileProfile{(int32_t)l, (int32_t)e, 0.0f, 0.0f});
         for (const RadFileProfile& p : flat) order.push_back(&p);
     }
     for (uint64_t i = 0; flat.empty() && f.profile && i < f.h->prof_count; ++i) {
         const RadFileProfile& p = f.profile[i];
         if (p.layer < 0 || p.expert < 0 || (uint32_t)p.layer >= f.layers ||
-            p.expert >= (int32_t)f.experts) continue;
+            p.expert >= (int32_t)f.experts || engine_only[(uint32_t)p.layer]) continue;
         order.push_back(&p);
     }
     if (flat.empty()) std::stable_sort(order.begin(), order.end(), [](const RadFileProfile* a, const RadFileProfile* b) {
@@ -284,12 +305,11 @@ bool select_owned(const Container& f, const OwnerPolicy& policy, const std::stri
         if (a->layer != b->layer) return a->layer < b->layer;
         return a->expert < b->expert;
     });
-    /* RUM36 engine-first reservation: `order` is ranked smaller key first (the hottest units under the max-count form), so
-     * its first engine_units distinct units are the ones the engine's own VRAM keeps; the helpers rank only the rest. The
-     * reserved units belong to no helper and so fall to the engine's own placement. */
-    if (policy.engine_units) {
+    /* RUM36 engine-first reservation: the local layers consume the first places.
+     * Fill the rest of the reservation with the hottest eligible distinct units. */
+    if (policy.engine_units > engine_only_units) {
         std::vector<uint8_t> reserved((size_t)f.layers * f.experts, 0);
-        uint64_t taken = 0;
+        uint64_t taken = engine_only_units;
         for (const RadFileProfile* p : order) {
             uint8_t& r = reserved[(size_t)p->layer * f.experts + (uint32_t)p->expert];
             if (!r && taken < policy.engine_units) { r = 1; ++taken; }
@@ -390,6 +410,7 @@ bool plan_owners(const Container& f, const std::vector<OwnerPolicy>& policies, c
         return false;
     }
     *out = OwnerMap{};
+    out->required_local = required_engine_layers(f).second;
     std::vector<uint64_t> b(budgets.begin(), budgets.end());
     for (size_t i = 0; i < n; ++i) b[i] = budgets[i];
     std::vector<uint8_t> owned((size_t)f.layers * f.experts, 0);

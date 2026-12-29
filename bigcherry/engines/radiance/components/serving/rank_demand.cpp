@@ -81,6 +81,29 @@ EngineFirstDerivation bound_engine_first(EngineFirstDerivation derived, uint64_t
     return {units ? EngineFirstReason::derived : EngineFirstReason::helpers_hold_all, units};
 }
 
+std::optional<uint64_t> reduce_engine_reservation(uint64_t units, uint64_t required_local,
+                                                  const std::vector<HelperExpertRoom>& helpers) {
+    const auto floor = std::max<uint64_t>(required_local, 1);
+    if (units <= floor) return std::nullopt;
+    const auto available = units - floor;
+    uint64_t release = 0;
+    bool any_empty = false;
+    for (const auto& helper : helpers) {
+        if (helper.assigned_units == 0) {
+            any_empty = true;
+            release += std::min<uint64_t>(1, available - release);
+            continue;
+        }
+        if (helper.assigned_bytes < helper.assigned_units ||
+            helper.assigned_bytes % helper.assigned_units || helper.assigned_bytes > helper.budget_bytes)
+            return std::nullopt;
+        const auto unit_bytes = helper.assigned_bytes / helper.assigned_units;
+        const auto free_slots = (helper.budget_bytes - helper.assigned_bytes) / unit_bytes;
+        release += std::min(free_slots, available - release);
+    }
+    return any_empty && release ? std::optional<uint64_t>{units - release} : std::nullopt;
+}
+
 const char* engine_first_reason_name(EngineFirstReason reason) {
     switch (reason) {
     case EngineFirstReason::derived: return "derived";

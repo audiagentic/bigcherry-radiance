@@ -69,6 +69,16 @@ EngineFirstDerivation derive_engine_first(const EngineRankDemand& measured);
  * (`helper_held`, their budgets' own answer) and the engine reserves the rest, so it holds the hottest and the helpers the
  * coldest. `helpers_hold_all`: they held every one, so there is nothing to reserve and the first measure is the plan. */
 EngineFirstDerivation bound_engine_first(EngineFirstDerivation derived, uint64_t routed, uint64_t helper_held);
+/* A head's measured selection provides the bytes per startable expert. The
+ * retry lets those heads fill first, then releases one unit per empty helper.
+ * The caller verifies that the resulting owner map really starts every helper. */
+struct HelperExpertRoom {
+    uint64_t budget_bytes;
+    uint64_t assigned_bytes;
+    uint64_t assigned_units;
+};
+std::optional<uint64_t> reduce_engine_reservation(uint64_t units, uint64_t required_local,
+                                                  const std::vector<HelperExpertRoom>& helpers);
 const char* engine_first_reason_name(EngineFirstReason reason);
 
 EngineRankDemand decode_engine_rank_demand(const nlohmann::json& record,

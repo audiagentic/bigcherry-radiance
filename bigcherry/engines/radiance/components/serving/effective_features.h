@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 #include <charconv>
 #include <cstdio>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <string_view>
@@ -88,6 +89,18 @@ inline void report_features(Json& doc, std::string_view engine, const std::vecto
         size_t active = 0, disabled = 0;
         std::string failed;
         for (const auto& log : logs) {
+            constexpr std::string_view mark = "r3_moe_worker: warning: helper ";
+            if (const auto at = log.rfind(mark); at != std::string::npos) {
+                unsigned helper = 0;
+                unsigned long long planned = 0, held = 0;
+                char layers[1024]{};
+                if (std::sscanf(log.c_str() + at + mark.size(),
+                                "%u planned %llu experts, holds %llu; excluded layers %1023[0-9,]",
+                                &helper, &planned, &held, layers) == 4 &&
+                    helper == helpers.size() && held < planned)
+                    warnings.push_back("Helper " + std::to_string(helper) + " holds " + std::to_string(held) +
+                                       " of " + std::to_string(planned) + " planned experts. Excluded layers " + layers + ".");
+            }
             auto row = helper_state(log);
             if (row["state"] == "on") ++active;
             if (row["state"] == "off") ++disabled;
@@ -102,6 +115,14 @@ inline void report_features(Json& doc, std::string_view engine, const std::vecto
         else if (disabled) add("helper_prequeue", "off", "disabled by runtime/prequeue");
         else add("helper_prequeue", "does not apply", helpers[0].at("reason"));
         features["helper_prequeue"]["helpers"] = std::move(helpers);
+    }
+    const auto host_weights = doc.value("host_weight_bytes", int64_t{0});
+    if (!logs.empty() && host_weights > 0 && engine.find("has protected experts; kept local") != engine.npos) {
+        char gib[32]{};
+        std::snprintf(gib, sizeof(gib), "%.2f", static_cast<double>(host_weights) / (1ull << 30));
+        warnings.push_back(std::string(gib) +
+                           " GiB of engine expert weights are in RAM on the fullest card. "
+                           "Layers with protected experts must stay on the engine path.");
     }
     // The declaring plugin knows whether the exchange is fused. A missing
     // message alone is not proof that a model rejected the option.

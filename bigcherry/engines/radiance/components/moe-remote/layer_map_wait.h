@@ -15,6 +15,10 @@
 #include <vector>
 
 namespace r3::layer_map {
+/* The RAD13 layer-range diagnostic was retired with RSC12. Keep the
+ * enabled rule shared with the planner when layer admission changes. */
+inline bool layer_enabled(uint32_t) { return true; }
+
 /* The slot map the helpers read for a layer: all local (-1) past the model's experts, and everywhere in a layer that
  * is disabled or has a protected expert (slot_of_expert < 0). Every rank of a replicated layer publishes the same
  * input, so the same output. */
