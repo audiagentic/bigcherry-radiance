@@ -1,0 +1,213 @@
+# The launch sites of the paged attention unit, kept from libr3's rewrite (RCS29 S08a, transitional). The choice between the gfx11 native
+# instantiation and the original one lives inside the static template prefill_launch, which also owns the geometry checks, the split count,
+# the grid, CHK() and prefill_combine(); an owned launcher would copy all of that, so these blocks edit the instantiation choice in place.
+# The native form is the default and the attn_native serving setting turns it off (read per launch through bc_engine_settings_snapshot(), the
+# one accessor call this plugin makes). No measured gain is recorded for attn_native here: if native=0 and native=1 are equal on the served
+# graph the blocks are dropped at the engine level. Exit: RUM42 steps 2 (instantiation-option hook upstream; setting passed by the engine).
+#
+# libr3 runtime selector for the gfx1100 native prefill-attention instantiation, for the plain and the KV-split launch.
+@@ find 1
+#include <algorithm>
+using std::max;
+@@ replace
+#include <algorithm>
+#include "bc_engine_settings.h"
+using std::max;
+@@ end
+
+# The plain launch uses the pinned signature or the ABI44 typed layout signature.
+@@ find 1 or 0
+    hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                KVP, P_OPT | XOPT>),
+                       grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ replace
+    if (bc_engine_settings_snapshot().attn_native)
+        hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                    KVP, (P_OPT & ~R3KL) | XOPT | R3X>),
+                           grid, dim3(P_NWARPS * 32), 0, s, *a);
+    else
+        hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                    KVP, P_OPT | XOPT>),
+                           grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ end
+
+@@ find 1 or 0
+    hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                KVP, P_OPT | XOPT, 0, Layout>),
+                       grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ replace
+    if (bc_engine_settings_snapshot().attn_native)
+        hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                    KVP, (P_OPT & ~R3KL) | XOPT | R3X, 0, Layout>),
+                           grid, dim3(P_NWARPS * 32), 0, s, *a);
+    else
+        hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                    KVP, P_OPT | XOPT, 0, Layout>),
+                           grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ end
+
+# Keep the source's CAN_SPLIT predicate, including its exclusion of the E4M3 product legs.
+@@ find 1
+    const int splits = (CAN_SPLIT && a->scratch && a->splits > 1) ? a->splits : 1;
+@@ replace
+    /* The e4m3 legs (QK8/PV8) are gfx12 fp8 fragment maps, so those launches keep upstream's form (they are never
+     * split either). The native form serves the plain and the KV-split launch alike: the kernel converts its
+     * accumulator to the layout the partial store expects (r4d_attn_prefill_h256_gqa6.hip.rw). */
+    constexpr int R3X = (XOPT & (O_QK8 | O_PV8)) ? 0 : O_R3NATIVE;
+    /* RAD53: the native form drops O_KLATE. Its native fragments and accumulator leave no room for the next tile's
+     * wide K: on the fp8 and k6_v4 caches KLATE takes the spill from 336/376 to 816/832 bytes a lane (240 VGPRs,
+     * 6 waves either way). bf16 and fp8_v4 never take KLATE, so they compile unchanged. */
+    constexpr int R3KL = R3X ? O_KLATE : 0;
+    const int splits = (CAN_SPLIT && a->scratch && a->splits > 1) ? a->splits : 1;
+@@ end
+
+# The split launch uses the same two signatures.
+@@ find 1 or 0
+            hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                        KVP, P_OPT | XOPT | O_PSPLIT>),
+                               grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ replace
+            if (bc_engine_settings_snapshot().attn_native)
+                hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                            KVP, (P_OPT & ~R3KL) | XOPT | R3X | O_PSPLIT>),
+                                   grid, dim3(P_NWARPS * 32), 0, s, *a);
+            else
+                hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                            KVP, P_OPT | XOPT | O_PSPLIT>),
+                                   grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ end
+
+@@ find 1 or 0
+            hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                        KVP, P_OPT | XOPT | O_PSPLIT, 0, Layout>),
+                               grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ replace
+            if (bc_engine_settings_snapshot().attn_native)
+                hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                            KVP, (P_OPT & ~R3KL) | XOPT | R3X | O_PSPLIT, 0, Layout>),
+                                   grid, dim3(P_NWARPS * 32), 0, s, *a);
+            else
+                hipLaunchKernelGGL((r4d_attn_prefill_kernel<P_NWARPS, P_TILE, A_HEAD_DIM, A_GQA, A_BLOCK_SIZE,
+                                                            KVP, P_OPT | XOPT | O_PSPLIT, 0, Layout>),
+                                   grid, dim3(P_NWARPS * 32), 0, s, *a);
+@@ end
+
+# GLM11: remove the five unregistered geometries and their scratch branches.
+@@ find 1
+    if (which == 2) return (int64_t)r4d_attn_decode_h256_gqa2_scratch_bytes(r);
+    if (which == 3) return (int64_t)r4d_attn_decode_h128_gqa2w_scratch_bytes(r);
+@@ replace
+@@ end
+@@ find 1
+    if (which == 5) return (int64_t)r4d_attn_decode_h128_gqa4w_scratch_bytes(r);
+    if (which == 6) return (int64_t)r4d_attn_decode_h128_gqa3_scratch_bytes(r);
+    if (which == 7) return (int64_t)r4d_attn_decode_h128_gqa16w_scratch_bytes(r);
+@@ replace
+@@ end
+@@ find 1
+/* Gemma 4 dense sliding window (head_dim 256, gqa 2, window 1024) decode. */
+DEF_SCR(r4d_rad_attn_decode_h256_gqa2_scratch, 256, 2)
+DEF_SCR(r4d_rad_attn_decode_h256_gqa2_i8_scratch, 256, 2, 516)
+DEF_DEC(r4d_rad_attn_decode_h256_gqa2_i8, r4d_attn_decode_h256_gqa2_i8kv, false, 256, 2, 516)
+DEF_DEC(r4d_rad_attn_decode_h256_gqa2_bf16, r4d_attn_decode_h256_gqa2_bf16kv, false, 256, 2)
+
+/* Gemma 3 sliding window (head_dim 128, gqa 2, window 1024) decode. */
+DEF_SCR(r4d_rad_attn_decode_h128_gqa2w_scratch, 128, 3)
+DEF_SCR(r4d_rad_attn_decode_h128_gqa2w_i8_scratch, 128, 3, 260)
+DEF_DEC(r4d_rad_attn_decode_h128_gqa2w_i8, r4d_attn_decode_h128_gqa2w_i8kv, false, 128, 3, 260)
+DEF_DEC(r4d_rad_attn_decode_h128_gqa2w_bf16, r4d_attn_decode_h128_gqa2w_bf16kv, false, 128, 3)
+@@ replace
+@@ end
+@@ find 1
+/* attn_paged_qrow: q read at its own row pitch (R4DArgs::q_ld). */
+DEF_SCR(r4d_rad_attn_qrow_decode_h256_gqa2_scratch, 256, 2, 0, 1, true)
+DEF_SCR(r4d_rad_attn_qrow_decode_h256_gqa2_i8_scratch, 256, 2, 516, 1, true)
+DEF_DEC(r4d_rad_attn_qrow_decode_h256_gqa2_i8, r4d_attn_decode_h256_gqa2_qld_i8kv, false, 256, 2, 516, 1, true)
+DEF_DEC(r4d_rad_attn_qrow_decode_h256_gqa2_bf16, r4d_attn_decode_h256_gqa2_qld_bf16kv, false, 256, 2, 0, 1, true)
+@@ replace
+@@ end
+@@ find 1
+/* A DFlash2 drafter's sliding window (head_dim 128, gqa 4 at TP4, window 2048) decode; its prefill entry
+ * points are in r4d_attn_paged_h128_gqa4w.hip. */
+extern "C" int64_t r4d_rad_attn_decode_h128_gqa4w_scratch(const RadArgs* a) {
+    return decode_scratch(a, 128, 5);
+}
+
+extern "C" int64_t r4d_rad_attn_decode_h128_gqa4w_i8_scratch(const RadArgs* a) {
+    return decode_scratch(a, 128, 5, 260);
+}
+extern "C" int r4d_rad_attn_decode_h128_gqa4w_i8(const RadArgs* a, RadStream s) {
+    R4DArgs r;
+    int rc = decode_common(a, &r, 128, 5, 260);
+    if (rc != RAD_OK) return rc;
+    return r4d_attn_decode_h128_gqa4w_i8kv(&r, (hipStream_t)s);
+}
+
+extern "C" int r4d_rad_attn_decode_h128_gqa4w_bf16(const RadArgs* a, RadStream s) {
+    R4DArgs r;
+    int rc = decode_common(a, &r, 128, 5);
+    if (rc != RAD_OK) return rc;
+    return r4d_attn_decode_h128_gqa4w_bf16kv(&r, (hipStream_t)s);
+}
+
+/* Head_dim 128, gqa 3 (window >= 0) decode; its prefill entry points are in r4d_attn_paged_h128_gqa3.hip. */
+extern "C" int64_t r4d_rad_attn_decode_h128_gqa3_scratch(const RadArgs* a) {
+    return decode_scratch(a, 128, 6);
+}
+extern "C" int64_t r4d_rad_attn_decode_h128_gqa3_i8_scratch(const RadArgs* a) {
+    return decode_scratch(a, 128, 6, 260);
+}
+extern "C" int r4d_rad_attn_decode_h128_gqa3_i8(const RadArgs* a, RadStream s) {
+    R4DArgs r;
+    int rc = decode_common(a, &r, 128, 6, 260);
+    if (rc != RAD_OK) return rc;
+    return r4d_attn_decode_h128_gqa3_i8kv(&r, (hipStream_t)s);
+}
+extern "C" int r4d_rad_attn_decode_h128_gqa3_bf16(const RadArgs* a, RadStream s) {
+    R4DArgs r;
+    int rc = decode_common(a, &r, 128, 6);
+    if (rc != RAD_OK) return rc;
+    return r4d_attn_decode_h128_gqa3_bf16kv(&r, (hipStream_t)s);
+}
+@@ replace
+@@ end
+@@ find 1
+DEF_TREE_DEC(r4d_rad_attn_qrow_tree_decode_h256_gqa2_i8, r4d_attn_decode_h256_gqa2_qld_tree_i8kv, 256, 2, 516, 1, true)
+DEF_TREE_DEC(r4d_rad_attn_qrow_tree_decode_h256_gqa2_bf16, r4d_attn_decode_h256_gqa2_qld_tree_bf16kv, 256, 2, 0, 1, true)
+@@ replace
+@@ end
+
+# Neither GQA8 nor GQA9 window decode is registered on gfx1100. Remove both callers of scratch selector 4.
+@@ find 1
+    if (which == 4) return (int64_t)r4d_attn_decode_h128_gqa8w_scratch_bytes(r);
+@@ replace
+@@ end
+@@ find 1
+/* A DFlash2 drafter's sliding window (head_dim 128, gqa 8, window 2048) decode; its prefill entry
+ * points are in r4d_attn_paged_h128_gqa8w.hip. */
+DEF_SCR(r4d_rad_attn_decode_h128_gqa8w_scratch, 128, 4)
+DEF_SCR(r4d_rad_attn_decode_h128_gqa8w_i8_scratch, 128, 4, 260)
+DEF_DEC(r4d_rad_attn_decode_h128_gqa8w_i8, r4d_attn_decode_h128_gqa8w_i8kv, false, 128, 4, 260)
+DEF_DEC(r4d_rad_attn_decode_h128_gqa8w_bf16, r4d_attn_decode_h128_gqa8w_bf16kv, false, 128, 4)
+@@ replace
+@@ end
+@@ find 1
+/* Laguna S 2.1's sliding-window layers and DFlash drafter (head_dim 128, gqa 9, window 512).
+ * Its scratch is the windowed geometry's law; `which` 4 reads the ratio from the call's args. */
+DEF_SCR(r4d_rad_attn_decode_h128_gqa9w_scratch, 128, 4)
+DEF_SCR(r4d_rad_attn_decode_h128_gqa9w_i8_scratch, 128, 4, 260)
+DEF_DEC(r4d_rad_attn_decode_h128_gqa9w_i8, r4d_attn_decode_h128_gqa9w_i8kv, false, 128, 4, 260)
+DEF_DEC(r4d_rad_attn_decode_h128_gqa9w_bf16, r4d_attn_decode_h128_gqa9w_bf16kv, false, 128, 4)
+@@ replace
+@@ end
+
+# 2.14 adds the GQA16 window for i8 and bf16 KV. Neither entry is registered here.
+@@ find 1
+/* Muse Glimmer's sliding-window layers (head_dim 128, gqa 16, window 2048) at decode and verify
+ * heights; the kernels are in r4d_attn_paged_h128_gqa16w.hip. */
+DEF_SCR(r4d_rad_attn_decode_h128_gqa16w_scratch, 128, 7)
+DEF_SCR(r4d_rad_attn_decode_h128_gqa16w_i8_scratch, 128, 7, 260)
+DEF_DEC(r4d_rad_attn_decode_h128_gqa16w_i8, r4d_attn_decode_h128_gqa16w_i8kv, false, 128, 7, 260)
+DEF_DEC(r4d_rad_attn_decode_h128_gqa16w_bf16, r4d_attn_decode_h128_gqa16w_bf16kv, false, 128, 7)
+@@ replace
+@@ end

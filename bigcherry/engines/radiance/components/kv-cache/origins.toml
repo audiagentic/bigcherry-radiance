@@ -1,0 +1,175 @@
+# RUM79. Track each replaced translation unit and every upstream function, including overloads.
+
+[[unit]]
+name = "prefix"
+upstream-path = "core/mem/prefix.cpp"
+owned-source = "engine/prefix.cpp"
+strategy = "replaced-function"
+base-commit = "9de96b5faed138c869a36611e8f269d229454c4c"
+last-integrated = "9de96b5faed138c869a36611e8f269d229454c4c"
+pattern = "(?s)."
+functions = [
+    "BlockHash::str",
+    "GeometricBackoff::select",
+    "KeepTipOnly::select",
+    "KeepAll::select",
+    "CheckpointPolicy::held",
+    "KeepAll::held",
+    "PrefixCache::configure",
+    "PrefixCache::set_policy",
+    "PrefixCache::set_drafter_floor",
+    "PrefixCache::report",
+    "PrefixCache::chain_all",
+    "PrefixCache::touch",
+    "PrefixCache::lookup",
+    "PrefixCache::probe_hit",
+    "PrefixCache::retain_entry",
+    "PrefixCache::insert",
+    "PrefixCache::absent",
+    "PrefixCache::import_entries",
+    "PrefixCache::probe",
+    "PrefixCache::evict_for",
+    "PrefixCache::has_checkpoint",
+    "PrefixCache::prefix_key",
+    "PrefixCache::take_over",
+    "PrefixCache::stamp_chain",
+    "PrefixCache::restorable_from",
+    "PrefixCache::restore_room",
+    "PrefixCache::trim_for",
+    "PrefixCache::drop_offdevice",
+    "PrefixCache::begin_step",
+    "PrefixCache::sweep_dead",
+    "PrefixCache::sweep_dead_budget",
+    "PrefixCache::rebind",
+    "PrefixCache::shared_with_live",
+    "PrefixCache::same_tokens",
+    "PrefixCache::release_blocks",
+    "PrefixCache::evict_lru",
+    "PrefixCache::trim",
+    "PrefixCache::trim_sparing",
+    "PrefixCache::drop_clean",
+    "PrefixCache::drop_stragglers",
+    "PrefixCache::unshared_tokens",
+    "PrefixCache::clear",
+    "PrefixCache::retire_doomed",
+    "PrefixCache::drop_vram",
+    "PrefixCache::lru_order",
+    "PrefixCache::next_checkpoint_after",
+    "PrefixCache::checkpoints",
+    "PrefixCache::retain",
+    "PrefixCache::reserve_checkpoint",
+    "PrefixCache::reserve_reply_checkpoint",
+    "PrefixCache::commit_checkpoint",
+    "PrefixCache::abort_checkpoint",
+    "PrefixCache::retire_ckpt",
+    "PrefixCache::retire_ckpt_slot",
+    "PrefixCache::is_tip",
+    "PrefixCache::idle_s",
+    "PrefixCache::unindex_ckpt",
+    "PrefixCache::hold",
+    "PrefixCache::release",
+    "PrefixCache::expire",
+    "PrefixCache::release_session",
+    "rotl64",
+    "lane_update",
+    "chain_block_hash",
+    "make_checkpoint_policy",
+    "checkpoint_slots_auto",
+    "checkpoint_slots_want",
+    "host_reserve_for_floor",
+]
+
+[[unit]]
+name = "kvtier"
+upstream-path = "core/mem/kvtier.cpp"
+owned-source = "engine/kvtier.cpp"
+strategy = "replaced-function"
+base-commit = "9de96b5faed138c869a36611e8f269d229454c4c"
+last-integrated = "9de96b5faed138c869a36611e8f269d229454c4c"
+pattern = "(?s)."
+functions = [
+    "IdleTiers::configure",
+    "IdleTiers::close",
+    "IdleTiers::reset",
+    "IdleTiers::report",
+    "IdleTiers::unlist",
+    "IdleTiers::touch",
+    "IdleTiers::relist",
+    "IdleTiers::wants_copy",
+    "IdleTiers::queue_copy",
+    "IdleTiers::give_slot",
+    "IdleTiers::free_host",
+    "IdleTiers::queue_clean",
+    "IdleTiers::note_snapshot",
+    "IdleTiers::release_snapshot",
+    "IdleTiers::note_used_locked",
+    "IdleTiers::note_used",
+    "IdleTiers::note_used_batch",
+    "IdleTiers::note_hits",
+    "IdleTiers::rebound",
+    "IdleTiers::doomed",
+    "IdleTiers::stats",
+    "IdleTiers::drop_rooted",
+    "IdleTiers::forget_locked",
+    "IdleTiers::forget",
+    "IdleTiers::forget_batch",
+    "IdleTiers::tier_of",
+    "IdleTiers::resident_off_device",
+    "IdleTiers::filter_off_device",
+    "IdleTiers::filter_droppable",
+    "IdleTiers::filter_no_copy_coming",
+    "IdleTiers::drop_commit_batch",
+    "IdleTiers::drop_or_forget_batch",
+    "IdleTiers::writeback_waiting",
+    "IdleTiers::starved",
+    "IdleTiers::plan_writeback",
+    "IdleTiers::take_clean",
+    "IdleTiers::no_copy_coming_locked",
+    "IdleTiers::no_copy_coming",
+    "IdleTiers::droppable_locked",
+    "IdleTiers::droppable",
+    "IdleTiers::drop_commit_locked",
+    "IdleTiers::drop_commit",
+    "IdleTiers::plan",
+    "IdleTiers::expired",
+    "IdleTiers::plan_promote",
+    "IdleTiers::note_session",
+    "IdleTiers::drop_session",
+    "IdleTiers::find_sessions",
+    "IdleTiers::session_roots",
+    "IdleTiers::for_each_session_with_root",
+    "IdleTiers::session_ids_with_root",
+    "IdleTiers::session_chain",
+    "IdleTiers::shared_prefix_blocks",
+    "IdleTiers::cut_session",
+    "IdleTiers::session_count",
+    "IdleTiers::sessions_at_root",
+    "IdleTiers::newest_session_chain",
+    "IdleTiers::sessions",
+    "kv_tier_name",
+    "chain_extends",
+]
+
+[[unit]]
+name = "prefix_file"
+upstream-path = "core/mem/prefix_file.cpp"
+owned-source = "engine/prefix_file.cpp"
+strategy = "replaced-function"
+base-commit = "9de96b5faed138c869a36611e8f269d229454c4c"
+last-integrated = "9de96b5faed138c869a36611e8f269d229454c4c"
+pattern = "(?s)."
+functions = [
+    "PrefixCache::collect_save_entries_locked",
+    "PrefixCache::collect_save_ckpts",
+    "PrefixCache::prepare_save",
+    "PrefixCache::finish_save",
+    "PrefixCache::write_save",
+    "PrefixCache::save",
+    "PrefixCache::load",
+    "sum64",
+    "age_of",
+    "stamp_of",
+    "slot_bytes_of",
+    "file_id",
+    "remap_saved_sid",
+]

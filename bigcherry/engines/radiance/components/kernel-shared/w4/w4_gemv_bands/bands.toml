@@ -1,0 +1,17 @@
+# The measured inputs of w4_gemv_bands.h: per architecture, the harness table (tools/lab/radiance/w4_small_rows_ab.sh) and the arms the
+# Gemv form must beat to be taken. tools/lab/radiance/w4_gemv_bands.py turns this into the header; a test fails when they differ.
+#
+# against: the arm production would otherwise run at that M. gfx1030: the owned many-row row (the base libr2d-bc row it overlays serves
+# the shapes the owned row declines). gfx1201: libr4d's stock moe_gemm_w4a8 row.
+
+[gfx1030]
+run = "gfx1030.table"
+against = ["row"]
+
+[gfx1201]
+run = "gfx1201.table"
+against = ["stock"]
+
+[gfx1100]
+run = "gfx1100.table"
+against = ["stock"]

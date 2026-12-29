@@ -1,0 +1,118 @@
+# libgeneric's fused q/k norm, rotary and store (gen_qkv_norm_rope.hip), cut to head size 128 and the packed 16/8 cache.
+@@ find 1
+    constexpr size_t ROW = KV == 3 ? 2 * HD + 4 : 2 * HD;
+@@ replace
+    static_assert(KV == 4 && HD == 128 && !VK);
+    constexpr size_t ROW = 392;
+@@ end
+@@ find 1
+            kv_put<HD, KV>(kvc, r0 + HD, sb, v_inv, r0 + 2 * HD + 2, l1);
+@@ replace
+            put_b16_v(kvc, r0 + 2 * HD, sb);
+@@ end
+@@ find 1
+        kv_put<HD, KV>(kvc, r0, sb, k_inv, r0 + 2 * HD, l1);
+        if (VK) kv_put<HD, KV>(kvc, r0 + HD, vb, v_inv, r0 + 2 * HD + 2, l2);
+@@ replace
+        put_b16_k(kvc, r0, sb);
+@@ end
+@@ find 1
+    if (hd != 128 && hd != 256 && hd != 512) return GEN_NO(RAD_E_SHAPE);
+    if (vk && !vn) return GEN_NO(RAD_E_INVAL);
+@@ replace
+    if (hd != 128) return GEN_NO(RAD_E_SHAPE);
+    if (vk) return GEN_NO(RAD_E_UNSUPPORTED);
+@@ end
+@@ find 1
+            kv->shape[3] != (kv->dtype == RAD_I8 ? 2 * hd + 4 : 2 * hd))
+@@ replace
+            kv->shape[3] != 392)
+@@ end
+@@ find 1
+        if (kv->dtype == RAD_F8E4M3) {
+            const double ks = gen_getf(a, "k_scale", 1.0), vs = gen_getf(a, "v_scale", 1.0);
+            if (!(ks > 0.0) || !(vs > 0.0)) return GEN_NO(RAD_E_INVAL);
+            kinv = 1.0f / (float)ks;
+            vinv = 1.0f / (float)vs;
+            kvw = 1;
+        } else if (kv->dtype == RAD_BF16) {
+            kvw = 2;
+        } else if (kv->dtype == RAD_I8) {
+            kvw = 3;
+        } else {
+            return GEN_NO(RAD_E_DTYPE);
+        }
+@@ replace
+        if (kv->dtype != RAD_U8) return GEN_NO(RAD_E_DTYPE);
+        kvw = 4;
+@@ end
+@@ find 1
+    do { if (kvw == 1) GEN_QNR_T(HD, WF, VK, 1); else if (kvw == 2) GEN_QNR_T(HD, WF, VK, 2);           \
+         else if (kvw == 3) GEN_QNR_T(HD, WF, VK, 3); else GEN_QNR_T(HD, WF, VK, 0); } while (0)
+@@ replace
+    do { GEN_QNR_T(HD, WF, VK, 4); } while (0)
+@@ end
+@@ find 1
+    do { if (wf32) { if (vk) GEN_QNR_KV(HD, true, true);  else GEN_QNR_KV(HD, true, false); }           \
+         else      { if (vk) GEN_QNR_KV(HD, false, true); else GEN_QNR_KV(HD, false, false); } } while (0)
+    if (hd == 128)      GEN_QNR(128);
+    else if (hd == 256) GEN_QNR(256);
+    else                GEN_QNR(512);
+@@ replace
+    do { if (wf32) GEN_QNR_KV(HD, true, false); else GEN_QNR_KV(HD, false, false); } while (0)
+    GEN_QNR(128);
+@@ end
+# Long steps: at most `cap` workgroups, each taking one (row, head) item after another, so a 2,048-row step does not start tens of thousands of tiny groups.
+@@ find 1
+    uint32_t block_size, uint32_t n_blocks, float k_inv, float v_inv, uint32_t vnorm) {
+    __shared__ float l1[HD / kWave], l2[HD / kWave];
+@@ replace
+    uint32_t block_size, uint32_t n_blocks, float k_inv, float v_inv, uint32_t vnorm, uint32_t item) {
+    __shared__ float l1[HD / kWave], l2[HD / kWave];
+@@ end
+@@ find 1
+    const uint32_t m = blockIdx.x / heads, hh = blockIdx.x % heads, t = threadIdx.x;
+@@ replace
+    const uint32_t m = item / heads, hh = item % heads, t = threadIdx.x;
+@@ end
+@@ find 1
+    uint32_t block_size, uint32_t n_blocks, float k_inv, float v_inv, uint32_t vnorm
+@@ replace
+    uint32_t block_size, uint32_t n_blocks, float k_inv, float v_inv, uint32_t vnorm, uint32_t total
+@@ end
+@@ find 1
+__global__ __launch_bounds__(HD) void qkv_norm_rope_kernel(GEN_QNR_PARAMS) {
+    qkv_norm_rope_body<HD, WF32, VK, KV>(GEN_QNR_ARGS);
+}
+@@ replace
+__global__ __launch_bounds__(HD) void qkv_norm_rope_kernel(GEN_QNR_PARAMS) {
+    // every early return of the body depends on the item alone, so the group's waves stay together
+    for (uint32_t item = blockIdx.x; item < total; item += gridDim.x) {
+        qkv_norm_rope_body<HD, WF32, VK, KV>(GEN_QNR_ARGS, item);
+        __syncthreads();   // the next item reuses the LDS buffers
+    }
+}
+@@ end
+@@ find 1
+    gen_chain_wait();
+    qkv_norm_rope_body<HD, WF32, VK, KV>(GEN_QNR_ARGS);
+    gen_chain_done();
+@@ replace
+    gen_chain_wait();
+    for (uint32_t item = blockIdx.x; item < total; item += gridDim.x) {
+        qkv_norm_rope_body<HD, WF32, VK, KV>(GEN_QNR_ARGS, item);
+        __syncthreads();
+    }
+    gen_chain_done();
+@@ end
+@@ find 1
+    const dim3 grid(grid_rows * heads);
+@@ replace
+    const uint32_t total = grid_rows * heads;
+    const dim3 grid(std::min<uint32_t>(total, 4096u));   // measured: 2,048 rows on both cards
+@@ end
+@@ find 1
+    (uint32_t)nslot, (uint32_t)bs, (uint32_t)nblk, kinv, vinv, (uint32_t)(vn ? 1 : 0))
+@@ replace
+    (uint32_t)nslot, (uint32_t)bs, (uint32_t)nblk, kinv, vinv, (uint32_t)(vn ? 1 : 0), total)
+@@ end

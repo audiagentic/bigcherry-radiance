@@ -1,0 +1,17 @@
+# GLM11: use the gfx1100 E4M3 packer with the original clamp, word and byte order.
+@@ find 1
+#include <hip/hip_runtime.h>
+@@ replace
+#include <hip/hip_runtime.h>
+#include "gfx1100/e4m3.h"
+@@ end
+@@ find 1
+__builtin_amdgcn_cvt_pk_fp8_f32(fminf(fmaxf(a * inv, -448.0f), 448.0f),
+@@ replace
+bcg_cvt_pk_fp8_f32(fminf(fmaxf(a * inv, -448.0f), 448.0f),
+@@ end
+@@ find 1
+__builtin_amdgcn_cvt_pk_fp8_f32(fminf(fmaxf(c * inv, -448.0f), 448.0f),
+@@ replace
+bcg_cvt_pk_fp8_f32(fminf(fmaxf(c * inv, -448.0f), 448.0f),
+@@ end

@@ -1,0 +1,3 @@
+# shared-native: exchange
+# also-source: ../kernelcommon/rad_ar_entry.h
+# gfx1201 compiles upstream's instructions as they are.

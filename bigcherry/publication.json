@@ -1,0 +1,235 @@
+{
+  "bundle_name": "bigcherryrad-773b7b58fcff9c10cf0edc83342d1ac5.tar.gz",
+  "bundle_sha256": "3d31be6612383be6770b2af07eb1b8888f9eb5e4aec092b31bfcb309c6631760",
+  "commit": "f210beb097ae164725db3cd24bc327858aac86a0",
+  "patches": [
+    {
+      "digest": "e53ce45dc9ade8c31ad6c8fe6108742f1624bfca2aecbabed12c59eec7ab0d41",
+      "id": "rad0016_vtp14_rank_code_selection"
+    },
+    {
+      "digest": "f497b1054edfe2a54cc718b59367ed7d9efa09390571e8810e9c47550400f1ed",
+      "id": "rad0017_vtp14_n3_shared_rendezvous"
+    },
+    {
+      "digest": "78f6fb4466d00f924bb91dd359f731bb83d4ec440cfdd137b00fa7c09cf51a6e",
+      "id": "rad0018_vtp14_n2_tp_ownership"
+    },
+    {
+      "digest": "8b89ea3436eb1a4d1802851196adb4442d250bf2155440f84248c6e0becb33c3",
+      "id": "rad0019_vtp14_n2_tp_ownership_fp8"
+    },
+    {
+      "digest": "783a9575857e028054fb8cd04e833597ad177d9977d508310b22c8c94615a086",
+      "id": "rad0020_vtp14_tp3_pipelined_prefill"
+    },
+    {
+      "digest": "9a48ecfc2d6454616c858a5ff6d7000c483951c9410ac345329669594191b014",
+      "id": "rad0025_multiseq_pipelined_prefill"
+    },
+    {
+      "digest": "40df57e331435245a1c3c44f1c37359211a458809b16e1dfabd78f16dd74b719",
+      "id": "rad0026_mixed_pipelined_prefill"
+    },
+    {
+      "digest": "d9d18540eb762c403d60db771e1f8b6c1050309c3248ba0d53d076cfbcb17735",
+      "id": "rad0027_mixed_one_pipelined_prefill"
+    },
+    {
+      "digest": "26e0e89f3e141c55a31956946852ead279dca583d5e4b198a7a24867e262cb80",
+      "id": "rad0028_rank_consistent_block_drafts"
+    },
+    {
+      "digest": "d74f6bb6210bd62d9b4abd7aaba9097a5f5c1ca81cae52042c33639dc09fd99f",
+      "id": "rad0029_rank_own_split"
+    },
+    {
+      "digest": "18c1afdef7b6156c544d2abe7e5b5745818522d67be87a3957da65060e3a5768",
+      "id": "rad0030_int8_pipelined_prefill"
+    },
+    {
+      "digest": "28dd93e04c029b4e6ea35e2fb60fe7c395952b4e40b81c4efde934f38c462e42",
+      "id": "rad0036_prefill_governor"
+    },
+    {
+      "digest": "a189fe67c741b99873bd27b2efd489f76911eab2c62b451215240b13a7ee6a2e",
+      "id": "rad0048_abi44_kv_contract"
+    },
+    {
+      "digest": "65d2aaeafbf79423c23b54024c57c763e9720e299bc8c70bc57a3b10b89d984b",
+      "id": "rad0056_b16i8_kv"
+    },
+    {
+      "digest": "07b81afb73e0dd288897de0f86942113ff939c29b57a0403ad6cab5bd46a6fd3",
+      "id": "rad0064_owned_weighted_head"
+    },
+    {
+      "digest": "002d977eb31ceedd217a579fdc9625223dec4934a41f0c2cb6d4a31cbb6be844",
+      "id": "rad0070_managed_native_entry"
+    },
+    {
+      "digest": "a968904dac48de84de8c33e38c70746ea11c8d44fe3b087e424df603c52c1ecb",
+      "id": "rad0002_moe_remote_handoff"
+    },
+    {
+      "digest": "efdc30a0de4df9176da6a80d71b5d9881c17081fbc0b3fc14acd7a60997caae0",
+      "id": "rad0011_plan_memory"
+    },
+    {
+      "digest": "34fb1c4ffe60bc04e61d4a79d8046fe32488bee8ced9427e7859a3fe8aa740f4",
+      "id": "rad0073_growth_error_status"
+    },
+    {
+      "digest": "fb3fd56d14be907ceb8b6b2671d1070807282f21004344bdba52100feb839bcf",
+      "id": "rad0074_session_beyond_pool"
+    },
+    {
+      "digest": "82d4086336235f68701dc8e9c8fc08fb3514ce2e5f14ec67f7b33fc17cc1b52c",
+      "id": "rad0076_tier_kernels_per_rank"
+    },
+    {
+      "digest": "de89653370cdca696d40afa66e7341830b6ecdfac615a9f7994515115843af11",
+      "id": "rad0078_sessions_fresh"
+    },
+    {
+      "digest": "8a982d0639966dc1bfac02c24285d0f33e9f4c80218ab4389dab38d0d4f52f28",
+      "id": "rad0079_tier_rebind_lost"
+    },
+    {
+      "digest": "34b9c4848f25e5d288f59528b83a8145ddbab95e948a6efd85f93bf2aa6520cc",
+      "id": "rad0080_tier_host_tokens"
+    },
+    {
+      "digest": "cf0dbfdc35fec949a78a69aec6d80020aba26b31c9463ba5cd22d6ab7e334a93",
+      "id": "rad0081_tier_verify"
+    },
+    {
+      "digest": "0bbcf943f31d2f7ed7b04efec467b5a5429bbc958c7036b8fb968d7787d88deb",
+      "id": "rad0082_kv_cache_method"
+    },
+    {
+      "digest": "f74e122ee8a53ac800830d566e3e8fb92d33529909cee1755ebf712a3010752a",
+      "id": "rad0083_prefix_early_publish"
+    },
+    {
+      "digest": "61faa7f949caf00dcc6cade63511fca3c56229a9eebfe2bbb257b61493cb0fc7",
+      "id": "rad0098_explicit_rank_arch"
+    },
+    {
+      "digest": "21065930df00d408a2da266f6ebe4ca8f54e33216d579783779008276a6647e2",
+      "id": "rad0101_qwen4_whole_expert_split"
+    },
+    {
+      "digest": "c58b359d99547768965e9a94a7460edc651a138e7cbf8b70bbf4bab6d759352a",
+      "id": "rad0102_native_device_weight_tables"
+    },
+    {
+      "digest": "1a9038dbfe1edaeb80bec9e608408702bd78f376be0d325d7f5670e0bcf2c68a",
+      "id": "rad0107_gdn_update_no_spill"
+    },
+    {
+      "digest": "418782298829a3acb6970e906de6bf2a7e53898a781f960a9de242e87813891d",
+      "id": "rad0111_moe_route_report_opt_out"
+    },
+    {
+      "digest": "3502bb089db44b8ddcf5e02e5fe1f76197334a2c20ab46b7392d16e68af4bbf5",
+      "id": "rad0112_int8_kpar_launch"
+    },
+    {
+      "digest": "ea03c5e31c2fe7eec774c525dccdda3d71216801873c8c235a57a623b0f495de",
+      "id": "rad0115_moe_down_tiles"
+    },
+    {
+      "digest": "d80c44fbdcbf1fceeac6ea408641db21ecdf625fafc0d02f5957922b479c2276",
+      "id": "rad0116_kpar2_unchained_only"
+    },
+    {
+      "digest": "24fdf604f4424b378e241e5c0bfcecc166067f40c87ebfa1417cad18217738d6",
+      "id": "rad0119_qsa_score_row_libr3d"
+    },
+    {
+      "digest": "62ae0d2730a4e35ea86d96cd475c61de109893e3bf142c7471f51ffb52109f95",
+      "id": "rad0120_glm03_kvfirst"
+    },
+    {
+      "digest": "b159cabca2101835e3e60f0ad76046149f13162f1f6339f4f5ed10faf649e5e1",
+      "id": "rad0121_glm04_museglimmer_owned"
+    },
+    {
+      "digest": "c8403be2f9b6909926c54278be01ca82fc795976165d7ca84a23cf5b492c9580",
+      "id": "rad0125_nck05_ownership"
+    },
+    {
+      "digest": "d9c3f5600c3f9ba289e60edc38249db179ef557b5e9339c37ab56b70b734695b",
+      "id": "rad0126_nck06_nemochonk"
+    },
+    {
+      "digest": "e3a63689a2268aa6262d43f93f1ee633160252541130179b2bcccfbe6b4e01f1",
+      "id": "rad0127_nck04_sparse_i8"
+    },
+    {
+      "digest": "eaa76a178ff747a16f109b36113b9d545788d4452d347c59640f61a3985c631e",
+      "id": "rad0128_glm10_pipelined_prefill"
+    },
+    {
+      "digest": "c26dc379b7184e041995173c85e520a12c64c3f8a7aa6d1eefe19c57b030e7b1",
+      "id": "rad0130_context_defaults"
+    },
+    {
+      "digest": "1539668422afccb4f3c0b3278ab805a4157be5d6deb26f50e8ba3abfb3a5f630",
+      "id": "rad0132_tier_empty_leader"
+    },
+    {
+      "digest": "3e86a6c8328fedaed8ec958930b57d0b2a27d522da54dc1aae977181ba6dab27",
+      "id": "rad0134_device_band_gate"
+    },
+    {
+      "digest": "9e74a9b73c374bcb5962f19c48e9f9043eb9d13a62d59f5a084656b4d21f2116",
+      "id": "rad0136_prefill_loan_return"
+    },
+    {
+      "digest": "112645c20d6c4a009b5b35bd99b48c7f33a34d0c12b189677e8aa7ca0db0fa56",
+      "id": "rad0137_helper_code_preload"
+    },
+    {
+      "digest": "14d2d7bbdfbc8275eb8d9635e7f41baf44a12627fe85b786155e68d278fffd9d",
+      "id": "rad0138_stream_reload"
+    },
+    {
+      "digest": "f270e0597ceda7734053516bb4ace2eb53dce01d8d1794dd21cadda852a3966a",
+      "id": "rad0140_rsc61_xp_idle"
+    },
+    {
+      "digest": "6195c5394f5b7d3a2b70bc2a2103ba16f7e3de9029a156dbc20c514e1aa54a1b",
+      "id": "rad0142_draft_window_default"
+    },
+    {
+      "digest": "4a4cd22ad03dec34154328179a04f2300fdf2b9765b1eaed1ef71f7954dee628",
+      "id": "rad0143_rsc61_kv_on_step"
+    },
+    {
+      "digest": "cffe1672f81f859dae13881e6b6559e018a4566324f3cb18027922e95ac717da",
+      "id": "rad0144_rsc53_experts_first"
+    },
+    {
+      "digest": "30b6e341de5953507c123232acb7b9ad52a48fb77e41faa3d8bf2a8ddc70c167",
+      "id": "rad0146_rsc63_table_direct"
+    },
+    {
+      "digest": "bb39216de2cff2c74688b548f06bad58532ed2d154876172ec34999d23682cec",
+      "id": "rad0149_eng22_rank_choices"
+    },
+    {
+      "digest": "7238c537636ba26e54f757571e11e2cbaab2f2ff1d0592b2e30b060d341824fd",
+      "id": "rad0151_admission_wake"
+    },
+    {
+      "digest": "636685653c5405531333baf00d0b6519d2f2b11a50384a730e5e9d74a0ae8854",
+      "id": "rad0152_rum79_queue_pick"
+    }
+  ],
+  "release": "bc-radiance-2140.0.0",
+  "source_tree_oid": "a33c7ab48ee829eefe12dc2cfe13d25163247fc6",
+  "upstream": "v2.14.0",
+  "upstream_commit": "9de96b5faed138c869a36611e8f269d229454c4c"
+}

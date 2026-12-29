@@ -1,0 +1,70 @@
+# The prefill launch of the shared gqa8-body unit (r4d_attn_paged_gqa8.hip) for the Muse Glimmer global int8-cache rows (h128, sixteen queries a KV head), GLM11.
+# The kernel template (r4d_attn_prefill_kernel) carries the gfx11 native form (rad0051: native f16 WMMA fragments, accumulator kept in the native layout, the
+# P row rebuilt once a tile); only the launch decides between it and the shim form, and this unit's launch never selected it. The form chosen here is the exact one,
+# O_R3NATIVE | O_R3EXACT: the output bytes equal the shim form's (tested on the unit harness, libr3d-bc/harness/attn_bytes.cpp), because it keeps the three things the
+# shim's operand conversion fixes: each WMMA product is added to the accumulator afterwards, the row sum adds the rounded P pairs in key order, and each WMMA takes its
+# sixteen values in the CONTIG order (0-3, 8-11, 4-7, 12-15). Plain native differs from the shim in 4-13 % of the output elements by one bf16 step.
+# GLM09: the packed 16/8 row (RAD_KVQ_B16I8: bf16 keys, int8 values) takes the same exact form; the same harness compares its bytes with the shim build's.
+# The block is scoped by BC_G8_NATIVE_LAUNCH, which only the units that opt in define (the h128 gqa-16 and gqa-8 wrappers), so the other units built from this text
+# (Flash-Next gqa-12, LFM) keep their instantiation; within it only the int8 and packed 16/8 rows take the native form (the bf16-cache row stays on the shim). The
+# attn_native serving setting (default on) turns it off, as for the h256 unit (r4d_attn_paged_h256_gqa6.hip.rw), so the A/B needs no second build. The e4m3 legs
+# are gfx12 fragment maps and never take the native form; the native form drops O_KLATE (RAD53: the spill it takes at 240 VGPRs).
+@@ find 1
+#include <cstdlib>
+#include <algorithm>
+@@ replace
+#include <cstdlib>
+#include <algorithm>
+#ifdef BC_G8_NATIVE_LAUNCH
+#include "bc_engine_settings.h"
+#endif
+@@ end
+
+# The pinned signature, or rad0051's typed-layout one (the form every build carries).
+@@ find 1 or 0
+    hipLaunchKernelGGL((r4d_attn_prefill_kernel<G8_P_NWARPS, G8_P_TILE, HEAD_DIM, G8_GQA,
+                                                G8_BLOCK_SIZE, KVP, OPT>),
+                       grid, dim3(G8_P_NWARPS * 32), 0, s, *a);
+    CHK8();
+    return 0;
+@@ replace
+#ifdef BC_G8_NATIVE_LAUNCH
+    constexpr int R3X = ((OPT & (O_QK8 | O_PV8)) || !(OPT & O_KVI8) || HEAD_DIM != 128) ? 0 : (O_R3NATIVE | O_R3EXACT);
+    if (R3X && bc_engine_settings_snapshot().attn_native) {
+        hipLaunchKernelGGL((r4d_attn_prefill_kernel<G8_P_NWARPS, G8_P_TILE, HEAD_DIM, G8_GQA,
+                                                    G8_BLOCK_SIZE, KVP, (OPT & ~O_KLATE) | R3X>),
+                           grid, dim3(G8_P_NWARPS * 32), 0, s, *a);
+        CHK8();
+        return 0;
+    }
+#endif
+    hipLaunchKernelGGL((r4d_attn_prefill_kernel<G8_P_NWARPS, G8_P_TILE, HEAD_DIM, G8_GQA,
+                                                G8_BLOCK_SIZE, KVP, OPT>),
+                       grid, dim3(G8_P_NWARPS * 32), 0, s, *a);
+    CHK8();
+    return 0;
+@@ end
+
+@@ find 1 or 0
+    hipLaunchKernelGGL((r4d_attn_prefill_kernel<G8_P_NWARPS, G8_P_TILE, HEAD_DIM, G8_GQA,
+                                                G8_BLOCK_SIZE, KVP, OPT, 0, Layout>),
+                       grid, dim3(G8_P_NWARPS * 32), 0, s, *a);
+    CHK8();
+    return 0;
+@@ replace
+#ifdef BC_G8_NATIVE_LAUNCH
+    constexpr int R3X = ((OPT & (O_QK8 | O_PV8)) || !((OPT & O_KVI8) || Layout == RAD_KVQ_B16I8) || HEAD_DIM != 128) ? 0 : (O_R3NATIVE | O_R3EXACT);
+    if (R3X && bc_engine_settings_snapshot().attn_native) {
+        hipLaunchKernelGGL((r4d_attn_prefill_kernel<G8_P_NWARPS, G8_P_TILE, HEAD_DIM, G8_GQA,
+                                                    G8_BLOCK_SIZE, KVP, (OPT & ~O_KLATE) | R3X, 0, Layout>),
+                           grid, dim3(G8_P_NWARPS * 32), 0, s, *a);
+        CHK8();
+        return 0;
+    }
+#endif
+    hipLaunchKernelGGL((r4d_attn_prefill_kernel<G8_P_NWARPS, G8_P_TILE, HEAD_DIM, G8_GQA,
+                                                G8_BLOCK_SIZE, KVP, OPT, 0, Layout>),
+                       grid, dim3(G8_P_NWARPS * 32), 0, s, *a);
+    CHK8();
+    return 0;
+@@ end

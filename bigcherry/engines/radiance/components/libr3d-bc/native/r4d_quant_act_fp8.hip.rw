@@ -1,0 +1,42 @@
+# GLM11: use the gfx1100 E4M3 packer with the original clamp, word and byte order.
+@@ find 1
+#include "r4d.h"
+@@ replace
+#include "r4d.h"
+#include "gfx1100/e4m3.h"
+@@ end
+@@ find 1
+__builtin_amdgcn_cvt_pk_fp8_f32(fminf(fmaxf(v[h][0] * inv, -448.0f), 448.0f),
+@@ replace
+bcg_cvt_pk_fp8_f32(fminf(fmaxf(v[h][0] * inv, -448.0f), 448.0f),
+@@ end
+@@ find 1
+__builtin_amdgcn_cvt_pk_fp8_f32(fminf(fmaxf(v[h][2] * inv, -448.0f), 448.0f),
+@@ replace
+bcg_cvt_pk_fp8_f32(fminf(fmaxf(v[h][2] * inv, -448.0f), 448.0f),
+@@ end
+@@ find 2
+__builtin_amdgcn_cvt_pk_fp8_f32(fminf(fmaxf(v[0] * inv, -448.0f), 448.0f),
+@@ replace
+bcg_cvt_pk_fp8_f32(fminf(fmaxf(v[0] * inv, -448.0f), 448.0f),
+@@ end
+@@ find 2
+__builtin_amdgcn_cvt_pk_fp8_f32(fminf(fmaxf(v[2] * inv, -448.0f), 448.0f),
+@@ replace
+bcg_cvt_pk_fp8_f32(fminf(fmaxf(v[2] * inv, -448.0f), 448.0f),
+@@ end
+@@ find 1
+__builtin_amdgcn_cvt_pk_fp8_f32(fminf(fmaxf(v[4] * inv, -448.0f), 448.0f),
+@@ replace
+bcg_cvt_pk_fp8_f32(fminf(fmaxf(v[4] * inv, -448.0f), 448.0f),
+@@ end
+@@ find 1
+__builtin_amdgcn_cvt_pk_fp8_f32(fminf(fmaxf(v[6] * inv, -448.0f), 448.0f),
+@@ replace
+bcg_cvt_pk_fp8_f32(fminf(fmaxf(v[6] * inv, -448.0f), 448.0f),
+@@ end
+@@ find 1
+__builtin_amdgcn_cvt_pk_fp8_f32(fminf(fmaxf(a * ia, -448.0f), 448.0f),
+@@ replace
+bcg_cvt_pk_fp8_f32(fminf(fmaxf(a * ia, -448.0f), 448.0f),
+@@ end

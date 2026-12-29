@@ -1,0 +1,21 @@
+@@ find 1
+                               + (size_t)(kk % BS) * ROWB) * (KVP ? 2 : 1) + ch * 16;
+@@ replace
+                               + (size_t)(kk % BS) * ROWB) + ch * 16;
+@@ end
+@@ find 1
+                    const uint4 r = *(const uint4*)((const uint16_t*)a.kv + o + ch * 8);
+@@ replace
+                    const uint4 r = *(const uint4*)((const uint8_t*)a.kv + o + ch * 16);
+@@ end
+@@ find 1
+                     + (size_t)kvc * a.kv_head_stride + (size_t)(kk % BS) * ROWB)
+                     * (KVP ? 2 : 1);
+@@ replace
+                     + (size_t)kvc * a.kv_head_stride + (size_t)(kk % BS) * ROWB);
+@@ end
+@@ find 1
+            const uint32_t ksb = (I8 || I4R) ? (uint32_t)*(const uint16_t*)(grow + KSOFF) : 0u;
+@@ replace
+            const uint32_t ksb = 0;
+@@ end

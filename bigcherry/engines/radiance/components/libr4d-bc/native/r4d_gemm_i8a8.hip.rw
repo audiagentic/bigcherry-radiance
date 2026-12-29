@@ -1,0 +1,17 @@
+# libr4d's int8 GEMM unit as libr4d-bc builds it for gfx1201. At IQ8R's 256 scale group the K-parallel tile's three- and four-token-tile forms
+# (33 to 64 tokens) spilled vector registers to scratch and ran up to 3.3 times slower: they take 6 and 5 waves a SIMD, and the group's two 128-K
+# units stay rolled for them. Output bytes do not change (docs/evidence/2026-12-22-iq8r-kpar-spill-gfx1201).
+
+@@ find 1
+    return nt == 1u ? 8u : nt == 2u ? 6u : nt == 3u ? 8u : 7u;
+@@ replace
+    return nt == 1u ? 8u : nt == 2u ? 6u : nt == 3u ? 6u : 5u;
+@@ end
+
+@@ find 1
+#pragma unroll
+        for (uint32_t h_u = 0; h_u < kUG; ++h_u) {
+@@ replace
+#pragma unroll ((SB == 256u && NT >= 3u) ? 1u : kUG)
+        for (uint32_t h_u = 0; h_u < kUG; ++h_u) {
+@@ end
