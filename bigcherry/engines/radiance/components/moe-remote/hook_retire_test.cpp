@@ -1,12 +1,14 @@
 // RUM06 re-review P1-A: closing a generation cancels the waits borrowers are blocked in, waits for them to leave, and
 // only then frees. A borrower paused inside the REAL bootstrap-seal wait (the 1800 s one in r3_moe_mailbox_device) is
 // woken by the close, leaves with an error (not by timeout), and the segment is not unmapped until it has left.
+#include "heat_publication.h"
 #include "hook_identity.h"
 #include "owner_generation.h"
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <future>
 #include <mutex>
 #include <sys/mman.h>
 #include <thread>
@@ -28,7 +30,48 @@ struct Hook {
     std::atomic<bool> freed{false};
 };
 
+// Hold the writer at the filesystem boundary. A request must still be able to
+// take the hook mutex and advance the counters before publication completes.
+static void test_blocked_snapshot_writer() {
+    struct Rank { bool ready; uint32_t* heat_host; };
+    struct HeaderStub { uint32_t expert_count; } header{1};
+    struct Settings { const char* histogram_file; const char* heat_launch_nonce; };
+    struct State {
+        std::mutex mu;
+        HeaderStub* hdr;
+        std::vector<Rank> rank;
+    } g;
+    std::vector<uint32_t> counts(kMaxLayers, 7);
+    g.hdr = &header;
+    g.rank = {{false, counts.data()}, {true, nullptr}, {true, counts.data()}};
+    std::string path = "counts", nonce = "original";
+    std::promise<void> writing, resume;
+    auto ready = writing.get_future();
+    auto unblock = resume.get_future();
+    std::thread thread([&] {
+        r3::heat_publication::publish_ready(g, [&] { return Settings{path.c_str(), nonce.c_str()}; },
+            [&](const r3::heat_publication::Snapshot& s) {
+                writing.set_value();
+                unblock.wait();
+                check(s.path == "counts" && s.nonce == "original", "snapshot owns settings");
+                check(s.rank == 2 && s.experts == 1 && s.counts == std::vector<uint32_t>(kMaxLayers, 7),
+                      "snapshot owns ready rank counts");
+            });
+    });
+    check(ready.wait_for(milliseconds(5000)) == std::future_status::ready, "snapshot reached writer");
+    {
+        std::unique_lock<std::mutex> lock(g.mu, std::try_to_lock);
+        check(lock.owns_lock(), "blocked histogram writer leaves before_pass mutex free");
+        counts[0]++;
+        path[0] = nonce[0] = 'X';
+        g.rank.clear();
+    }
+    resume.set_value();
+    thread.join();
+}
+
 int main() {
+    test_blocked_snapshot_writer();
     Layout layout{};
     check(wire::layout_for(kShape, 2, {1, 1}, &layout) == Refusal::None, "layout");
     Hook hook;

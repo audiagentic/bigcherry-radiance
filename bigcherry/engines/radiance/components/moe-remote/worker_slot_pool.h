@@ -29,6 +29,7 @@ inline BudgetPlan budget_plan(uint64_t budget, uint64_t stride, uint64_t model_e
 // snapshot (selected arena, both pointer table banks, frozen slot map, spare).
 struct DeviceMemory {
     uint64_t lanes = 0, tables = 0, slot_map = 0, staging = 0, arena = 0;
+    uint64_t prequeue = 0;   // the small lanes' pre-queue tables, allocated after the arena
 };
 struct MemoryCheck { uint64_t total = 0, future = 0, shortfall = 0; bool fits = false; };
 inline MemoryCheck check_device_memory(const DeviceMemory& d, uint64_t initial_free, uint64_t current_free) {
@@ -41,6 +42,7 @@ inline MemoryCheck check_device_memory(const DeviceMemory& d, uint64_t initial_f
     if (!add(d.tables, d.slot_map, &future) ||
         !add(future, d.staging, &future) ||
         !add(future, d.arena, &future) ||
+        !add(future, d.prequeue, &future) ||
         !add(future, d.lanes, &total))
         return {UINT64_MAX, UINT64_MAX, UINT64_MAX, false};
     const uint64_t shortfall = std::max(total > initial_free ? total - initial_free : 0,
@@ -51,7 +53,7 @@ inline MemoryCheck check_device_memory(const DeviceMemory& d, uint64_t initial_f
 /* The largest expert arena the check above accepts: what the card had free, less the helper's other device memory.
  * bc-serve records it (card_memory_line) and derives no larger budget. */
 inline uint64_t arena_room(const DeviceMemory& d, uint64_t initial_free, uint64_t current_free) {
-    const uint64_t pending = d.tables + d.slot_map + d.staging;
+    const uint64_t pending = d.tables + d.slot_map + d.staging + d.prequeue;
     const uint64_t left = std::min(initial_free > d.lanes ? initial_free - d.lanes : 0, current_free);
     return left > pending ? left - pending : 0;
 }

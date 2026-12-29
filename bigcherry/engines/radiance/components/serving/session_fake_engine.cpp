@@ -340,6 +340,7 @@ int main(int argc, char** argv) {
                 for (const auto& [key, value] : given.items())
                     if (key != "port") m[key] = value;   // the port is the file's
             }
+            m["progress"] = admission.at("host").value("save_progress", std::string());
             m["kept_path"] = admission.at("host").value("prefix_cache_save", std::string());
         }
     } else if (!settings_fd_text.empty()) {
@@ -732,25 +733,39 @@ int main(int argc, char** argv) {
                                                       "' is served here (serving: " + served_model + ")"}}}}).dump());
             } else
             reply(fd, 200, json({{"choices", json::array({{{"text", answer}}})}}).dump());
-        } else if (req.rfind("POST /admin/prefix-cache/save", 0) == 0 && m.contains("save_ms")) {
-            // RSC66: the on-demand save of the kept file, written as the engine writes it (.tmp, then renamed).
-            const std::string kept = m.value("kept_path", std::string());
-            std::ofstream(kept + ".tmp") << "saved";
-            std::this_thread::sleep_for(std::chrono::milliseconds(m.at("save_ms").get<int>()));
-            std::rename((kept + ".tmp").c_str(), kept.c_str());
-            reply(fd, 200, "{}");
-        } else if (req.rfind("POST /admin/prefix-cache/save", 0) == 0 && m.value("save_never", false)) {
-            while (!g_stop) std::this_thread::sleep_for(std::chrono::milliseconds(20));   // writes nothing
+        } else if (req.rfind("POST /admin/prefix-cache/save", 0) == 0) {
+            return 9; // A managed stop must never request an extra write.
         } else {
             reply(fd, 404, "{}");
         }
         ::close(fd);
     }
     std::printf("fake engine: stopping\n");
-    // The shutdown's own save: the file is written only when the engine was given the time.
-    if (m.contains("stop_ms")) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(m.at("stop_ms").get<int>()));
-        std::ofstream(m.at("stop_marker").get<std::string>()) << "done";
+    const auto progress = m.value("progress", std::string());
+    if (!progress.empty()) {
+        const auto path = m.at("kept_path").get<std::string>();
+        if (m.value("save_failed", false)) {
+            // A final write can run out of space even after the budget check.
+            std::ofstream(path) << "prior";
+            std::ofstream(progress, std::ios::app) << "1\nfailed kept=0 held=8 bytes=0 budget=12 limit=folder\n";
+        } else if (m.value("save_never", false)) {
+            std::ofstream(path) << "prior";
+            std::ofstream(path + ".tmp") << "partial";
+            std::this_thread::sleep_for(std::chrono::seconds(5));
+        } else if (m.contains("save_ms")) {
+            for (int i = 0; i < 5; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(m.at("save_ms").get<int>() / 5));
+                std::ofstream(progress, std::ios::app) << "1\n";
+            }
+            for (const char c : std::string("saved")) {
+                std::ofstream(path + ".tmp", std::ios::app) << c;
+                std::this_thread::sleep_for(std::chrono::milliseconds(m.value("stop_ms", 0) / 5));
+            }
+            std::rename((path + ".tmp").c_str(), path.c_str());
+            std::ofstream(progress, std::ios::app) << "saved bytes=5\n";
+        } else {
+            std::ofstream(progress, std::ios::app) << "empty held=0\n";
+        }
     }
     return 0;
 }

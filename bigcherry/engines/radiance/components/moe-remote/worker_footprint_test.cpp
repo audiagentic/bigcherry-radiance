@@ -98,6 +98,25 @@ int main() {
     fp::Lanes all = lanes;
     all.open = fp::served_lanes(2, 1, 2, 1, false);
     check(fp::lanes_bytes(flash, all) == 2 * lane_bytes, "power save off: all four slots' lanes");
+    /* The pre-queue tables (RSC56): their size by the worker's allocations (an address for each of four planes an expert,
+     * that for every layer, a live flag for each layer's expert, a state word), once for every open small lane. */
+    {
+        const uint64_t entries = 4 * flash.experts;
+        const uint64_t table = 8 * entries + 8 * entries * flash.layers + uint64_t(flash.layers) * flash.experts + 4;
+        check(fp::prequeue_table_bytes(flash) == table, "table bytes");
+        fp::Lanes queued = lanes;
+        check(fp::prequeue_bytes(flash, queued) == 0 && fp::fixed_bytes(flash, queued, kStride) == fixed, "no pre-queue");
+        queued.prequeue = true;
+        check(fp::open_small_lanes(queued) == 2 && fp::prequeue_bytes(flash, queued) == 2 * table,
+              "one class behind two engine cards is two lanes");
+        check(fp::fixed_bytes(flash, queued, kStride) == fixed + 2 * table, "counted in the fixed bytes");
+        fp::Lanes one_card = queued;
+        one_card.open = fp::served_lanes(2, 1, 1, 1);
+        check(fp::prequeue_bytes(flash, one_card) == table, "one engine card, one lane");
+        fp::SmallClasses two = fp::small_classes({4, 32}, 4, 4096);
+        check(fp::open_small_lanes(fp::lanes_for(two, 4096, 2, 1, 2, true, true)) == 4, "two classes, two engine cards");
+        check(!fp::lanes_for(two, 4096, 2, 1, 2, false, true).prequeue, "shared lanes do not pre-queue");
+    }
     /* a card too small for the helper's own memory yields no budget */
     check(fp::expert_budget_bytes(kReserve + fixed, kReserve, fixed) == 0 && fp::expert_budget_bytes(kReserve, kReserve, 0) == 0,
           "no budget when the footprint takes the card");

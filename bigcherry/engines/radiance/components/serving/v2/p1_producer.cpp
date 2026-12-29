@@ -184,7 +184,8 @@ json produce_p1(const bc::serving::ManifestInputs& manifest_inputs, const json& 
     }
     const auto classes = fp::small_classes(thresholds, small, rows);
     const auto lanes = fp::lanes_for(classes, rows, native.owner_map.helpers.size(), i,
-                                    selected.engine_cards.size(), effective.runtime.power_save);
+                                    selected.engine_cards.size(), effective.runtime.power_save,
+                                    !effective.runtime.prequeue || *effective.runtime.prequeue == Prequeue::kAuto);
     uint64_t largest = 0;
     for (const auto& pair : native.owner_map.helpers[i].experts) {
       const uint32_t l = uint32_t(pair[0]), e = uint32_t(pair[1]);

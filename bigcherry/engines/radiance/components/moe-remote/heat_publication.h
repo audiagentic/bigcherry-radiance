@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -88,6 +89,47 @@ inline bool publish(const std::string& prefix, uint32_t rank, uint32_t experts,
     const bool written = std::fwrite(&proof, sizeof(proof), 1, companion) == 1;
     const bool companion_closed = std::fclose(companion) == 0;
     return written && companion_closed && std::rename(sidecar_tmp.c_str(), sidecar.c_str()) == 0;
+}
+
+// Own every input to publication. The hook may resume processing requests
+// (and the pinned counters may change) while the filesystem is busy.
+struct Snapshot {
+    std::string path;
+    std::string nonce;
+    uint32_t rank;
+    uint32_t experts;
+    std::vector<uint32_t> counts;
+};
+
+inline Snapshot capture(const char* path, const char* nonce, uint32_t rank, uint32_t experts,
+                        const uint32_t* counters) {
+    Snapshot snapshot{path, nonce ? nonce : "", rank, experts,
+                      std::vector<uint32_t>(size_t(moe_shm::kMaxLayers) * experts)};
+    for (size_t i = 0; i < snapshot.counts.size(); ++i)
+        snapshot.counts[i] = __atomic_load_n(&counters[i], __ATOMIC_RELAXED);
+    return snapshot;
+}
+
+inline bool write_snapshot(const Snapshot& s) {
+    return publish(s.path, s.rank, s.experts, s.counts, s.nonce);
+}
+
+// The hook joins its single snapshot thread before final publication.
+template<class Hook, class Settings, class Writer>
+void publish_ready(Hook& g, Settings settings, Writer write) {
+    std::vector<Snapshot> pending;
+    {
+        std::lock_guard<std::mutex> lock(g.mu);
+        const auto config = settings();
+        if (!config.histogram_file || !*config.histogram_file) return;
+        for (uint32_t r = 0; r < g.rank.size(); ++r) {
+            const auto& s = g.rank[r];
+            if (s.ready && s.heat_host)
+                pending.push_back(capture(config.histogram_file, config.heat_launch_nonce,
+                                          r, g.hdr->expert_count, s.heat_host));
+        }
+    }
+    for (const auto& snapshot : pending) write(snapshot);
 }
 
 } // namespace r3::heat_publication

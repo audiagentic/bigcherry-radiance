@@ -50,9 +50,10 @@ public:
      * tiers' publication queue (IdleTiers::plan_writeback). With an exclusive one the candidates are this cache's: the
      * entries from the front of the eviction list that have no host copy yet; a surplus copy's slot counts as free. */
     bool writeback_waiting();
-    /* A graceful stop, exclusive methods only. The host keeps the entries the method saves first
-     * (CacheMethod::saved_before), as many as it has places: the others give up their host copies, and the next batch
-     * of kept entries that live only in VRAM is copied. Empty when there is nothing left to do. */
+    void rank_save_rows(SaveSnapshot& snap) const;
+    // After the scheduler stops, give host slots only to the selected parent-complete chains.
+    void begin_save_copies(const SaveSnapshot& view);
+    bool bind_save_copies(SaveSnapshot& view) const;
     void plan_save_copies(int64_t max_entries, std::vector<TierJob>* out);
     /* `beside_decode_only`: the step the planned copies will run beside carries only decode rows
      * (Scheduler::beside_decode_only). Its copies slow decode, so only copies the front needs go then: to the demand,
@@ -159,6 +160,7 @@ private:
     uint32_t reuse_of(const Entry& e) const;
     void set_reuse(Entry& e, uint32_t count);
     bc::kv_cache::EntryValue value_of(const Entry& e) const { return { e.used_ns, e.depth, uint32_t(e.returned_until > (uint64_t)admitted_) }; }
+    std::vector<BlockHash> save_pending_;
     int64_t admitted_ = 0;                                 /* departures from VRAM, including refused entries */
     /* The reuse counts of keys removed for room, with the epoch each was read in, as many as the host holds (the
      * oldest goes first): a key published again counts, aged for the time it was gone. */

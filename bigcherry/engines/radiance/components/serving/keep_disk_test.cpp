@@ -48,24 +48,6 @@ template<class F> void refuse(F f) {
     assert(false);
 }
 int main() {
-    Space off{}, disk{true, 16, 0}, ram{true, 3, 8};
-    assert(select(ram, disk, 23, 20, 8)==Tier::ram);
-    assert(select(ram, disk, 19, 20, 8)==Tier::none);
-    assert(select(off, disk, 20, 20, 8)==Tier::disk);
-    assert(select({true, 7, 0}, disk, 40, 20, 8)==Tier::disk);
-    assert(select({true, 7, 0}, off, 40, 20, 8)==Tier::none);
-    assert(select(ram, disk, 20, 20, 9)==Tier::disk);    // no host room to grow in RAM; fits the disk once
-    assert(select({true, 8, 0}, {true, 8, 8}, 28, 20, 8)==Tier::ram);
-    assert(select({true, 8, 0}, {true, 8, 8}, 27, 20, 8)==Tier::disk);
-    assert(select({true, 8, 0}, {true, 8, 9}, 40, 20, 8)==Tier::disk);
-    assert(select({true, UINT64_MAX-1, 2}, off, UINT64_MAX, 1, UINT64_MAX)==Tier::ram);
-    assert(select({true, 0, 10}, {true, 8, 0}, 30, 20, 0)==Tier::none);
-
-    assert(select(off,{true,8,0},20,20,8)==Tier::disk);     // fits once
-    assert(select(off,{true,7,0},20,20,8)==Tier::none);
-    assert(select(off,{true,7,1},20,20,8)==Tier::disk);     // the loaded file is gone before the next save
-    assert(select(off,{true,UINT64_MAX,0},20,20,UINT64_MAX)==Tier::disk);
-    assert(select(off,{true,UINT64_MAX,UINT64_MAX},20,20,UINT64_MAX)==Tier::disk);
     umask(0077);
     char path[] = "./test.XXXXXX";
     assert(mkdtemp(path));
@@ -140,12 +122,8 @@ int main() {
     std::ofstream(ram_file) << "saved";
     spill(ram_file,b);
     assert(fs::is_empty(a) && fs::file_size(disk_file)==5);
-    assert(place(ram_file,disk_file,13,10,5)==disk_file);
-    assert(place(ram_file,disk_file,15,10,5)==ram_file);
-    assert(fs::is_empty(b) && fs::file_size(ram_file)==5);
-    prepare(a,b,false,true);
-    assert(fs::is_empty(a) && fs::file_size(disk_file)==5);
-    assert(place({},disk_file,10,10,5)==disk_file);
+    assert(load_path(ram_file, disk_file) == disk_file);
+    assert(load_path({}, disk_file) == disk_file);
     std::ofstream(ram_file) << "ambiguous";
     prepare(a,b,true,true);
     assert(fs::is_empty(a) && fs::is_empty(b));

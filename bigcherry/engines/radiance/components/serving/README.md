@@ -88,7 +88,9 @@ The power profile is the config's `x-bigcherry.power.profile`, `default` when ab
 is applied at start; one that observes applies only with the opt-in `--allow-power-apply`; a profile without settings
 never writes, whatever its name. The S10 plan makes that decision once. Every write requires settings inside the card's
 probed ranges, the gfx1100 pairing rule (a VDDGFX offset needs an SCLK maximum) and the work root's power owner lock
-(below); the transaction reads every write back, journals it and restores the originals at stop. Scheduling who may use
+(below); the transaction reads every write back, journals it and restores the originals at stop. A card that shows a
+voltage offset of zero and lists no range for it (the RX 6900 XT) takes clock and cap settings; its offset is not
+written and must still read zero. Scheduling who may use
 the cards is the host platform's business: bc-serve reads no lease or scheduler record.
 The capability probe is the transaction's own read of the card. The S10 output (the typed manifest) goes straight to the
 power transaction; power is admitted once, before any measuring child, and the final serving manifest must carry the same
@@ -131,6 +133,11 @@ the serving helpers and engine start; it captures loaded-idle evidence after
 health and before requests, evaluates the typed `power::Verdict`, and persists
 the advisory result in the session power receipt. Missing sensors cannot
 be misreported as healthy GFXOFF.
+
+`--dispatch-stamps N` (serve and start, a diagnostic) makes the serving engine write the start and end of every
+dispatch of one recorded pass in N on card 0 to `RUN/dispatch-stamps.csv` (the engine's own
+`RADIANCE_AQL_STAMP`, which an inherited environment cannot set). Stamping costs throughput, so no speed from such a
+run is quoted. Read it with the engine's `scripts/stampgaps.py` and `tools/lab/radiance/stamp_gap_kinds.py`.
 
 A successful canary is followed by a **manifest-driven** MTP replay guard
 (depth greater than one, not profiled: neither the native YAML's `profile-ops`, as the
@@ -264,7 +271,8 @@ Resolved fields
 - `memory`: host_pool_mib, host_kv_mib,
   helper_budgets_mib (in helper order)
 - `handoff`: shm, max_rows, small_rows, small_lanes (up to four ascending
-  pre-queued row counts, instead of small_rows; unstated, one lane), moe_down_tile (no
+  pre-queued row counts, instead of small_rows; unstated, one lane; `auto`, small_rows
+  and small_rows x sessions up to 32 where the helper pre-queues), moe_down_tile (no
   longer used, accepted for stored manifests),
   skip_owned, heat, histogram, histogram_period_s, placement; these are
   the launcher's COMMON mailbox settings, not WorkerConfig fields
@@ -483,29 +491,40 @@ each `serve` a private folder, `/dev/shm/bc-front-UID-ID`, one per run folder.
 The files are host memory: the oldest ones, and last the starting model's own,
 are dropped when a start needs the room, each with a log line. A start is sized
 as if they were free memory, so they never make the next model's cache smaller.
-The cache in card memory is not kept. Nothing is kept for a model without a RAM
-cache, for a card that shares memory with the CPU, or
-when the folder or host cannot hold the file beside the start. A cache larger
-than the free room of `/dev/shm` is therefore not kept by default (a
-container's is often 32 GiB, less than a 27B model's cache): set
-`--keep-cache-overflow disk` or `--keep-cache disk`, which write under
-`WORK_DIR/cache/kept/`. The room asked for is the cache's capacity plus its
-snapshots, not what it holds now (the 27B's automatic cache is about 65 GiB),
-and a refusal logs both figures. A managed RAM file with resumable checkpoints is saved before stop,
-just like a disk file. This can delay a model swap by the time needed to write the
-cache and snapshots. The server logs the save duration. The separate explicit
-`prefix-cache-save` option remains unavailable with resumable checkpoints.
-A disk file can take longer to write than the stop grace (measured here: 0.18
-to 0.35 GiB/s), so a requested stop saves it first, through the engine's
-`POST /admin/prefix-cache/save`, while the engine still runs. The engine's stop
-then gets that save's time on top of its grace, for the shutdown save that adds
-the newest conversations still in card memory; if that one is cut off, the first
-file stays. Such a stop writes the file twice, and `bc-serve stop` waits for it.
-Two limits. The folder can need twice the cache during the second write, and a
-start checks room for one; if it fills, the first file stays. The save request
-sends no API key, like the owner's other requests to the engine, so an engine
-that asks for one refuses it and has the stop grace only. A full folder refuses the newer file and leaves the
-older ones; only a start short of memory removes them. A file that does not match the engine is removed. `--keep-cache off`
+On the shared-memory mount, each cache folder remembers the largest helper
+mailbox seen there. Saves reserve that space minus the current mailbox,
+which already occupies space. The first start with larger helpers can
+still need to move or discard files.
+Before starting helpers, the owner also checks that their mailbox fits in
+shared memory. If needed it moves older kept files to the configured disk
+folder or drops them, with the starting model’s file last.
+At shutdown the engine measures free space in each folder. In a memory-backed
+folder it also protects the host memory reserve. It selects the longest
+resumable prefix that fits for each conversation, starting with the most
+recent. Shared blocks count once. When a snapshot is required, its bytes
+must fit too. Smaller conversations can still fit after a larger one is
+skipped. The engine copies the selected blocks that exist only on the cards
+and writes one file after the scheduler stops.
+
+With overflow enabled, the engine chooses the folder that holds more tokens.
+RAM wins ties. A 32 GiB folder can therefore keep part of a 65 GiB cache.
+If removing an existing file is needed to keep more tokens, the engine logs
+that removal. An interrupted replacement can then leave no saved file.
+Nothing is kept when the RAM cache is off or a card shares memory with the CPU.
+The explicit `prefix-cache-save` option remains unavailable with resumable checkpoints.
+
+The stop grace restarts while copies complete or the temporary file grows.
+The latest block in a conversation determines its rank. If a card copy
+fails, the writer keeps the other conversations and shortens the affected
+one to its last complete resumable prefix. It flushes every 64 MiB so
+that a large disk save can continue to show progress.
+A stalled save can time out. Check `bc-serve stop` and the session's
+`cache_save` result for saved, empty or failed status. A completed report
+includes kept and held tokens, bytes, the limiting budget, and copy and
+write times in milliseconds. A failure to keep conversations can occur even
+when the engine stops successfully.
+
+A file that does not match the engine is removed. `--keep-cache off`
 drops conversations at a swap and removes what was kept. The files stay when the
 front exits: delete the folder to free the memory. `bc-serve serve` alone does
 the same with `--keep-cache-dir DIR`.

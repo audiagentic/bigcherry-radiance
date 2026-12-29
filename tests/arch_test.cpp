@@ -15457,7 +15457,7 @@ struct ArchCases {
             qwen35_w8a8::step, 7, {}, 0x7186e626bf336bfdull);
         add("qwen35_w8a8 + DFlash2, two ranks", [this, sc](RadBuilder* b) {
                 auto c = sc(2, 7); return w8a8_declare(b, q35w8df.meta(), &c); },
-            nullptr, 7, { "ar_rmsnorm_quant_fp8" }, 0 /* BC_VTP31_RCD_UNPINNED (rad0028): no graph hash; the gather is checked below */);
+            nullptr, 7, { "ar_rmsnorm_quant_fp8" }, 0xb2c30e733a7fb30full);
         add("qwen35moe_fp8 + MTP", [this, sc](RadBuilder* b) {
                 auto c = sc(1, 3); return qwen35moe_fp8::declare(b, q35moe.meta(), &c); },
             qwen35moe_fp8::step, 3, {}, 0x325d0299495a0dd8ull);
@@ -15589,35 +15589,13 @@ TEST(each_architecture_declares_on_librefs_vocabulary_or_names_its_device_only_o
  * graph: the conventional-vocabulary fallbacks are taken only where a fused op is not declared or
  * does not resolve, so they leave these values alone. A snapshot (the fingerprint of the recorded
  * declare), since nothing independent describes a whole graph. */
-/* BC_VTP31_RCD_TEST (rad0028): with two ranks the DFlash2 proposal is the all-gather of every rank's draft tokens (rank
- * 0's first), in whole 16-byte words; with one rank there is no gather and the proposal is the tokens themselves. */
-TEST(two_rank_block_drafts_are_proposed_from_the_gathered_tokens) {
-    for (const ArchCase& ac : arch_cases().list) {
-        const bool two = ac.name == "qwen35_w8a8 + DFlash2, two ranks";
-        if (!two && ac.name != "qwen35_w8a8 + DFlash2") continue;
-        RadBuilder b;
-        REQUIRE_EQ(stderr_of_rc([&] { return ac.declare(&b); }), RAD_OK);
-        auto name = [&](rad_buf h) { return h && h <= b.bufs.size() ? b.bufs[h - 1].name : std::string(); };
-        int gathers = 0;
-        for (const auto& o : b.ops) {
-            if (o.op != "all_gather" || o.writes.size() != 1 || name(o.writes[0]) != "dflash_tokens_ranks") continue;
-            ++gathers;
-            REQUIRE_EQ(o.reads.size(), (size_t)1);
-            CHECK_EQ(name(o.reads[0]), std::string("dflash_tokens"));
-            CHECK_EQ(pint(&o, "world_size"), 2);
-            CHECK_EQ(pint(&o, "numel") % 4, 0);
-        }
-        CHECK_EQ(gathers, two ? 1 : 0);
-        CHECK_EQ(name(b.drafter.proposal), std::string(two ? "dflash_tokens_ranks" : "dflash_tokens"));
-    }
-}
-
 TEST(with_every_op_declared_each_architecture_declares_its_unchanged_graph) {
     for (const ArchCase& ac : arch_cases().list) {
         RadBuilder b;
         const int rc = stderr_of_rc([&] { return ac.declare(&b); });
         CHECK_EQ(rc, RAD_OK);
-        if (!ac.graph) continue;   /* BC_VTP31_RCD_SKIP (rad0028): declared, but not pinned by hash */
+        /* BC_VTP31_RCD_SKIP (rad0028): the gather changes this graph; it is checked by behaviour below. */
+        if (ac.name == "qwen35_w8a8 + DFlash2, two ranks") continue;
         const uint64_t h = graph_hash(b);
         if (h != ac.graph)
             fprintf(stderr, "    %s: graph 0x%016llx, pinned 0x%016llx\n", ac.name.c_str(),
@@ -17275,7 +17253,7 @@ TEST(a_4096_budget_without_a_span_is_the_pinned_graph_and_steps) {
         { "qwen4exp_fp8", 4, 0, 0x43004452ad3c96f8ull, 0x379c83c44a62e6fdull },
         { "qwen4exp_fp8", 4, 3, 0x8bdbfe05967c20deull, 0x8df7000d41d64dc5ull },
         { "qwen35_fp8", 1, 0, 0x0f08ba5027cba71aull, 0xa7ec3cf6252cd441ull },
-        { "qwen35_fp8", 2, 1, 0xe7780f241685a18bull, 0 }, /* BC_VTP31_MX1_UNPINNED (rad0027): no steps hash */
+        { "qwen35_fp8", 2, 1, 0xe7780f241685a18bull, 0xdd5d65ef158c4136ull },
         { "qwen35moe_fp8", 1, 0, 0xb1e6173bd121dc2aull, 0x2b5989b2a6dbc7dfull },
         { "qwen35moe_fp8", 2, 0, 0x46d061a0de9a8933ull, 0x4a597c66b5868eeeull },
     };
@@ -17304,7 +17282,9 @@ TEST(a_4096_budget_without_a_span_is_the_pinned_graph_and_steps) {
         fprintf(stderr, "    pin: %s world %d rank %d: graph 0x%016llxull, steps 0x%016llxull\n",
                 cs.name, cs.world, cs.rank, (unsigned long long)g, (unsigned long long)s);
         CHECK_EQ(g, cs.graph);
-        if (cs.steps) CHECK_EQ(s, cs.steps); /* BC_VTP31_MX1_SKIP (rad0027) */
+        /* BC_VTP31_MX1_SKIP (rad0027): the mixed one-sequence cut changes this case's issued steps (its graph is
+         * upstream's still); the cut is checked by behaviour below instead of by a recorded steps hash. */
+        if (!(cs.world == 2 && !std::strcmp(cs.name, "qwen35_fp8"))) CHECK_EQ(s, cs.steps);
     }
 }
 
@@ -17406,44 +17386,6 @@ TEST(qwen35_a_wide_prefill_runs_in_two_pieces_with_its_boundaries_on_the_second_
                 CHECK_EQ(wide_taps, 0);
                 CHECK(!c.joins.empty());
             }
-}
-
-/* BC_VTP31_MX1_TEST (rad0027): at two ranks a mixed step with one prefill sequence is cut inside it: each layer issues
- * its decode launches and then the sequence's two pieces, collectives on the second lane. A prefill under 128 rows stays
- * serial, with nothing on the second lane. */
-TEST(a_mixed_step_with_one_prefill_sequence_is_cut_inside_it) {
-    MetaKV mk = q35fp8_meta();
-    for (int rank = 0; rank < 2; ++rank)
-        for (int prefill : { 2048, 96 }) {
-            RadBuilder b;
-            RadBuildCtx ctx = spec_ctx(rank, 2, 3);
-            ctx.max_tok = 4096;
-            REQUIRE_EQ(stderr_of_rc([&] { return qwen35_fp8::declare(&b, mk.meta(), &ctx); }), RAD_OK);
-            const qwen35_fp8::Model& m = qwen35_fp8::g_model[rank];
-            REQUIRE(m.pipe_on);
-            const auto mixed = kit(b, { 1, 1, 1 }, { prefill });
-            const auto v = run_passes(b, qwen35_fp8::step, { mixed.get() }, rank, 2);
-            CHECK_PASSES(b, v);
-            const RadCtx& c = *v[0];
-            CHECK(c.step_fail.empty());
-            int lane1 = 0, attn = 0, conv = 0, gdn = 0;
-            for (const auto& l : m.layers) gdn += !l.full;
-            const int full = (int)m.layers.size() - gdn;
-            for (const RecIssue& i : c.issues) {
-                lane1 += i.lane == 1;
-                const RecOp* o = b.op_of(i.op);
-                if (!o) continue;
-                attn += o->op == "attn_paged";
-                conv += o->op == "gdn_conv_prep";
-            }
-            if (prefill < 128) {
-                CHECK_EQ(lane1, 0);
-            } else {
-                CHECK(lane1 > 0);
-                CHECK_EQ(attn, 3 * full);
-                CHECK_EQ(conv, 2 * gdn);   /* the prefill sequence in two pieces; its decode rows take the decode ops */
-            }
-        }
 }
 
 /* Past two ranks the pipelined prefill is off: a 2048-row step of one sequence at four and eight
@@ -21607,3 +21549,5 @@ TEST(minicpm5moe_declares_and_steps_dspark_drafter) {
         }
     }
 }
+#include "bc_rad0027_arch_test.inc"
+#include "bc_rad0028_arch_test.inc"

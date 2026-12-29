@@ -1,7 +1,7 @@
-# BigCherry's build of Radiance: bc-radiance-2.13.0-r9
+# BigCherry's build of Radiance: bc-radiance-2.13.0-r10
 
 BigCherry generates this branch from Radiance v2.13.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/5fc0f0e08358c3d3755aab75f8555e5ac711eb50).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/de11806b9c1326c1dad7bbc2815d44be5ca69557).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -24,12 +24,12 @@ upstream's kernels, compiled here and not tested by BigCherry.
 
 [What each feature does and how to turn it on](docs/BIGCHERRY_FEATURES.md)
 
-[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2130.9.0)
+[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2130.10.0)
 
 Supply your own configurations and heat files. The serving integration tests
 use fixtures from the BigCherry checkout. Build here with BUILD_TESTING=OFF.
 
-bigcherryrad-994133c78c20780a3d771ab47afa02d0.tar.gz SHA-256: 5e759e7395e654ffcad2baba525b1234a819b1c19fd752e6b242a5e745d5759d
+bigcherryrad-0bea19cecf5c53c29d93ef0b240299a4.tar.gz SHA-256: abe3f9c7604d7aa0df6dad228aec0dab192b8c0ae909f01f16dead9b5750a441
 
 ## Licensing
 
@@ -90,6 +90,7 @@ Third-party code retains the licences listed here.
 - `core/mem/kvtier.h`
 - `core/mem/prefix.cpp`
 - `core/mem/prefix.h`
+- `core/mem/prefix_file.cpp`
 - `core/mem/vram_budget.cpp`
 - `core/mem/vram_budget.h`
 - `core/place/mover.cpp`
@@ -149,7 +150,6 @@ Third-party code retains the licences listed here.
 - `libref/ref_sdsa.cpp`
 - `spec.md`
 - `tests/CMakeLists.txt`
-- `tests/abi_layout_table.h`
 - `tests/abi_layout_test.cpp`
 - `tests/arch_fakes.h`
 - `tests/arch_test.cpp`
@@ -182,5 +182,13 @@ Third-party code retains the licences listed here.
 - `libr4d/r4d_b16_kv.h`
 - `tests/bc_b16_kv_runtime_test.cpp`
 - `tests/bc_kv_layout_contract_test.c`
+- `tests/bc_rad0018_options.inc`
+- `tests/bc_rad0020_options.inc`
+- `tests/bc_rad0027_arch_test.inc`
+- `tests/bc_rad0028_arch_test.inc`
+- `tests/bc_rad0081_options.inc`
+- `tests/bc_rad0082_options.inc`
+- `tests/bc_rad0132_mem_test.inc`
+- `tests/bc_rad0143_mem_test.inc`
 - `tests/bc_rank_devices_test.cpp`
 - `tests/bc_shared_slot_test.cpp`

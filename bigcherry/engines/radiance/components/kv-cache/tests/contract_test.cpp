@@ -4,6 +4,7 @@
  * exception in the middle of a plan. After every step each host slot has one owner and each record at most one job.
  * Then the mechanism's own rules (prefix closure, a write-back's source blocks) and the overlap method's. */
 #include "invariants.h"
+#include "save_view.h"
 #include "mem/kv.h"
 #include "mem/kvtier.h"
 #include "mem/pools.h"
@@ -1517,6 +1518,10 @@ void save_drain() {
         x.tiers.note_session((uint64_t)family + 1, Cache::keys(family, 4), 4 * kBlock, rad_mono_ns());
     };
     const auto drain = [](Overlap& x) {
+        PrefixCache::SaveSnapshot source, view;
+        CHECK(x.pc.prepare_save("id", nullptr, &source, nullptr, true) == RAD_OK);
+        CHECK(bc::kv_cache::bounded_view(source, UINT64_MAX, view, x.tiers.host_capacity(), true));
+        x.pc.begin_save_copies(view);
         for (;;) {
             std::vector<TierJob> v;
             x.pc.plan_save_copies(2, &v);
@@ -1544,6 +1549,36 @@ void save_drain() {
         Overlap y(64, 2);
         CHECK(y.pc.load(path, "id", nullptr, &st) == RAD_OK && st.entries == 8);
         CHECK(y.tiers.host_only_entries() == 8);
+    }
+    g_case = "a shared prompt does not promote its oldest conversation";
+    {
+        Overlap x(64, 2);
+        for (int family : {0, 1, 2}) converse(x, family);
+        PrefixCache::SaveSnapshot snap;
+        CHECK(x.pc.prepare_save("id", nullptr, &snap, nullptr, true) == RAD_OK);
+        // Give A and C the same recently touched start. The row ends still identify A, B and C.
+        const auto newest = Cache::keys(2, 4);
+        for (auto& row : snap.rows)
+            if (row.chain.back() == first.back()) row.chain.front() = newest.front();
+        x.pc.rank_save_rows(snap);
+        CHECK(snap.rows.size() == 3 && snap.rows[0].chain.back() == newest.back() &&
+              snap.rows[1].chain.back() == last.back() && snap.rows[2].chain.back() == first.back());
+    }
+    g_case = "an unsuccessful copy cuts only its own conversation";
+    {
+        Overlap x(64, 2);
+        converse(x, 0);
+        converse(x, 1);
+        PrefixCache::SaveSnapshot snap, view;
+        CHECK(x.pc.prepare_save("id", nullptr, &snap, nullptr, true) == RAD_OK);
+        x.pc.begin_save_copies(snap);
+        std::vector<TierJob> jobs;
+        x.pc.plan_save_copies(8, &jobs);
+        for (const auto& job : jobs) x.tiers.report(job, job.key != first[2]);
+        CHECK(!x.pc.bind_save_copies(snap));
+        CHECK(bc::kv_cache::bounded_view(snap, UINT64_MAX, view, 8, false));
+        CHECK(view.ents.size() == 6 && view.rows.size() == 2);
+        for (const auto& row : view.rows) CHECK(row.chain.size() == (row.chain.front() == first.front() ? 2 : 4));
     }
     g_case = "a full host takes the most recent conversation";
     {

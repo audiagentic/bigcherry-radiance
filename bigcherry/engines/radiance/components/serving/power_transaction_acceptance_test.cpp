@@ -146,6 +146,7 @@ struct SimulatedCard {
     std::string identity = "kernel=k1;amdgpu=v1;board=744c:1002:0e3b";
     std::optional<int64_t> staged_shader, staged_memory, staged_voltage;
     bool signed_shader = false;
+    bool voltage_range = true; // false: the offset row without a range in OD_RANGE (gfx1030)
 };
 class SimulatedHardware final : public Hardware {
   public:
@@ -189,6 +190,8 @@ class SimulatedHardware final : public Hardware {
             snapshot.controls[static_cast<size_t>(id)] = Capability{current, min, max, simulated.writable};
         };
         fill(ControlId::voltage, simulated.voltage, -200, 0);
+        if (!simulated.voltage_range)
+            snapshot.controls[static_cast<size_t>(ControlId::voltage)] = Capability{simulated.voltage, {}, {}, false};
         if (blank_inspects > 0) {
             --blank_inspects;
             fill(ControlId::memory, simulated.memory, 900, simulated.max_memory);
@@ -574,6 +577,71 @@ void signed_offset_transaction() {
     expect(!zero.begin() && card.shader == 0, "explicit zero offset is not absent");
     expect(!zero.finish() && card.shader == -25 && card.voltage == -10, "zero offset restores nonzero original");
 
+}
+// A card that shows a voltage offset and offers no range for it (gfx1030): a profile with a clock and a cap applies and
+// restores without ever writing the offset.
+void unoffered_voltage_offset() {
+    auto fixture = load_json(fs::path(__FILE__).parent_path() /
+        "testdata/power_qualified_inputs.json").at("cases").at(0);
+    auto plan = make_plan(fixture);
+    auto hardware = make_hardware(fixture);
+    plan.devices.resize(1);
+    auto& dev = plan.devices.front();
+    auto& card = hardware.card(dev.device.pci);
+    card.voltage_range = false;
+    card.voltage = 0;
+    const auto shader = card.shader, cap = card.cap;
+    dev.tuning = {};
+    dev.tuning.shader_ceiling = Megahertz{2000};
+    dev.tuning.board_cap = Watts{272};
+    const auto no_offset_written = [&] {
+        return std::none_of(hardware.issued.begin(), hardware.issued.end(), [](const PowerCommand& command) {
+            return std::holds_alternative<VoltageOffset>(command.value);
+        });
+    };
+    Temporary t;
+    DiskRecords records(t.root / "j", t.root / "r");
+    SessionPower session(plan, "unoffered", hardware, records, [] { return true; }, [] { return true; });
+    expect(!session.begin(), "apply without an offered voltage offset");
+    expect(card.shader == 2000 && card.cap == 272000000 && card.voltage == 0, "readback without an offset");
+    expect(!session.finish(), "restore without an offered voltage offset");
+    expect(card.shader == shader && card.cap == cap && no_offset_written(), "originals back, offset never written");
+
+    // Recovery from a stored journal, which keeps no ranges: what the card offers now decides. A card with a range has
+    // its zero offset written back as before; one without has nothing written.
+    for (const bool ranged : {true, false}) {
+        card.voltage_range = ranged;
+        card.voltage = 0;
+        Temporary t4;
+        DiskRecords stored(t4.root / "j", t4.root / "r");
+        const std::string run = ranged ? "recover-ranged" : "recover-unoffered";
+        SessionPower crashed(plan, run, hardware, stored, [] { return true; }, [] { return true; });
+        expect(!crashed.begin(), "apply before recovery");
+        const auto before_recovery = hardware.issued.size();
+        expect(!bc::serving::power::recover(stored.journal_path(run), hardware, stored,
+               [] { return true; }, [] { return true; }), "recovery from the stored journal");
+        const bool wrote_offset = std::any_of(
+            hardware.issued.begin() + static_cast<std::ptrdiff_t>(before_recovery), hardware.issued.end(),
+            [](const PowerCommand& command) { return std::holds_alternative<VoltageOffset>(command.value); });
+        expect(wrote_offset == ranged && card.shader == shader && card.cap == cap, "recovery writes what the card offers");
+    }
+    card.voltage_range = false;
+    card.voltage = 0;
+
+    // A nonzero offset without a range cannot be kept or restored, and an offset asked of such a card cannot be checked.
+    const auto writes = hardware.issued.size();
+    card.voltage = -25;
+    Temporary t2;
+    DiskRecords records2(t2.root / "j", t2.root / "r");
+    SessionPower nonzero(plan, "unoffered-nonzero", hardware, records2, [] { return true; }, [] { return true; });
+    assert_error(nonzero.begin(), ConfigErrorCode::admission_refused, "original voltage offset");
+    card.voltage = 0;
+    dev.tuning.voltage_offset = Millivolts{-50};
+    Temporary t3;
+    DiskRecords records3(t3.root / "j", t3.root / "r");
+    SessionPower asked(plan, "unoffered-asked", hardware, records3, [] { return true; }, [] { return true; });
+    assert_error(asked.begin(), ConfigErrorCode::admission_refused, "voltage offset not writable");
+    expect(hardware.issued.size() == writes, "refusals write nothing");
 }
 void binding_and_preflight() {
     expect(!Role::parse("helper9999999999999999999999999999999"),
@@ -1626,6 +1694,7 @@ int main() {
         golden_parity();
         binding_and_preflight();
         signed_offset_transaction();
+        unoffered_voltage_offset();
         failures_and_recovery();
         predicate_exception_matrix();
         injected_interface_exception_matrix();

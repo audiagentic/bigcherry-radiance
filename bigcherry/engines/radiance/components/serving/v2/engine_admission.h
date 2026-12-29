@@ -29,7 +29,8 @@ struct EngineAdmission {
     std::optional<int64_t> checkpoint_slots;
     // RSC38: the file the engine keeps its RAM cache in over a swap (--prefix-cache-save), chosen by the owner for this
     // start; "" = none. In no layout and no plan key; a path the layout states wins.
-    std::string prefix_cache_save;
+    int64_t save_shm_reserve = 0;
+    std::string prefix_cache_save, save_ram, save_disk, save_progress;
     int64_t kv_backing_floor_ppm = 0;
     std::optional<nlohmann::json> expected;   // the rad0011 plan a serving start must admit (v2::EnginePlan encoding)
     // The typed engine settings plugins read through bc_serving_engine_settings.

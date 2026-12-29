@@ -56,7 +56,6 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
-#include <future>
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -982,12 +981,30 @@ std::optional<int> wait_for_finite_engine(pid_t pid, Clock::time_point deadline,
     return status;
 }
 
-bool stop_child(pid_t pid, int first, std::chrono::milliseconds grace) {
+struct SaveWatch {
+    fs::path status, ram, disk;
+    uintmax_t progress = 0;
+    bool advanced() {
+        uintmax_t bytes = 0;
+        for (const auto& file : {status, ram, disk}) {
+            if (file.empty()) continue;
+            std::error_code error;
+            const auto size = fs::file_size(file == status ? file : fs::path(file.string() + ".tmp"), error);
+            if (!error) bytes += size;
+        }
+        const bool grew = bytes > progress;
+        progress = bytes;
+        return grew;
+    }
+};
+
+static bool stop_group(pid_t pid, int first, std::chrono::milliseconds grace, SaveWatch* watch) {
     // gone means the child reaped AND no process left in its group (a descendant that outlived it included)
     auto gone = [&] { return !running(pid) && group_gone(pid); };
     auto settle = [&](std::chrono::milliseconds limit) {
-        const auto deadline = Clock::now() + limit;
+        auto deadline = Clock::now() + limit;
         do {
+            if (watch && watch->advanced()) deadline = Clock::now() + limit;
             if (gone())
                 return true;
             std::this_thread::sleep_for(20ms);
@@ -1000,7 +1017,12 @@ bool stop_child(pid_t pid, int first, std::chrono::milliseconds grace) {
     if (settle(grace))
         return true;
     ::kill(-pid, SIGKILL);
+    watch = nullptr;
     return settle(grace);
+}
+
+bool stop_child(pid_t pid, int first, std::chrono::milliseconds grace) {
+    return stop_group(pid, first, grace, nullptr);
 }
 
 std::optional<uint64_t> start_time(pid_t pid) {
@@ -1678,20 +1700,40 @@ class Owner {
         // Missing end totals are evidence of absence, never a zero-filled snapshot.
         if (recorder_ready_)
             capture_final_recorder();
-        // RSC66: a disk file or a resumable snapshot store can take longer to write than the stop grace. Write it now, then allow the
-        // shutdown's own write that long on top.
-        std::chrono::milliseconds save_time{0};
-        if (served_ && code == 0 && failures.empty() && !keep_file_.empty() &&
-            (keep_file_ == s_.keep_cache_disk_file || plan_.resumable_checkpoints))
-            save_time = save_before_stop();
+        const bool keeping = served_ && code == 0 && failures.empty() && !keep_file_.empty();
+        SaveWatch watch{save_status_, s_.keep_cache_file, s_.keep_cache_disk_file};
+        if (keeping) event("saving_cache");
         // Stop every child, the engine first, each bounded; a survivor is never reported stopped.
         bool exited = true;
         if (!children_.empty()) {
             event("stopping");
             for (auto it = children_.rbegin(); it != children_.rend(); ++it) {
-                if (!stop_child(it->pid, SIGINT,
-                                it->role.rfind("helper", 0) == 0 ? timing_.helper_stop()
-                                                                 : timing_.stop_grace + save_time)) {
+                const bool saving = keeping && it->role == "engine";
+                const auto grace = it->role.rfind("helper", 0) == 0 ? timing_.helper_stop() : timing_.stop_grace;
+                const bool gone = stop_group(it->pid, SIGINT, grace, saving ? &watch : nullptr);
+                if (saving) {
+                    std::ifstream input(save_status_);
+                    std::string line, result;
+                    while (std::getline(input, line)) result = line;
+                    if (!gone || (!result.starts_with("saved ") && !result.starts_with("empty ") &&
+                                  !result.starts_with("failed "))) result = "failed (shutdown interrupted or no result)";
+                    std::cerr << "bc-serve: cache " << result << '\n';
+                    if (gone && result.starts_with("failed")) {
+                        // A killed writer can leave a large unrenamed file in either private folder.
+                        for (const auto& path : {watch.ram, watch.disk}) {
+                            if (path.empty()) continue;
+                            const auto tmp = path.string() + ".tmp";
+                            struct stat st{};
+                            if (!::lstat(tmp.c_str(), &st) && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+                                st.st_nlink == 1 && ::unlink(tmp.c_str()))
+                                std::cerr << "bc-serve: cannot remove incomplete cache " << tmp << '\n';
+                        }
+                    }
+                    record_["cache_save"] = result;
+                    event(result.starts_with("failed") ? "cache_save_failed" :
+                          result.starts_with("empty") ? "cache_empty" : "cache_saved", {{"result", result}});
+                }
+                if (!gone) {
                     exited = false;
                     failures.push_back(
                         it->role + " (pid " + std::to_string(it->pid) +
@@ -1841,7 +1883,8 @@ class Owner {
     bool kept_read_ = false, keeping_ = false;
     fs::path keep_file_;                                // what this serving start hands the engine; empty = nothing
     bool served_ = false;                               // the engine reached running
-    std::future<std::optional<HttpReply>> saving_;      // the save asked for before the stop
+    uint64_t mailbox_bytes_ = 0;
+    fs::path save_status_;
     std::shared_ptr<PinnedManifest> kept_admission_;    // held until the engine child is gone
     Json record_;
     Json effective_;
@@ -2140,45 +2183,6 @@ class Owner {
         publish_waits(true);
     }
 
-    // RSC66: ask the engine to write its kept cache while it still serves, with no stop deadline running, and say how
-    // long that took: this file's size over the rate it was written at. Given up only where no file starts to appear
-    // within the stop grace (an engine that cannot save); zero then, and on any refusal.
-    std::chrono::milliseconds save_before_stop() {
-        const fs::path tmp = keep_file_.string() + ".tmp";
-        const auto seen = [&] {
-            std::error_code a, b;
-            return std::pair{fs::file_size(tmp, a), fs::file_size(keep_file_, b)};
-        };
-        const auto before = seen();
-        const auto start = Clock::now();
-        event("saving_cache");
-        // Held by the owner: a given-up request ends when the engine, stopped below, closes its socket.
-        saving_ = std::async(std::launch::async, [port = plan_.port] {
-            return http(port, "POST", "/admin/prefix-cache/save", "{}", std::chrono::hours(24));
-        });
-        bool writing = false;
-        while (saving_.wait_for(50ms) != std::future_status::ready) {
-            writing = writing || seen() != before;
-            if (exited_child() || (!writing && Clock::now() - start > timing_.stop_grace)) {
-                std::cerr << "bc-serve: the engine did not save the cache before the stop; its shutdown has the stop "
-                             "grace only\n";
-                return {};
-            }
-        }
-        const auto reply = saving_.get();
-        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start);
-        if (!reply || reply->status != 200) {
-            std::cerr << "bc-serve: the engine refused to save the cache before the stop\n";
-            return {};
-        }
-        const auto seconds = std::chrono::ceil<std::chrono::seconds>(took).count();
-        std::cerr << "bc-serve: cache saved before the stop in " << seconds << " s; the engine's stop gets that long "
-                  << "on top of its grace\n";
-        record_["stop_wait_s"] = record_.value("stop_wait_s", int64_t{0}) + seconds;
-        event("cache_saved", {{"seconds", seconds}});
-        return took;
-    }
-
     bool event(const std::string& kind, const Json& detail = Json::object()) {
         Json e = {{"at", utc_now()}, {"kind", kind}};
         for (auto it = detail.begin(); it != detail.end(); ++it)
@@ -2327,9 +2331,39 @@ class Owner {
         std::cerr << "bc-serve: kept cache " << file.path.filename().string() << " (" << file.bytes
                   << " bytes) dropped: this start needs the memory\n";
     }
+    // The helpers touch the entire mailbox before the engine starts. MemAvailable
+    // alone cannot tell us whether the POSIX shared-memory mount has room.
+    void room_for_mailbox(const v2::Manifest& manifest) {
+        const auto& spec = manifest.spec;
+        if (!keeping_ || s_.keep_cache_file.empty() || spec.processes.helpers.empty()) return;
+        struct stat folder{}, mount{};
+        if (::stat("/dev/shm", &mount) || ::stat(s_.keep_cache_file.parent_path().c_str(), &folder) ||
+            folder.st_dev != mount.st_dev) return;
+
+        namespace shm = r3::moe_shm;
+        bc::experts::Container model;
+        MoeShape shape{};
+        shm::v26::Layout layout{};
+        if (!model.open(spec.intent.model.c_str()) || !bc::experts::container_shape(model, &shape))
+            return; // A fixture or an unsupported container cannot justify dropping a file.
+        const shm::LayoutShape dimensions{shape.hidden, shape.top_k, shape.experts, shm::kMaxRows,
+                                         shm::kActGroup, shape.intermediate};
+        const shm::v26::Topology ranks{uint32_t(spec.processes.helpers.size()),
+                                       uint32_t(spec.processes.engine.scheduler.tp)};
+        if (shm::v26::layout_for(dimensions, model.layers, ranks, &layout) != shm::v26::Refusal::None)
+            throw PlanFailed("cannot size shared memory for the helper mailbox");
+        mailbox_bytes_ = layout.bytes;
+        const auto available = [] { return uint64_t(fs::space("/dev/shm").available); };
+        if (available() >= layout.bytes) return;
+        std::cerr << "bc-serve: making room for " << layout.bytes << " helper mailbox bytes in /dev/shm\n";
+        const bool fits = keep::make_room(kept_, layout.bytes, available, [this](const keep::Kept& file) { drop_kept(file); });
+        if (kept_credit_) kept_credit_.emplace(keep::total(kept_));
+        if (!fits) throw PlanFailed("insufficient /dev/shm space for the helper mailbox");
+    }
     // Drop for the measuring pass what it needs for real. Where the pool does not fit even without the files, the
     // planner refuses it and nothing is dropped.
     void room_for_measuring(const v2::Manifest& draft, const fs::path& sys_root) {
+        room_for_mailbox(draft);
         if (!kept_credit_ || kept_.empty() || resources::preflight_host_pool(draft, detect(sys_root))) return;
         for (;;) {
             kept_credit_.reset();
@@ -2339,67 +2373,19 @@ class Owner {
         }
         kept_credit_.emplace(keep::total(kept_));
     }
-    // Before the serving engine: hand it this config's file only when the next stop can write it and this start can
-    // hold it beside itself; otherwise remove it, so that no older conversation comes back later.
-    void choose_keep_file(const v2::HostResources& host, uint64_t slot_bytes, uint64_t free, std::optional<int64_t> demand,
-                          bool shared_memory) {
+    // Load in place. Only the stopped engine knows how many complete conversations each folder can hold.
+    void choose_keep_file(const v2::HostResources& host, bool shared_memory) {
         keep_file_.clear();
         if (!keeping_) return;
         std::error_code error;
-        // Shared memory: the file option changes the engine's memory plan (the RAM cache becomes a copy of its own).
-        if (shared_memory) {
+        if (shared_memory || !host.kv_mib) {
             fs::remove(s_.keep_cache_file, error);
             fs::remove(s_.keep_cache_disk_file, error);
             std::cerr << "bc-serve: conversations of this config are not kept: "
-                      << "a card shares memory with the CPU"
-                      << "\n";
+                      << (shared_memory ? "a card shares memory with the CPU" : "the RAM cache is off") << '\n';
             return;
         }
-        if (!s_.keep_cache_disk_file.empty()) {
-            const auto slots = static_cast<uint64_t>(host.checkpoint_slots.value_or(0));
-            const auto mib = static_cast<uint64_t>(host.kv_mib);
-            uint64_t bytes = 0;
-            if (mib && mib <= UINT64_MAX / (1024 * 1024) && demand && *demand >= 0) {
-                const auto kv = mib * (1024 * 1024);
-                if (!slots || slot_bytes <= (UINT64_MAX - kv) / slots) bytes = kv + slot_bytes * slots;
-            }
-            keep_file_ = keep::place(s_.keep_cache_file, s_.keep_cache_disk_file, free,
-                                     bytes ? static_cast<uint64_t>(*demand) : 0, bytes);
-            if (keep_file_.empty()) {
-                const auto room = [](const fs::path& file) -> std::string {
-                    std::error_code failed;
-                    if (file.empty()) return "off";
-                    const auto space = fs::space(file.parent_path(), failed);
-                    return failed ? "unknown" : std::to_string(space.available >> 20) + " MiB";
-                };
-                std::cerr << "bc-serve: conversations of this run are not kept: "
-                          << (!host.kv_mib ? std::string("the RAM cache is off")
-                              : !bytes     ? std::string("what this start needs is not known")
-                                           : "a save can take " + std::to_string(bytes >> 20) + " MiB; RAM folder free " +
-                                                 room(s_.keep_cache_file) + ", disk folder free " +
-                                                 room(s_.keep_cache_disk_file))
-                          << "\n";
-            }
-            return;
-        }
-        const auto size = fs::file_size(s_.keep_cache_file, error);
-        const uint64_t own = error ? 0 : size;
-        std::string why;
-        if (!host.kv_mib) why = "the RAM cache is off";
-        else if (!demand) why = "what this start needs is not known";
-        else {
-            const uint64_t bytes = static_cast<uint64_t>(host.kv_mib) * (1024 * 1024) +
-                                   slot_bytes * static_cast<uint64_t>(host.checkpoint_slots.value_or(0));
-            const auto folder = fs::space(s_.keep_cache_file.parent_path(), error);
-            why = error ? "the folder's free space is not known"
-                        : keep::refuse_save(bytes, own, free, static_cast<uint64_t>(*demand), folder.available);
-        }
-        if (why.empty()) {
-            keep_file_ = s_.keep_cache_file;
-            return;
-        }
-        fs::remove(s_.keep_cache_file, error);
-        std::cerr << "bc-serve: conversations of this run are not kept: " << why << "\n";
+        keep_file_ = keep::load_path(s_.keep_cache_file, s_.keep_cache_disk_file);
     }
 
     void recheck_native_host_room(uint64_t helper_resident_mib) {
@@ -2437,7 +2423,7 @@ class Owner {
                         std::find(cards.begin(), cards.end(), card.at("bdf").get<std::string>()) != cards.end())
                         shared_memory = true;
                 kept_files();
-                choose_keep_file(spec.resources.host, slot_bytes, room, demand, shared_memory);
+                choose_keep_file(spec.resources.host, shared_memory);
                 return;
             }
             // RSC38: kept conversations give way before a start is refused, oldest first and this config's own last. Only
@@ -2455,6 +2441,11 @@ class Owner {
     }
 
     void start_helpers() {
+        if (!plan_.helpers.empty() && keeping_ && plan_.pinned_manifest) {
+            const auto manifest = plan_.admitted_manifest();
+            if (!manifest) throw PlanFailed(v2::render_human("helper mailbox", manifest.error()));
+            room_for_mailbox(manifest.value());
+        }
         // Fresh readiness log per launch: measuring-start output must never be mistaken for current
         // readiness.
         for (const auto& h : plan_.helpers) {
@@ -2684,6 +2675,21 @@ class Owner {
             auto admission = engine_admission_from_manifest(manifest.value(), false);
             if (!admission) throw PlanFailed(v2::render_human("native engine admission", admission.error()));
             admission.value().prefix_cache_save = keep_file_.string();
+            if (!s_.keep_cache_file.empty()) {
+                struct stat dir{}, mount{};
+                const auto folder = s_.keep_cache_file.parent_path();
+                if (!::stat("/dev/shm", &mount) && !::stat(folder.c_str(), &dir) && dir.st_dev == mount.st_dev)
+                    admission.value().save_shm_reserve = keep::mailbox_reserve(folder, mailbox_bytes_);
+            }
+            admission.value().save_ram = s_.keep_cache_file.string();
+            admission.value().save_disk = s_.keep_cache_disk_file.string();
+            save_status_ = fs::absolute(s_.run_dir / "cache-save.status");
+            std::error_code error;
+            fs::remove(save_status_, error);
+            const int fd = ::open(save_status_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+            if (fd < 0) throw PlanFailed("cannot create cache save status file");
+            ::close(fd);
+            admission.value().save_progress = save_status_.string();
             kept_admission_ = std::make_shared<PinnedManifest>(engine_admission_to_json(admission.value()).dump());
             inputs.admission = kept_admission_;
             argv = engine_argv(argv.front(), inputs);
@@ -2719,6 +2725,10 @@ class Owner {
         const auto typed = engine_admission_from_manifest(manifest.value(), false);
         if (!typed) throw PlanFailed(v2::render_human("native engine admission", typed.error()));
         for (const auto& [name, value] : typed.value().env) engine_env[name] = value;
+        if (s_.dispatch_stamps && !quality) {
+            engine_env["RADIANCE_AQL_STAMP"] = std::to_string(s_.dispatch_stamps);
+            engine_env["RADIANCE_AQL_STAMP_OUT"] = (s_.run_dir / "dispatch-stamps.csv").string();
+        }
         plan_.engine_launched_at = std::chrono::system_clock::now();
         return spawn(
             argv, engine_env, log,
@@ -4776,7 +4786,8 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
                 if (const auto room = helper_memory::reported(helper_logs[i]))
                     helper_memory::store(in.options.helper_memory,
                                          helper_memory::key(round_values.at("layout").at("name").get<std::string>(), i,
-                                                            processes.at(i).at("arch").get<std::string>()),
+                                                            processes.at(i).at("arch").get<std::string>(),
+                                                            helper_lane_list(round_values)),
                                          *room);
         };
         try {
@@ -5195,7 +5206,6 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         out.helpers = helper_starts({processes, after_facts}, frozen_runtime_home, helper_binary,
                                     final_snapshot.parsed, false);
         out.native_helper_resident_mib = measured_helpers_mib;
-        out.resumable_checkpoints = calibrated_resumable_checkpoints(r, in.options.calibration_cache);
         out.handoff_shm = handoff;
         out.summary["plan_measurement_attempt"] = attempt_id;
         if (!engine_first_unplannable.empty()) out.summary["engine_first_unplannable"] = engine_first_unplannable;
@@ -5433,6 +5443,16 @@ static EngineStart replay_stored_manifest(const EnginePlanInputs& given, const f
     evidence.model_identity = container_identity(m.spec.intent.model);
     evidence.fresh_facts = fresh;
     evidence.effective_spec = draft_manifest.document.at("spec");
+    // The unmeasured draft still has the session's derived heat.live.
+    // Match the measured writer before comparing telemetry. Measured policy
+    // and calibration consumers are known only from the stored placement.
+    if (m.spec.handoff && evidence.effective_spec.contains("handoff")) {
+        const auto& placement = source.at("spec").at("handoff").at("placement");
+        Json provenance = Json::object();
+        drop_unconsumed_histogram(evidence.effective_spec, provenance, draft.resolved.provenance,
+                                  learned_placement_on(draft.resolved) || placement.contains("live_policy") ||
+                                      placement.contains("live_calibration"));
+    }
     evidence.live_moves = live_moves_on(resolved);
     attestation = named_cache(in, report, resolved, fresh, engine, helper_binary, stored.parent_path(),
                               &*native_snapshot);
@@ -5568,7 +5588,6 @@ static EngineStart replay_stored_manifest(const EnginePlanInputs& given, const f
     out.native_launch = std::move(native_launch);
     out.native_launch->root.require_matches(native_snapshot->resolution_root());
     out.native_helper_resident_mib = native_helper_resident_mib;
-    out.resumable_checkpoints = calibrated_resumable_checkpoints(resolved, in.options.calibration_cache);
     if (fs::canonical(home) != native_runtime_home ||
         engine_identity(engine, native_runtime_home) != build_at_admission)
         throw PlanFailed("replay: engine or runtime build changed during admission");

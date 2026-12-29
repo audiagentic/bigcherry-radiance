@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <chrono>
 #include <ctime>
 #include <fstream>
@@ -48,12 +49,18 @@ void ensure_directory(const fs::path& path) {
 
 // Only a single process can mutate or verify a root at a time, including a
 // rollback. This is a state lock, not a permission-based trust assertion.
+// An operation that changes nothing also takes it on a root it may not write (a read-only mount, another user's
+// install): the same exclusive flock on the same file, through a read-only descriptor. Without the file there is no lock.
 class RootLock final {
   public:
-    explicit RootLock(const fs::path& root) {
+    enum class Use { change, read };
+
+    RootLock(const fs::path& root, Use use) {
         ensure_directory(root);
         const auto lock = root / ".bc-release.lock";
-        fd_ = ::open(lock.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+        fd_ = ::open(lock.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0644);   // readable: see above
+        if (fd_ < 0 && use == Use::read && (errno == EACCES || errno == EROFS))
+            fd_ = ::open(lock.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
         require(fd_ >= 0, ErrorCode::io, "cannot open release root lock");
         struct stat st{};
         require(::fstat(fd_, &st) == 0 && S_ISREG(st.st_mode), ErrorCode::conflict,
@@ -235,7 +242,7 @@ void install(const InstallRequest& request) {
     const auto record = read_json(request.record);
     validate_release_record(record, request.tag, request.archive, request.sdk);
     const auto root = fs::absolute(request.root).lexically_normal();
-    RootLock lock(root);
+    RootLock lock(root, RootLock::Use::change);
     // An interrupted installation is never inferred to be complete or
     // silently reused. The operator must inspect/remove its staging tree.
     for (const auto& entry : fs::directory_iterator(root)) {
@@ -304,7 +311,7 @@ void install(const InstallRequest& request) {
 
 Json verify(const fs::path& source, const fs::path& sdk) {
     const auto root = fs::absolute(source).lexically_normal();
-    RootLock lock(root);
+    RootLock lock(root, RootLock::Use::read);
     const auto index = checked_index(root, sdk);
     require(index["current"].is_string(), ErrorCode::invalid_install, "no current installed engine");
     return {{"status", "verified"},
@@ -315,7 +322,7 @@ Json verify(const fs::path& source, const fs::path& sdk) {
 
 Json verify_current(const fs::path& source, const fs::path& sdk) {
     const auto root = fs::absolute(source).lexically_normal();
-    RootLock lock(root);
+    RootLock lock(root, RootLock::Use::read);
     const auto index = load_index(root);
     require(index["current"].is_string(), ErrorCode::invalid_install, "no current installed engine");
     verify_one(root, sdk, index["current"].get<std::string>(), true);
@@ -324,7 +331,7 @@ Json verify_current(const fs::path& source, const fs::path& sdk) {
 
 Json rollback(const fs::path& source, const fs::path& sdk) {
     const auto root = fs::absolute(source).lexically_normal();
-    RootLock lock(root);
+    RootLock lock(root, RootLock::Use::change);
     auto index = checked_index(root, sdk);
     require(index["current"].is_string() && index["previous"].is_string(), ErrorCode::invalid_install,
             "no verified previous release to roll back to");

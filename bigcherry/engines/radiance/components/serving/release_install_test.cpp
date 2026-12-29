@@ -2,6 +2,7 @@
 #include "release_install.h"
 #include "sha256.h"
 
+#include <sys/file.h>
 #include <zlib.h>
 
 #include <algorithm>
@@ -819,8 +820,65 @@ void test_start_verification_uses_stamps() {
           "a missing stamp file is ignored");
 }
 
+// A root this user may read but not write: the two operations that change nothing still lock it and pass, the two that
+// change it are refused. Root ignores file modes, so as root only the waiting is checked.
+void test_a_root_that_cannot_be_written() {
+    ScopedDir d;
+    Fixture f(d.path);
+    const auto a = f.make("bc-radiance-1170.51.0");
+    const auto b = f.make("bc-radiance-1170.52.0");
+    const mode_t before = ::umask(022);
+    bc::release::install(a);
+    ::umask(before);
+    bc::release::install(b);
+    const auto lock = b.root / ".bc-release.lock";
+    // Another user must be able to read the lock to take it.
+    check(fs::status(lock).permissions() == (fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read |
+                                             fs::perms::others_read),
+          "a fresh install's lock is not 0644");
+    fs::permissions(lock, fs::perms::owner_read, fs::perm_options::replace);
+
+    check(bc::release::verify(b.root, b.sdk)["current"] == b.tag, "verify with a read-only lock");
+    check(bc::release::verify_current(b.root, b.sdk)["current"] == b.tag, "start check with a read-only lock");
+    if (::geteuid() != 0) {
+        refused(ErrorCode::io, [&] { bc::release::rollback(b.root, b.sdk); });
+        refused(ErrorCode::io, [&] { bc::release::install(f.make("bc-radiance-1170.53.0")); });
+    }
+
+    // The read-only descriptor holds the real lock: a start waits while another process has it.
+    const int held = ::open(lock.c_str(), O_RDONLY | O_CLOEXEC);
+    check(held >= 0 && ::flock(held, LOCK_EX) == 0, "take the lock");
+    const pid_t child = ::fork();
+    check(child >= 0, "fork");
+    if (child == 0) {
+        ::close(held);
+        try {
+            bc::release::verify_current(b.root, b.sdk);
+        } catch (const std::exception&) {
+            ::_exit(1);
+        }
+        ::_exit(0);
+    }
+    int status = 0;
+    ::usleep(500000);
+    check(::waitpid(child, &status, WNOHANG) == 0, "the start check did not wait for the lock");
+    ::close(held);
+    check(::waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "the start check failed after the lock was released");
+
+    if (::geteuid() != 0) {   // no readable lock file, no lock: refused, never run unlocked
+        fs::permissions(lock, fs::perms::none, fs::perm_options::replace);
+        refused(ErrorCode::io, [&] { bc::release::verify_current(b.root, b.sdk); });
+        fs::remove(lock);
+        fs::permissions(b.root, fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace);
+        refused(ErrorCode::io, [&] { bc::release::verify_current(b.root, b.sdk); });
+        fs::permissions(b.root, fs::perms::owner_all, fs::perm_options::replace);
+    }
+}
+
 int main() {
     try {
+        test_a_root_that_cannot_be_written();
         test_start_verification_uses_stamps();
         test_two_installs_and_rollback();
         test_upgrade_and_rollback_with_retired_profile();

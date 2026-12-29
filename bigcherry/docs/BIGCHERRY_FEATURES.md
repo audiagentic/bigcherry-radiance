@@ -19,7 +19,7 @@ Keys: `server.kernels`, `placement`, `ngram-placement`, `x-bigcherry.kernels.att
 | qwen4 | yes | no recorded test yet |
 
 ```yaml
-server: {kernels: 'libr4d-bc,libr4d,libr3moe,libref'}
+server: {kernels: 'libr4d-bc,libr4d,libr3moe,spechub,libref'}
 models:
   flashnext: {placement: expert_tiered}
 ```
@@ -201,13 +201,19 @@ No heat file is shipped: name your own. With `x-bigcherry.handoff.learned-placem
 
 A helper card queues its next expert rows ahead of the hand-off, so each step waits less. On by default.
 
-Limits: Works for helpers whose experts are in IQ8R, IQR (IQ4R containers) or W4NL64. Where the helper's weight tables cannot be claimed the start goes on without it and the helper log says why. On the IQ8R two-card tensor-parallel layout with an R9700 helper, one client went from 20.05 to 15.5 ms a step but eight clients fell from 444 to 334-342 tok/s (2026-12-24): set it off there for many clients. Not used with the placement policy or forced moves. On flashnext-4gpu a step took 19.8 ms with it and 38.8 ms without (2026-12-22).
+Limits: Works for helpers whose experts are in IQ8R, IQR (IQ4R containers) or W4NL64. Where the helper's weight tables cannot be claimed the start goes on without it and the helper log says why. On the IQ8R two-card tensor-parallel layout with an R9700 helper, one client went from 20.05 to 15.5 ms a step but eight clients fell from 444 to 334-342 tok/s (2026-12-24): set it off there for many clients. Not used with the placement policy or forced moves. On flashnext-4gpu a step took 19.8 ms with it and 38.8 ms without (2026-12-22). `small-lanes` lists a helper's small hand-off lanes (for example `[5, 32]`; on the same layout two lanes took 24-46 % less time a decode step at 2-8 clients, 2026-12-26). `small-lanes: auto` chooses the second lane from the session count; it is in the source, not yet in bundle 2130.9.0.
 
-Keys: `x-bigcherry.handoff.prequeue`. Works with **bc-serve**.
+Keys: `x-bigcherry.handoff.prequeue`, `x-bigcherry.handoff.small-lanes`. Works with **bc-serve**.
 
 | Model | Set in a shipped layout | Status |
 |---|---|---|
-| flashnext | no | runs, effect not measured (bc-radiance-2121.2.0) |
+| flashnext | yes | runs, effect not measured (bc-radiance-2121.2.0) |
+
+```yaml
+x-bigcherry:
+  handoff:
+    small-lanes: [5, 32]
+```
 
 ## Experts that move while serving
 
@@ -221,12 +227,13 @@ Keys: `x-bigcherry.handoff.live-moves`, `x-bigcherry.handoff.learned-placement`.
 
 Applies a named power profile to the cards while serving and restores them on stop.
 
+Limits: A profile is read from `<work-root>/power-profiles.yaml`. On a 7900 XTX a voltage offset needs a clock maximum. The RX 6900 XT lists no voltage offset range and takes clock and cap settings only; its offset is left alone and must read zero (in the source, not yet in bundle 2130.9.0).
+
 Keys: `x-bigcherry.power`. Works with **bc-serve**.
 
 | Model | Set in a shipped layout | Status |
 |---|---|---|
 | glimmer | yes | no recorded test yet |
-| nemochonk | yes | no recorded test yet |
 
 ```yaml
 x-bigcherry:
@@ -338,7 +345,7 @@ Keys: `num-speculative-tokens`, `draft-window`, `draft-short-from`, `draft-verif
 
 ```yaml
 models:
-  nemochonk: {num-speculative-tokens: 3, draft-window: adaptive, draft-verify: block}
+  glimmer: {num-speculative-tokens: 7, draft-short-from: 2, draft-verify: block}
 ```
 
 ## Drafting with the model's own draft head
@@ -367,6 +374,15 @@ On by itself; there is no key.
 Drafts further when the guesses are good and less when they are not.
 
 Keys: `draft-depth`, `draft-depth-load`, `draft-depth-min`, `draft-depth-max`, `draft-depth-stop`. Works with bc-serve or plain radiance.
+
+| Model | Set in a shipped layout | Status |
+|---|---|---|
+| flashnext | yes | no recorded test yet |
+
+```yaml
+models:
+  flashnext: {draft-depth: adaptive, draft-depth-load: 'on'}
+```
 
 ## Drafting from the text already written
 

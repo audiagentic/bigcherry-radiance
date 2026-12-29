@@ -6594,7 +6594,8 @@ static void run_transfer(const TransferCase& tc) {
         CHECK_OK(x.back()->issue_restore(partial, compute.back(), &ok));
         CHECK((ok == std::vector<char>{1, 0, 0}));
         TierExec leader;
-        CHECK_OK(leader.configure(&reg, &fx.back()->kv, &t, cg, 3, 64, 64, true, 0, 0, nullptr, world - 1));
+        CHECK_EQ(leader.configure(&reg, &fx.back()->kv, &t, cg, 3, 64, 64, true, 0, 0, nullptr, world - 1),
+                 RAD_OK);   /* BC: the leader keeps no cache */
     }
 
     /* Skew the groups' block ids: they allocate in step, so an index row read for the wrong group
@@ -6674,7 +6675,6 @@ static void run_transfer(const TransferCase& tc) {
         int64_t wanted = 0, all_checked = 0;
         for (const TierJob& j : up) wanted += j.host_slot % tc.verify_every == 0;
         for (int r = 0; r < world; ++r) {
-            /* A rank with no cache of its own has no window to check. */
             CHECK_EQ(x[(size_t)r]->stats().verify_checked, x[(size_t)r]->entry_bytes() ? wanted : 0);
             all_checked += x[(size_t)r]->stats().verify_checked;
         }
@@ -6741,19 +6741,6 @@ TEST(host_prefix_reuse_survives_a_follower_with_only_zero_groups) {
     }
 }
 
-/* NemoChonk's layout: rank 0 leads (it owns the ids and reports) and only the last rank holds KV. */
-TEST(host_prefix_reuse_survives_a_leader_with_only_zero_groups) {
-    for (int world : {2, 3}) {
-        TransferCase tc;
-        tc.world = world;
-        tc.empty_leader = true;
-        tc.verify = true;
-        run_transfer(tc);
-        tc.fragment = true;
-        run_transfer(tc);
-    }
-}
-
 TEST(a_conversation_restored_from_host_is_byte_identical_in_new_blocks) {
     run_transfer({ 1, /*fragment=*/false });
     run_transfer({ 1, /*fragment=*/true });
@@ -6803,38 +6790,6 @@ TEST(a_replicated_group_beside_a_zero_rank_keeps_the_windows_apart) {
 /* RADIANCE_DEBUG_TIER_VERIFY: a follower hashes the replicated bytes it would have written and
  * the leader compares them with its window. Alike, nothing is reported (seven followers at eight
  * ranks); differing, every entry, which the two-rank arm logs twenty times. */
-/* BC_RSC61: where the copies go, and the same bytes there and back on the step's stream. */
-TEST(kv_tiers_copy_on_the_step_stream_only_beside_an_open_prefetch) {
-    const std::vector<std::pair<bool, bool>> one{{true, true}};
-    CHECK(TierExec::on_step_stream(true, false, one));
-    CHECK(!TierExec::on_step_stream(false, false, one));                         /* no tiers */
-    CHECK(!TierExec::on_step_stream(true, true, one));                           /* a handoff */
-    CHECK(!TierExec::on_step_stream(true, false, {{true, false}}));              /* no prefetch */
-    CHECK(!TierExec::on_step_stream(true, false, {{false, true}}));              /* the mover kept its stream */
-    CHECK(!TierExec::on_step_stream(true, false, {{true, false}, {true, false}}));   /* tensor parallel */
-}
-TEST(kv_tiers_copy_one_batch_beside_a_step_only_on_its_stream) {
-    CHECK_EQ(TierExec::beside_batch(64, 16, true), 16);
-    CHECK_EQ(TierExec::beside_batch(8, 16, true), 8);
-    CHECK_EQ(TierExec::beside_batch(64, 16, false), 64);
-}
-TEST(kv_tiers_on_the_step_stream_move_the_same_bytes) {
-    for (const bool fragment : {false, true})
-        for (const bool verify : {false, true}) {
-            TransferCase tc;
-            tc.on_step = true;
-            tc.fragment = fragment;
-            tc.verify = verify;
-            run_transfer(tc);
-        }
-    TransferCase tc;
-    tc.on_step = true;
-    tc.mixed = true;
-    tc.verify = true;
-    tc.corrupt_rank = 0;
-    run_transfer(tc);
-}
-#include "tests/tier_verify_mem_test.inc"
 TEST(tier_verify_catches_a_follower_whose_replicated_group_differs) {
     run_transfer({ 2, /*fragment=*/false, false, /*replicated=*/true, /*alike=*/true, /*verify=*/true });
     run_transfer({ 8, /*fragment=*/true, false, /*replicated=*/true, /*alike=*/true, /*verify=*/true });
@@ -9884,8 +9839,6 @@ TEST(sweep_dead_leaves_a_shared_prefix_and_a_live_sequence_alone) {
     CHECK_EQ(y.f.pc.size(), 19ll);
 }
 
-#include "tests/snapshot_mem_test.inc"
-
 /* Intact hybrid conversations whose deepest snapshot sits below the tip have unusable
  * post-checkpoint tail blocks (admit_one clamps reuse to n_linear_tokens): reclaim unshared tail
  * blocks in the linear pass and cut each row to its snapshot so subsequent sweeps skip in O(1),
@@ -9951,7 +9904,6 @@ TEST(sweep_dead_catches_interior_block_eviction) {
     CHECK_EQ(x.f.pc.sweep_dead(), 0);
 }
 
-#include "tests/prefix_closure_mem_test.inc"
 /* Intact tail reclamation respects shared prefixes (owners > 1), live sequences, held waiting
  * requests, and in-flight host-to-device promotions. */
 TEST(sweep_dead_intact_tail_respects_shared_live_held_and_promoting_blocks) {
@@ -12222,3 +12174,8 @@ TEST(parcel_slices_into_replicated_kv_heads_by_head_span) {
     CHECK(!pre.can_slice_to(end_to_end, &why));
     CHECK(why.find("whole-layer bytes differ") != std::string::npos);
 }
+#include "tests/tier_verify_mem_test.inc"
+#include "tests/prefix_closure_mem_test.inc"
+#include "tests/snapshot_mem_test.inc"
+#include "bc_rad0132_mem_test.inc"
+#include "bc_rad0143_mem_test.inc"

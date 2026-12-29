@@ -565,7 +565,7 @@ public:
         std::vector<Row> rows;
     };
     int prepare_save(const std::string& identity, HostArena* ck_store, SaveSnapshot* out,
-                     const std::unordered_set<int32_t>* skip_ck_slots = nullptr) const;
+                     const std::unordered_set<int32_t>* skip_ck_slots = nullptr, bool shutdown = false) const;
     static int write_save(const std::string& path, const SaveSnapshot& snap, FileStats* out);
     void finish_save(SaveSnapshot* snap, HostArena* ck_store) const;
     int save(const std::string& path, const std::string& identity, const HostArena* ck_store,

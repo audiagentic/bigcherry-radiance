@@ -3,6 +3,7 @@
  * their own files (engine_priv.h).
  */
 #include "engine_priv.h"
+#include "save_view.h"
 #include "place/expert_memory.h"
 #include "gen/driver.h"
 #include "gen/audio_driver.h"
@@ -4012,6 +4013,7 @@ bool Engine::flush_copies() {
         const std::vector<char> ok(P.copy.size(), good ? 1 : 0);
         lead.tiers.note_copy((int64_t)(rad_mono_ns() - P.issued_ns), (int64_t)P.copy.size());
         if (report_tier_jobs(P.copy, ok, rad_mono_ns()) < 0) return false;
+        if (P.saving && good) bc::kv_cache::copy_progress(cfg_.save_progress, P.copy.size());
         P.copy.clear();
         landed = landed || good;
     }
@@ -4086,27 +4088,18 @@ void Engine::prefix_file_load() {
 /* After the step loop and every rank thread have stopped: what is still waiting for a host copy
  * is copied first, so the last turns served are in the file too. */
 void Engine::prefix_file_save() {
-    if (cfg_.prefix_cache_save.empty() || ranks_.empty()) return;
+    if (cfg_.prefix_cache_save.empty()) return;
+    bc::kv_cache::ShutdownResult shutdown_result{cfg_.save_progress};
+    if (ranks_.empty()) return;
     const std::string id = prefix_file_identity();
     if (id.empty()) return;
     std::lock_guard<std::mutex> save_lk(prefix_save_mu_);
     const uint64_t t0 = rad_mono_ns();
     if (rad_dev_set(ranks_[0]->device) < 0) return;
     const auto lk = sched_.hold();
-    /* flush_copies lands at most 64 batches a call. */
-    while (((pump_ && !pump_->copy.empty()) || ranks_[0]->tiers.writeback_waiting()) &&
-           flush_copies()) {}
-    /* BC_RSC38_SAVE_VRAM: an exclusive method copies an entry only as it nears the end of VRAM, so the last
-     * conversation may have no host copy, and only host copies are written. */
-    if (pump_) {
-        pump_->saving = true;
-        while (flush_copies()) {}
-        pump_->saving = false;
-    }
-    PrefixCache::FileStats st;
-    const int rc = ranks_[0]->prefix.save(cfg_.prefix_cache_save, id, ck_store_.mem_arena(), &st);
+#include "engine/save_shutdown.inc"
     if (rc == RAD_OK)
-        note_prefix_file("saved", cfg_.prefix_cache_save, st, ranks_[0]->prefix.block_size(), t0);
+        note_prefix_file("saved", file.path, st, ranks_[0]->prefix.block_size(), t0);
     else if (rc == RAD_E_UNSUPPORTED)
         RAD_WARN("prefix cache: --prefix-cache-save without a host tier (--prefix-cache-mib) "
                  "saves nothing");
@@ -4121,7 +4114,7 @@ int Engine::save_prefix_cache(const std::string& path, PrefixSaveStats* out, std
         if (why) *why = "client-supplied path is not permitted; configure --prefix-cache-save";
         return RAD_E_INVAL;
     }
-    const std::string& target = cfg_.prefix_cache_save;
+    std::string target = cfg_.prefix_cache_save;
     if (target.empty()) {
         if (why) *why = "--prefix-cache-save is not configured";
         return RAD_E_INVAL;
@@ -4177,7 +4170,9 @@ int Engine::save_prefix_cache(const std::string& path, PrefixSaveStats* out, std
                 eng->ranks_[0]->prefix.finish_save(snap, eng->ck_store_.mem_arena());
             }
         } unpin{ this, &snap };
-        rc = PrefixCache::write_save(target, snap, &st);
+        bc::kv_cache::SaveFile file(cfg_, snap, snap.ents.size(), false);
+        rc = file.write(&st);
+        if (rc == RAD_OK) target = file.path;
     }
     if (rc == RAD_E_UNSUPPORTED) {
         if (why) *why = "prefix cache save requires a host tier (--prefix-cache-mib)";

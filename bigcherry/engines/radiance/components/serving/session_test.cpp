@@ -484,6 +484,26 @@ void typed_diagnostics_reach_the_engine_at_exec() {
     assert(exit_code(owner) == 0);
 }
 
+// ENG23: the stamp settings reach the serving engine only when asked for; the inherited ones stay stripped.
+void dispatch_stamps_reach_the_engine() {
+    for (const uint32_t every : {0u, 32u}) {
+        Case c("stamps-" + std::to_string(every));
+        c.behaviour["env_dump"] = (c.run / "engine.env").string();
+        c.session.dispatch_stamps = every;
+        ::setenv("RADIANCE_AQL_STAMP", "7", 1);
+        const pid_t owner = c.owner();
+        c.wait_state({"running"});
+        const std::string env = text(c.run / "engine.env");
+        assert(env.find("RADIANCE_AQL_STAMP=7\n") == std::string::npos);
+        assert((env.find("\nRADIANCE_AQL_STAMP=32\n") != std::string::npos) == (every == 32));
+        assert((env.find("dispatch-stamps.csv") != std::string::npos) == (every == 32));
+        ::unsetenv("RADIANCE_AQL_STAMP");
+        const auto stopped = ss::control(c.run, "stop", 10s);
+        assert(stopped && stopped->value("ok", false));
+        assert(exit_code(owner) == 0);
+    }
+}
+
 // RSC38: a model's RAM cache kept over a stop. The owner hands the engine one file, removes one the engine did not
 // take, gives kept files up oldest first before it refuses a start, and hands over nothing it could not stand behind.
 void kept_ram_cache() {
@@ -650,49 +670,44 @@ void serve_command_keeps_the_cache() {
     assert(text(c.run / "kept-path") == (dir / "qwen27b-tp3-long-q8.kv").string());
 }
 
-// RSC66: a kept file on disk can take longer to write than the stop grace (1 s here). It is saved while the engine
-// serves, and the shutdown gets that long on top; an engine that cannot save is stopped as before.
-void kept_cache_saved_before_stop() {
-    struct Run { bool asked, shutdown_done; std::string saved; fs::path file; };
-    const auto run = [](const std::string& name, const Json& behaviour, bool disk, bool resumable = false) {
+// Both phases take longer than the one-second grace. Each batch or write makes progress.
+void kept_cache_shutdown() {
+    const auto run = [](const std::string& name, bool disk, bool stall, bool failed = false) {
         Case c(name);
         c.extra_decisions = {{"memory.host_kv_mib", 64}};
-        c.behaviour = behaviour;
-        c.behaviour["stop_marker"] = (c.run / "shutdown-done").string();
-        const fs::path dir = c.run / "kept";
-        if (disk) c.session.keep_cache_disk_file = dir / "mine.kv";
-        else c.session.keep_cache_file = dir / "mine.kv";
+        c.behaviour = {{"save_ms", 1500}, {"stop_ms", 1800}, {"save_never", stall}, {"save_failed", failed}};
+        const fs::path file = c.run / "kept" / "mine.kv";
+        if (disk) c.session.keep_cache_disk_file = file;
+        else c.session.keep_cache_file = file;
         c.prepare();
-        c.prepared.resumable_checkpoints = resumable;
         const pid_t owner = c.owner();
         c.wait_state({"running"});
-        assert(ss::control(c.run, "stop", 20s)->value("ok", false));
+        const auto reply = ss::control(c.run, "stop", 20s);
+        assert(reply && reply->value("ok", false));
         assert(exit_code(owner) == 0);
-        bool asked = false;
         const Json record = c.record();
-        for (const auto& e : record.at("events")) asked = asked || e.at("kind") == "saving_cache";
-        assert(!ss::saving_cache(record));   // over: `stop` waits no longer
-        return Run{asked, fs::exists(c.run / "shutdown-done"),
-                   fs::exists(dir / "mine.kv") ? text(dir / "mine.kv") : std::string(), dir / "mine.kv"};
+        assert(!ss::saving_cache(record));
+        assert(reply->at("cache_save").get<std::string>().starts_with(stall || failed ? "failed" : "saved"));
+        if (failed) assert(reply->at("cache_save") == "failed kept=0 held=8 bytes=0 budget=12 limit=folder");
+        int count = 0;
+        for (const auto& e : record.at("events"))
+            if (e.at("kind") == (stall || failed ? "cache_save_failed" : "cache_saved")) ++count;
+        assert(count == 1);
+        assert(!fs::exists(file.string() + ".tmp"));
+        assert(text(file) == (stall || failed ? "prior" : "saved"));
+        return file;
     };
-    const Run slow = run("save-slow", {{"save_ms", 1500}, {"stop_ms", 1800}}, true);
-    assert(slow.asked && slow.shutdown_done && slow.saved == "saved");
-    const Run never = run("save-never", {{"save_never", true}}, true);
-    assert(never.asked && never.saved.empty());
-    const Run ram = run("save-ram", {{"save_ms", 100}}, false);
-    assert(!ram.asked && ram.saved.empty());
-    const Run kept = run("ram-resume", {{"save_ms", 1500}, {"stop_ms", 1800}}, false, true);
-    assert(kept.asked && kept.shutdown_done && kept.saved == "saved");
-    const Run stalled = run("ram-stalled", {{"save_never", true}}, false, true);
-    assert(stalled.asked && stalled.saved.empty());
+    run("save-slow", true, false);
+    run("ram-no-space", false, false, true);
+    run("ram-stalled", false, true);
+    const auto kept = run("ram-resume", false, false);
 
     // Another owner starts after the switch and reads the first owner's saved file.
     Case next("ram-return");
     next.extra_decisions = {{"memory.host_kv_mib", 64}};
     next.behaviour["load_dump"] = (next.run / "loaded").string();
-    next.session.keep_cache_file = kept.file;
+    next.session.keep_cache_file = kept;
     next.prepare();
-    next.prepared.resumable_checkpoints = true;
     const auto pid = next.owner();
     next.wait_state({"running"});
     assert(text(next.run / "loaded") == "saved");
@@ -3627,7 +3642,7 @@ int test_main(int argc, char** argv) {
     // all. Every test is in exactly one group.
     static const std::vector<std::vector<void (*)()>> groups = {
         {real_session_power_returned_errors, manifest_writer_before_durable_admission, native_config_inspector_before_admission, callback_exception_matrix, power_hook_returned_status_errors, stop_while_waiting_for_health, stop_during_plan, unwritable_record_still_stops},
-        {expert_ownership_remeasured_once, typed_diagnostics_reach_the_engine_at_exec, native_only_planning_refusals, stored_plan_follows_the_stated_options, limited_pool_is_fixed_across_measurements, zero_pool_that_does_not_hold_falls_back, automatic_host_kv_never_causes_a_second_measurement, an_omitted_context_length_is_measured_once_and_sealed, stop_waits_for_the_engines_cards, stop_waits_for_a_failed_measuring_engines_cards, power_apply_reaches_the_admitted_plan, native_profile_ops_reaches_the_start, host_kv_auto_sizes_the_admitted_tier, unstated_host_kv_takes_the_larger_of_the_default_and_auto, resumable_checkpoint_store_reaches_the_engine, engine_first_remeasure_is_derived_and_falls_back, predicted_host_pool_saves_a_round, premeasurement_manifest_hook_integration, serve_status_stop, kept_cache_saved_before_stop, kept_ram_cache, serve_command_keeps_the_cache, helpers_order_and_killed, refused_request_is_named, calibration_ingest_never_fails_serving, helper_power_hook_boundary, canary_fails, engine_ignores_sigint, unknown_command_and_no_owner, no_record_no_session},
+        {expert_ownership_remeasured_once, typed_diagnostics_reach_the_engine_at_exec, native_only_planning_refusals, stored_plan_follows_the_stated_options, limited_pool_is_fixed_across_measurements, zero_pool_that_does_not_hold_falls_back, automatic_host_kv_never_causes_a_second_measurement, an_omitted_context_length_is_measured_once_and_sealed, stop_waits_for_the_engines_cards, stop_waits_for_a_failed_measuring_engines_cards, power_apply_reaches_the_admitted_plan, native_profile_ops_reaches_the_start, dispatch_stamps_reach_the_engine, host_kv_auto_sizes_the_admitted_tier, unstated_host_kv_takes_the_larger_of_the_default_and_auto, resumable_checkpoint_store_reaches_the_engine, engine_first_remeasure_is_derived_and_falls_back, predicted_host_pool_saves_a_round, premeasurement_manifest_hook_integration, serve_status_stop, kept_cache_shutdown, kept_ram_cache, serve_command_keeps_the_cache, helpers_order_and_killed, refused_request_is_named, calibration_ingest_never_fails_serving, helper_power_hook_boundary, canary_fails, engine_ignores_sigint, unknown_command_and_no_owner, no_record_no_session},
         {injected_owner_plan_exception, feature_state_start_status_and_warning, feature_state_invalid_manifest_prevents_child, helper_failure_unwinds, helper_shared_segment_gate, long_run_dir, shared_run_dir_and_stale_socket, engine_refuses_the_stored_plan, a_refused_stored_measurement_is_measured_in_the_same_start, a_stop_between_the_two_attempts_prevents_the_second, shrunken_host_memory_is_planned_again_in_the_same_start, a_short_time_limit_is_raised_to_its_phases, engine_never_healthy, plan_refused},
         {recorder_parallel_endpoint_pulls_then_final_owner_snapshot,
          recorder_capture_contract_rejects_ambiguous_json, recorder_sigint_timeout_keeps_end_capture,

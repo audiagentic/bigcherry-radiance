@@ -910,40 +910,28 @@ void report_shadow(uint32_t rank, RankState& s) {
 /* R3_MOE_WORKER_HISTOGRAM=<path>: this rank's route counts, uint32[kMaxLayers][Header::expert_count], written at shutdown
  * to <path>.rank<r>. A helper given it as R3_MOE_WORKER_HEAT owns the coldest experts first. With R3_MOE_WORKER_HISTOGRAM_PERIOD_S
  * the same cumulative file is also rewritten while the engine runs (RHP02): a reader differences two snapshots to get the routes in
- * between. The file is replaced by rename, so a reader never sees a half-written one. `final`: the engine is shutting down
- * (sync first, report the file). */
-void write_heat(HookState& g, uint32_t rank, RankState& s, bool final) {
+ * between. The file is replaced by rename, so a reader never sees a half-written one. At shutdown,
+ * sync first and report the file. */
+void write_final_heat(HookState& g, uint32_t rank, RankState& s) {
     const auto settings = bc_engine_settings_snapshot();
     const char* path = settings.histogram_file;
     if (!path || !*path || !s.heat_host) return;
-    /* The counts live in pinned host memory (RHP02): a snapshot is a CPU copy, with no HIP stream or queue of its own. */
-    if (final) (void)hip_ok(hipDeviceSynchronize(), "sync before route histogram");
-    std::vector<uint32_t> heat((size_t)kMaxLayers * g.hdr->expert_count);
-    for (size_t i = 0; i < heat.size(); ++i) heat[i] = __atomic_load_n(&s.heat_host[i], __ATOMIC_RELAXED);
-    // The engine launcher provides a fresh nonce only to its serving child.
-    // Legacy standalone launches still publish the unchanged raw file.
-    const char* nonce = settings.heat_launch_nonce;
-    const bool ok = r3::heat_publication::publish(path, rank, g.hdr->expert_count, heat,
-                                                  nonce ? std::string_view(nonce) : std::string_view{});
-    if (final)
-        std::fprintf(stderr, "libr3: R3_MOE_WORKER route histogram %s.rank%u (%zu counts)%s\\n", path, rank,
-                     heat.size(), ok ? "" : " NOT written");
+    (void)hip_ok(hipDeviceSynchronize(), "sync before route histogram");
+    const auto snapshot = r3::heat_publication::capture(path, settings.heat_launch_nonce, rank,
+                                                        g.hdr->expert_count, s.heat_host);
+    const bool ok = r3::heat_publication::write_snapshot(snapshot);
+    std::fprintf(stderr, "libr3: R3_MOE_WORKER route histogram %s.rank%u (%zu counts)%s\n", path, rank,
+                 snapshot.counts.size(), ok ? "" : " NOT written");
 }
 
-/* The live snapshot thread: every R3_MOE_WORKER_HISTOGRAM_PERIOD_S seconds, each ready rank's histogram. It takes g.mu per snapshot, so
- * it never reads a rank that release_resources is tearing down (cb_close stops and joins it first, without holding g.mu). */
 void snapshot_loop(HookState& g, double period_s) {
     auto next = std::chrono::steady_clock::now() + std::chrono::duration<double>(period_s);
     while (!g.snapshot_stop.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         if (std::chrono::steady_clock::now() < next) continue;
         next += std::chrono::duration<double>(period_s);
-        std::lock_guard<std::mutex> lock(g.mu);
-        for (uint32_t r = 0; r < g.rank.size(); ++r) {
-            RankState& s = g.rank[r];
-            if (!s.ready || !s.heat_host) continue;
-            write_heat(g, r, s, false);
-        }
+        r3::heat_publication::publish_ready(g, bc_engine_settings_snapshot,
+                                            r3::heat_publication::write_snapshot);
     }
 }
 
@@ -976,7 +964,7 @@ void release_resources(HookState& g) {
         if (s.device >= 0) (void)hipSetDevice(s.device);
         if (s.ready) {
             report_shadow(r, s);
-            write_heat(g, r, s, true);
+            write_final_heat(g, r, s);
         }
         release_rank(s, g.completion[r]);
     }

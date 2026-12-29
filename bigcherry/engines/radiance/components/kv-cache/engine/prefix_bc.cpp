@@ -634,19 +634,41 @@ struct PrefixCache::HostLeaves final : bc::kv_cache::Candidates {
     }
 };
 
-void PrefixCache::plan_save_copies(int64_t max_entries, std::vector<TierJob>* out) {
-    if (!tiers_ || !tiers_->exclusive() || !tiers_->host_on() || !demotable_ || max_entries <= 0) return;
-    /* Every entry the file could hold, the one to save first at the front. */
-    std::vector<std::pair<bc::kv_cache::EntryValue, BlockHash>> all;
-    for (const auto& [h, e] : map_)
-        if (tiers_->has_copy(h) || tiers_->front_waiting(h, nullptr) || tiers_->host_only(h)) all.emplace_back(value_of(e), h);
-    const bc::kv_cache::CacheMethod& m = method();
-    std::sort(all.begin(), all.end(), [&m](const auto& a, const auto& b) { return m.saved_before(a.first, b.first); });
-    const size_t room = std::min(all.size(), (size_t)tiers_->host_capacity());
-    /* What has no place gives up its host copy, from the end: VRAM is not saved either way. */
+void PrefixCache::rank_save_rows(SaveSnapshot& snap) const {
+    const auto& method = tiers_->method();
+    std::unordered_map<uint64_t, bc::kv_cache::EntryValue> rank;
+    for (const auto& row : snap.rows) {
+        auto& best = rank[row.id];
+        // A shared prompt can have been touched by a newer conversation.
+        for (auto key = row.chain.rbegin(); key != row.chain.rend(); ++key) {
+            const auto it = map_.find(*key);
+            if (it == map_.end()) continue;
+            best = value_of(it->second);
+            break;
+        }
+    }
+    std::sort(snap.rows.begin(), snap.rows.end(), [&](const auto& a, const auto& b) {
+        const auto& x = rank.at(a.id);
+        const auto& y = rank.at(b.id);
+        if (method.saved_before(x, y)) return true;
+        if (method.saved_before(y, x)) return false;
+        return a.last_age_ns < b.last_age_ns;
+    });
+}
+
+void PrefixCache::begin_save_copies(const SaveSnapshot& view) {
+    save_pending_.clear();
+    std::unordered_set<BlockHash, BlockHashHash> keep;
+    for (const auto& e : view.ents) {
+        keep.insert(e.key);
+        if (!e.data) save_pending_.push_back(e.key);
+    }
+    std::reverse(save_pending_.begin(), save_pending_.end());
+    std::vector<BlockHash> drop;
+    for (const auto& [key, e] : map_)
+        if (!keep.count(key) && (tiers_->host_only(key) || tiers_->has_copy(key))) drop.push_back(key);
     bool released = false;
-    for (size_t i = all.size(); i-- > room;) {
-        const BlockHash& h = all[i].second;
+    for (const auto& h : drop) {
         if (!map_.count(h)) continue;
         if (tiers_->host_only(h)) { tiers_->note_host_drop(); (void)discard(h, nullptr); }
         else if (tiers_->release_replica(h)) { surplus_leave(map_.find(h)->second); released = true; }
@@ -665,11 +687,29 @@ void PrefixCache::plan_save_copies(int64_t max_entries, std::vector<TierJob>* ou
         }
         (void)clean_front();
     }
+}
+
+void PrefixCache::plan_save_copies(int64_t max_entries, std::vector<TierJob>* out) {
+    const int64_t n = std::min(max_entries, tiers_->free_slots());
     std::vector<BlockHash> take;
-    for (size_t i = 0; i < room && (int64_t)take.size() < max_entries; ++i)
-        if (map_.count(all[i].second) && tiers_->front_waiting(all[i].second, nullptr)) take.push_back(all[i].second);
-    if ((int64_t)take.size() > tiers_->free_slots()) take.resize((size_t)tiers_->free_slots());
+    while (!save_pending_.empty() && (int64_t)take.size() < n) {
+        const auto h = save_pending_.back();
+        save_pending_.pop_back();
+        if (tiers_->front_waiting(h, nullptr)) take.push_back(h);
+    }
     if (!take.empty()) tiers_->start_copies(take, out);
+}
+
+bool PrefixCache::bind_save_copies(SaveSnapshot& view) const {
+    std::lock_guard lock(tiers_->mu_);
+    bool complete = true;
+    for (auto& e : view.ents) {
+        auto r = tiers_->recs_.find(e.key);
+        e.host_slot = r == tiers_->recs_.end() || r->second.pending || r->second.doomed ? -1 : r->second.host_slot;
+        e.data = e.host_slot < 0 ? nullptr : tiers_->arena_.at(e.host_slot);
+        if (!e.data) complete = false;
+    }
+    return complete;
 }
 
 void PrefixCache::plan_writeback(int64_t max_entries, std::vector<TierJob>* out, bool beside_decode_only) {

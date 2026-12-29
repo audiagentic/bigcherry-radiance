@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
         using bc::serving::EngineAdmission;
         // A member added to EngineAdmission changes this size: extend the wire (engine_admission_to_json/from_json) and
         // this test's expectations before updating it.
-        static_assert(sizeof(EngineAdmission) == 560, "EngineAdmission changed: extend the wire and this test");
+        static_assert(sizeof(EngineAdmission) == 664, "EngineAdmission changed: extend the wire and this test");
         const auto serving = bc::serving::engine_admission_from_manifest(measured, false);
         check(serving.ok() && serving.value().expected && !serving.value().measuring && !serving.value().bdfs.empty(),
               "no serving admission from a measured manifest");
@@ -223,10 +223,21 @@ int main(int argc, char** argv) {
         {
             EngineAdmission kept = serving.value();
             kept.prefix_cache_save = "/dev/shm/kept/a.kv";
-            const auto read = bc::serving::engine_admission_from_json(bc::serving::engine_admission_to_json(kept));
-            check(read.ok() && read.value().prefix_cache_save == kept.prefix_cache_save, "the kept cache file was lost");
-            kept.prefix_cache_save = "relative.kv";
-            check(!bc::serving::engine_admission_from_json(bc::serving::engine_admission_to_json(kept)).ok(), "a relative kept file was admitted");
+            kept.save_shm_reserve = 123456;
+            kept.save_ram = "/dev/shm/kept/a.kv";
+            kept.save_disk = "/var/cache/kept/a.kv";
+            kept.save_progress = "/run/kept/a.progress";
+            const auto wire = bc::serving::engine_admission_to_json(kept);
+            const auto read = bc::serving::engine_admission_from_json(wire);
+            check(read.ok() && read.value().prefix_cache_save == kept.prefix_cache_save &&
+                  read.value().save_shm_reserve == kept.save_shm_reserve &&
+                  read.value().save_ram == kept.save_ram && read.value().save_disk == kept.save_disk &&
+                  read.value().save_progress == kept.save_progress, "a kept cache path was lost");
+            for (const char* key : {"prefix_cache_save", "save_ram", "save_disk", "save_progress"}) {
+                auto bad = wire;
+                bad["host"][key] = "relative.kv";
+                check(!bc::serving::engine_admission_from_json(bad).ok(), "a relative cache path was admitted");
+            }
         }
         {
             EngineAdmission moved = serving.value();

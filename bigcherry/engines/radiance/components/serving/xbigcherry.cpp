@@ -11,7 +11,7 @@ namespace bc::serving {
 namespace {
 
 using Json = nlohmann::json;
-enum class Kind { seconds, text, integer, host_kv_setting, system_reserve, boolean, integers, scalar };
+enum class Kind { seconds, text, integer, host_kv_setting, system_reserve, boolean, integers, lanes, scalar };
 
 [[noreturn]] void refuse(const std::string& path, const std::string& what) {
     throw std::invalid_argument("x-bigcherry: " + path + " " + what);
@@ -28,7 +28,7 @@ const std::map<std::string, std::map<std::string, Kind>>& sections() {
                     {"helper-budgets-mib", Kind::integers}}},
         {"handoff", {{"heat", Kind::text}, {"heat-form", Kind::text}, {"histogram", Kind::text}, {"histogram-period-s", Kind::integer},
                      {"moe-down-tile", Kind::boolean}, {"skip-owned", Kind::boolean},
-                     {"small-rows", Kind::integer}, {"small-lanes", Kind::integers},
+                     {"small-rows", Kind::integer}, {"small-lanes", Kind::lanes},
                      {"max-rows", Kind::integer}, {"placement", Kind::text}, {"shm", Kind::text},
                      {"prequeue", Kind::text}, {"live-moves", Kind::text}, {"learned-placement", Kind::text}}},
         {"helper", {{"combine", Kind::boolean}, {"combine-min-rows", Kind::integer},
@@ -92,6 +92,9 @@ Json section(const Json& source, const std::string& key) {
             case Kind::boolean:
                 if (!value.is_boolean()) refuse(at, "must be true or false (quote nothing, coerce nothing)");
                 break;
+            case Kind::lanes:
+                if (value == "auto") break;
+                [[fallthrough]];
             case Kind::integers:
                 if (!value.is_array() || value.empty()) refuse(at, "must be a nonempty list of integers");
                 for (std::size_t i = 0; i < value.size(); ++i) whole(value[i], at + "[" + std::to_string(i) + "]", 0);

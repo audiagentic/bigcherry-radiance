@@ -14,17 +14,6 @@
 #include <unistd.h>
 
 namespace bc::serving::keep {
-// Call after admission and eviction. Sample room again before a disk-to-RAM copy.
-Tier select(Space ram, Space disk, uint64_t available, uint64_t demand, uint64_t save) {
-    if (!save || available < demand) return Tier::none;
-    const uint64_t spare = available - demand;
-    if (ram.enabled && refuse_save(save, ram.own, available, demand, ram.free).empty() &&
-        disk.own <= std::min(spare, ram.free)) return Tier::ram;
-    // The next save must fit once (a loaded file is gone by then). A file moved out of RAM keeps one file's worth free.
-    // `save` is the cache's capacity, far above what a file usually holds.
-    if (disk.enabled && ram.own <= disk.free / 2 && disk.fits(save)) return Tier::disk;
-    return Tier::none;
-}
 
 struct stat check_dir(int fd) {
     struct stat st{};
@@ -176,13 +165,6 @@ struct Folder {
     Folder& operator=(const Folder&) = delete;
     ~Folder() { if (fd >= 0) close(fd); }
 
-    Space space(const std::string& name) const {
-        if (fd < 0) return {};
-        struct stat st{};
-        if (regular(fd, name) && fstatat(fd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW))
-            throw std::runtime_error("cannot size cache entry");
-        return {true, available_bytes(fd), static_cast<uint64_t>(st.st_size)};
-    }
 };
 
 void move_or_drop(int ram, int disk, const std::string& name, Tier tier) {
@@ -221,14 +203,14 @@ void spill(const fs::path& file, const fs::path& disk_dir) {
     move_or_drop(r.fd, d.fd, file.filename().string(), Tier::disk);
 }
 
-fs::path place(const fs::path& ram, const fs::path& disk, uint64_t free, uint64_t demand, uint64_t bytes) {
+fs::path load_path(const fs::path& ram, const fs::path& disk) {
     Folder r(ram.parent_path()), d(disk.parent_path());
     check_dirs(r.fd, d.fd);
     const auto name = (ram.empty() ? disk : ram).filename().string();
     if (r.fd >= 0 && d.fd >= 0 && regular(r.fd, name) && regular(d.fd, name))
         move_or_drop(r.fd, d.fd, name, Tier::none);
-    const auto tier = select(r.space(name), d.space(name), free, demand, bytes);
-    move_or_drop(r.fd, d.fd, name, tier);
-    return tier == Tier::ram ? ram : tier == Tier::disk ? disk : fs::path{};
+    if (r.fd >= 0 && regular(r.fd, name)) return ram;
+    if (d.fd >= 0 && regular(d.fd, name)) return disk;
+    return ram.empty() ? disk : ram;
 }
 }  // namespace bc::serving::keep

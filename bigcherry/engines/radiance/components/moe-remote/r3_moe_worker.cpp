@@ -305,6 +305,19 @@ int main(int argc, char** argv) {
     } else if (!select_owned(model, gpu.get(), budgets, helper_index, helper_count, &owned)) {
         return 1;
     }
+#if R3MOE_NATIVE_PREQUEUE
+    // Who pre-queues, decided once: the room report counts the tables of exactly the helpers that will allocate them.
+    const bool prequeue_format = gpu && (gpu->weight_format() == MOE_FMT_IQ8R || gpu->weight_format() == MOE_FMT_IQR ||
+                                         gpu->weight_format() == MOE_FMT_W4NL64);
+    const bool prequeue_qualifies = cfg.power_save && !cfg.policy.enabled && !cfg.force_enabled;
+    if (!compare && !g_replay && cfg.prequeue_auto && prequeue_format && prequeue_qualifies) {
+        const auto served = served_lanes(helper_count, helper_index, engine_ranks, lane_classes.count);
+        uint32_t small = 0;
+        for (uint32_t lane = 0; lane < served.size(); ++lane)
+            small += served[lane] && lane_is_small(lane, uint32_t(served.size() / kClasses));
+        gpu->expect_prequeue(small);
+    }
+#endif
     if (gpu && !gpu->allocate(owned.expert, budgets[helper_index], g_replay != nullptr)) {
         std::fprintf(stderr, "r3_moe_worker: failed to prepare expert arena/pool for %zu selected experts\n",
                      owned.expert.size());
@@ -541,8 +554,6 @@ int main(int argc, char** argv) {
     // it, with epoch cycling but not yet the placement policy or forced moves (RHP11): runtime/prequeue = auto takes the
     // prequeue where the helper qualifies and the stock path otherwise; off never takes it. Only small lanes are
     // pre-queued, so several helpers and the large-lane combine do not enter into it.
-    const bool prequeue_format = gpu && (gpu->weight_format() == MOE_FMT_IQ8R || gpu->weight_format() == MOE_FMT_IQR ||
-                                         gpu->weight_format() == MOE_FMT_W4NL64);
     if (gpu && cfg.prequeue_auto && !prequeue_format) {
         reason = "format";
         std::fprintf(stderr, "r3_moe_worker: native prequeue not used (expert format %u has no prequeue); stock path\n",
@@ -550,8 +561,7 @@ int main(int argc, char** argv) {
     }
     if (gpu && !cfg.prequeue_auto) std::fprintf(stderr, "r3_moe_worker: native prequeue off (runtime/prequeue)\n");
     if (prequeue_format && cfg.prequeue_auto) {
-        const bool qualifies = cfg.power_save && !cfg.policy.enabled && !cfg.force_enabled;
-        if (!qualifies) {
+        if (!prequeue_qualifies) {
             reason = cfg.policy.enabled ? "placement" : cfg.force_enabled ? "forced-moves" : "shared-lanes";
             std::fprintf(stderr, "r3_moe_worker: native prequeue not used (needs no placement policy or forced moves, and dedicated small lanes)\n");
         } else {

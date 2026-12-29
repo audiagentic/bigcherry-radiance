@@ -339,7 +339,8 @@ static void free_memory_guards() {
           "overflow fails closed");
 }
 static void arena_room_matches_the_check() {
-    const r3::worker_slots::DeviceMemory d{100, 3, 2, 5, 0};
+    const r3::worker_slots::DeviceMemory d{100, 3, 2, 5, 0, 7};   // 7: the pre-queue tables, allocated after the arena
+    if (r3::worker_slots::arena_room(d, 1000, 880) != 880 - 17) std::abort();
     const uint64_t room = r3::worker_slots::arena_room(d, 1000, 880);
     auto fit = d;
     fit.arena = room;

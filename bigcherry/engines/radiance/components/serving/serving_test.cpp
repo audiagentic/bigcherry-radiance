@@ -361,15 +361,19 @@ void type_range_required(Fixture& t) {
         // The fixture writes a routed W4NL64 container. Derive the verify
         // width only for the unstated native lane; honor explicit settings.
         {
-            const auto plain = tresolve(standard, t.facts);
+            // flashnext-4gpu states two lanes, which refuses a stated small_rows: the small_rows cases take a layout without.
+            const auto two_lanes = tresolve(standard, t.facts);
+            assert(two_lanes.values.at("handoff").at("small_lanes") == Json::array({5, 32}));
+            const Options bare = t.standard("flashnext-2xtx-rdna2-tail");
+            const auto plain = tresolve(bare, t.facts);
             assert(plain.values.at("handoff").at("small_rows") == 4);
             assert(plain.provenance.at("handoff.small_rows").at("origin") == "derived");
-            Options stated = standard;
+            Options stated = bare;
             stated.decisions.push_back({"handoff.small_rows", 6});
             const auto six = tresolve(stated, t.facts);
             assert(six.values.at("handoff").at("small_rows") == 6);
             assert(six.provenance.at("handoff.small_rows").at("origin") == "cli");
-            Options private_lane = standard;
+            Options private_lane = bare;
             private_lane.decisions.push_back({"handoff.prequeue", "off"});
             const auto eight = tresolve(private_lane, t.facts);
             assert(eight.values.at("handoff").at("small_rows") == 8);
@@ -377,17 +381,68 @@ void type_range_required(Fixture& t) {
             // RSC56: stated small lanes reach the manifest; unstated states none; small_rows with them is refused.
             assert(!plain.values.at("handoff").contains("small_lanes"));
             assert(sv::helper_common_settings(plain.values).at("lanes").at("small_lanes").empty());
-            Options two = standard;
+            Options two = bare;
             two.decisions.push_back({"handoff.small_lanes", {4, 32}});
             const auto lanes = tresolve(two, t.facts);
             assert(sv::helper_common_settings(lanes.values).at("lanes").at("small_lanes") ==
                    Json::array({4, 32}));
             assert(lanes.provenance.at("handoff.small_lanes").at("origin") == "cli");
+            // RSC56 16B: auto is [small_rows, small_rows x sessions up to 32], else one lane with the reason.
+            const auto autolanes = [&](int64_t sessions, int64_t depth) {
+                Options o = bare;
+                o.decisions.push_back({"handoff.small_lanes", "auto"});
+                o.decisions.push_back({"service.max_sessions", sessions});
+                o.decisions.push_back({"engine.num_speculative_tokens", depth});
+                return o;
+            };
+            const auto resolved_lanes = [&](const Options& o) {
+                return tresolve(o, t.facts).values.at("handoff").at("small_lanes");
+            };
+            const auto lane_reason = [&](const Options& o) {
+                return tresolve(o, t.facts).provenance.at("handoff.small_lanes").at("source").get<std::string>();
+            };
+            assert(resolved_lanes(autolanes(1, 3)) == Json::array());
+            assert(lane_reason(autolanes(1, 3)).find("need no more") != std::string::npos);
+            assert(resolved_lanes(autolanes(2, 3)) == Json::array({4, 8}));
+            assert(resolved_lanes(autolanes(6, 3)) == Json::array({4, 24}));
+            assert(resolved_lanes(autolanes(8, 3)) == Json::array({4, 32}));
+            assert(resolved_lanes(autolanes(16, 3)) == Json::array({4, 32}));
+            assert(resolved_lanes(autolanes(8, 4)) == Json::array({5, 32}));
+            const auto refused = [&](const std::string& key, const Json& value, const std::string& reason) {
+                Options o = autolanes(8, 3);
+                o.decisions.push_back({key, value});
+                assert(resolved_lanes(o) == Json::array());
+                assert(lane_reason(o).find(reason) != std::string::npos);
+            };
+            refused("handoff.prequeue", "off", "prequeue is off");
+            refused("helper.power_save", false, "power_save is off");
+            refused("handoff.live_moves", "on", "live_moves is on");
+            refused("handoff.small_rows", 6, "small_rows is set by cli");
+            refused("memory.helper_budgets_mib", Json::array({1024, 1024, 1024}), "budget is stated");
+            // The session count of a YAML arrives with the native settings, not as a decision.
+            {
+                std::vector<std::string> kernels;
+                std::stringstream listed(plain.values.at("engine").at("kernels").get<std::string>());
+                for (std::string kernel; std::getline(listed, kernel, ',');) kernels.push_back(kernel);
+                sv::NativeEngineSettings yaml{36081, 262144, 8, 2048, 4096, 3, kernels, "expert_tiered", "ram", "bf16_i8",
+                                              "none", "nearest", true, false, std::nullopt, {}, "copy-all"};
+                Options o = bare;
+                o.decisions.push_back({"handoff.small_lanes", "auto"});
+                const std::pair<uint32_t, Json> cases[] = {
+                    {1, Json::array()}, {2, Json::array({4, 8})}, {16, Json::array({4, 32})}};
+                for (const auto& [sessions, lanes_of] : cases) {
+                    yaml.max_sequences = sessions;
+                    assert(tresolve(o, t.facts, &yaml).values.at("handoff").at("small_lanes") == lanes_of);
+                }
+            }
+            // The lanes the budget is derived with are the stated ones: #4023 derived it with the single default lane.
+            assert(sv::helper_lane_list(lanes.values) == "4,32");
+            assert(sv::helper_lane_list(plain.values) == "4");
             Options both = two;
             both.decisions.push_back({"handoff.small_rows", 6});
             fail(both, t.facts, "not both");
             // A ladder within a short large lane: the unused small_rows default (8) does not refuse it.
-            Options narrow = standard;
+            Options narrow = bare;
             narrow.decisions.push_back({"handoff.prequeue", "off"});
             narrow.decisions.push_back({"handoff.max_rows", 4});
             fail(narrow, t.facts, "small_rows <= max_rows");

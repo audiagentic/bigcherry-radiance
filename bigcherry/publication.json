@@ -1,7 +1,7 @@
 {
-  "bundle_name": "bigcherryrad-994133c78c20780a3d771ab47afa02d0.tar.gz",
-  "bundle_sha256": "5e759e7395e654ffcad2baba525b1234a819b1c19fd752e6b242a5e745d5759d",
-  "commit": "5fc0f0e08358c3d3755aab75f8555e5ac711eb50",
+  "bundle_name": "bigcherryrad-0bea19cecf5c53c29d93ef0b240299a4.tar.gz",
+  "bundle_sha256": "abe3f9c7604d7aa0df6dad228aec0dab192b8c0ae909f01f16dead9b5750a441",
+  "commit": "de11806b9c1326c1dad7bbc2815d44be5ca69557",
   "patches": [
     {
       "digest": "3c7622a92d5dbc1dc0baf45a119ecb7d8fdcb0bbf2c703953cf95c802648d996",
@@ -12,7 +12,7 @@
       "id": "rad0017_vtp14_n3_shared_rendezvous"
     },
     {
-      "digest": "a55263caf66d5291f7a2b7d75ac5c5ece24e7e7104fbb3c93e00132e6564b609",
+      "digest": "78f6fb4466d00f924bb91dd359f731bb83d4ec440cfdd137b00fa7c09cf51a6e",
       "id": "rad0018_vtp14_n2_tp_ownership"
     },
     {
@@ -20,11 +20,11 @@
       "id": "rad0019_vtp14_n2_tp_ownership_fp8"
     },
     {
-      "digest": "b520668adda3016a6dcd230a0909ca42cc0929d071dbb82cbd5ea0350f1d3ff2",
+      "digest": "783a9575857e028054fb8cd04e833597ad177d9977d508310b22c8c94615a086",
       "id": "rad0020_vtp14_tp3_pipelined_prefill"
     },
     {
-      "digest": "af3baa7d5dd2cbec4e2912a934c91da495163e335e0d2f7ba5e4eb52a76e0ea5",
+      "digest": "9a48ecfc2d6454616c858a5ff6d7000c483951c9410ac345329669594191b014",
       "id": "rad0025_multiseq_pipelined_prefill"
     },
     {
@@ -32,11 +32,11 @@
       "id": "rad0026_mixed_pipelined_prefill"
     },
     {
-      "digest": "4994d59391b12f4580ab6f35dc32d140c95c09909fb291ef79a9fcd900c03848",
+      "digest": "44b3e16a4891ad55ef28cd7cab4f820149ce220988810fe6fd98380fdf433478",
       "id": "rad0027_mixed_one_pipelined_prefill"
     },
     {
-      "digest": "e5b6c5c5dec6a1fc1d4dc77c3842bb02ef71d4bc4db74f32aaf95c1cbecfe742",
+      "digest": "26e0e89f3e141c55a31956946852ead279dca583d5e4b198a7a24867e262cb80",
       "id": "rad0028_rank_consistent_block_drafts"
     },
     {
@@ -52,11 +52,11 @@
       "id": "rad0036_prefill_governor"
     },
     {
-      "digest": "8eea777f752adc10bb758049c5a2b6e74eb4a2ab2b9fa3c00b1c3d9a005114e2",
+      "digest": "ef410a3a8e4191750b7fa6bcad637e855f7503464fea0a06894d42a41f8f23c9",
       "id": "rad0048_abi44_kv_contract"
     },
     {
-      "digest": "8c764217f4365623f6d190960ecf9709929ba66effece33c1d213b76b701c705",
+      "digest": "1fdb3ead074385182cf19dfb0eb736375105d40caebd18107baabe6382ee8c24",
       "id": "rad0056_b16i8_kv"
     },
     {
@@ -100,11 +100,11 @@
       "id": "rad0080_tier_host_tokens"
     },
     {
-      "digest": "f982208ace61134398746ee743c05b3c701f6f46a85c386fd751468277706fcf",
+      "digest": "b6ba1fa08a1a71e31b7d4d74991b43a6e7820adff0ba3dceeba04c450c3bff3a",
       "id": "rad0081_tier_verify"
     },
     {
-      "digest": "1f19ebcbad18c4c5ba2efe7d279d1c85699079545984dd807ac134ced8deb816",
+      "digest": "ca88c94e68d3891117edb326c39631702abf8e54014b2b1a69ef48873d8f6ec3",
       "id": "rad0082_kv_cache_method"
     },
     {
@@ -152,7 +152,7 @@
       "id": "rad0119_qsa_score_row_libr3d"
     },
     {
-      "digest": "cd483cbbfc9f0042ab921019fc1e12d75f222580a02739c5b6cb977009a7636d",
+      "digest": "62ae0d2730a4e35ea86d96cd475c61de109893e3bf142c7471f51ffb52109f95",
       "id": "rad0120_glm03_kvfirst"
     },
     {
@@ -180,7 +180,7 @@
       "id": "rad0130_context_defaults"
     },
     {
-      "digest": "a5696b4498aa305cffe42f7bea54b6d682ae2a29259fd469554596c098744d61",
+      "digest": "1539668422afccb4f3c0b3278ab805a4157be5d6deb26f50e8ba3abfb3a5f630",
       "id": "rad0132_tier_empty_leader"
     },
     {
@@ -204,11 +204,11 @@
       "id": "rad0140_rsc61_xp_idle"
     },
     {
-      "digest": "73a79d58da87950ad205639056e44c4453427eec2c891f2c2bc60bceafe98245",
+      "digest": "6195c5394f5b7d3a2b70bc2a2103ba16f7e3de9029a156dbc20c514e1aa54a1b",
       "id": "rad0142_draft_window_default"
     },
     {
-      "digest": "faf5819e599fef45ad4456c5aaa85a29a1b28d79b8f1e32b8d2cd54ced6dc9d2",
+      "digest": "3d7211fedde54b96bc4c39a67c250ef9d40ecf418aa7c0bfdf1d249f77e71fa5",
       "id": "rad0143_rsc61_kv_on_step"
     },
     {
@@ -224,8 +224,8 @@
       "id": "rad0149_eng22_rank_choices"
     }
   ],
-  "release": "bc-radiance-2130.9.0",
-  "source_tree_oid": "cb80b0032e9f779d698c04e71bcf59aea6ee583c",
+  "release": "bc-radiance-2130.10.0",
+  "source_tree_oid": "35ee3796dd95780ad7df918caefba772ff120c94",
   "upstream": "v2.13.0",
   "upstream_commit": "fdf733d9307ee462d1ac270973b7b7c18fde8609"
 }

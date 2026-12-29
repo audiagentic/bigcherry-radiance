@@ -28,6 +28,7 @@ struct Lanes {
     std::array<uint32_t, kSmallClasses> small_rows{};
     uint32_t small_count = 0, large_rows = 0;
     std::vector<bool> open;
+    bool prequeue = false;      /* the small lanes pre-queue: their tables are counted */
 };
 
 /* Lanes this helper serves: its own slots, slot_of(helper_index, r, world) for every engine rank r; a small class beyond `classes`
@@ -70,8 +71,9 @@ inline SmallClasses small_classes(const std::vector<uint32_t>& small_lanes, uint
 
 /* The lanes a helper prepares from its lane settings, the way r3_moe_worker opens them (power save: its own slots only). */
 inline Lanes lanes_for(const SmallClasses& classes, uint32_t max_rows, uint32_t helpers, uint32_t index, uint32_t world,
-                       bool power_save) {
+                       bool power_save, bool prequeue = false) {
     Lanes l;
+    l.prequeue = prequeue && power_save;   /* a helper pre-queues only on lanes of its own */
     l.small_rows = classes.rows;
     l.small_count = classes.count;
     l.large_rows = max_rows;
@@ -114,6 +116,14 @@ inline bool ensure_lane_buffers(Work& w, const Shape& s, uint64_t rows, bool lar
            (!large || w.d_chunk_cnt.ensure(chunk_counter_bytes(rows)));
 }
 
+/* One pre-queued small lane's device tables (moe_remote_gpu.h prepare_prequeue): an address for each claimed table entry
+ * (at most four planes an expert), its source for every layer, one live flag for each layer's expert and a state word. */
+constexpr uint64_t kExpertPlanes = 4;
+inline uint64_t prequeue_table_bytes(const Shape& s) {
+    const uint64_t entries = kExpertPlanes * s.experts;
+    return sizeof(void*) * entries * (s.layers + 1) + uint64_t(s.layers) * s.experts + sizeof(uint32_t);
+}
+
 /* Every open lane's work buffers (the plugin scratch is not included; see the header comment). */
 inline uint64_t lanes_bytes(const Shape& s, const Lanes& l) {
     using namespace r3::moe_shm;
@@ -130,6 +140,22 @@ inline uint64_t lanes_bytes(const Shape& s, const Lanes& l) {
     return n;
 }
 
+/* The open small lanes: each size class once for every engine card. These are the lanes that pre-queue. */
+inline uint32_t open_small_lanes(const Lanes& l) {
+    using namespace r3::moe_shm;
+    const uint32_t slots = uint32_t(l.open.size() / kClasses);
+    if (!slots || l.open.size() != size_t(slots) * kClasses) return 0;
+    uint32_t n = 0;
+    for (uint32_t lane = 0; lane < l.open.size(); ++lane) {
+        const uint32_t cls = lane_class(lane, slots);
+        n += l.open[lane] && cls < kSmallClasses && cls < l.small_count;
+    }
+    return n;
+}
+inline uint64_t prequeue_bytes(const Shape& s, const Lanes& l) {
+    return l.prequeue ? open_small_lanes(l) * prequeue_table_bytes(s) : 0;
+}
+
 /* The two generation banks of per-layer pointer tables (DeviceLayerTables: four parity pairs and the slot-map pointer) and their
  * per-parity expert tables. */
 constexpr uint64_t kDeviceLayerTablesBytes = 9 * sizeof(void*);
@@ -144,9 +170,10 @@ inline uint64_t slot_map_bytes(const Shape& s) { return s.layers * s.experts * s
 constexpr uint64_t kPlaneRound = 256;
 inline uint64_t stride_bound(uint64_t expert_bytes) { return expert_bytes + 4 * (kPlaneRound - 1); }
 
-/* The helper's device memory besides its expert arena: lanes, pointer banks, slot map and one incoming slot of `stride`. */
+/* The helper's device memory besides its expert arena: lanes, their pre-queue tables, pointer banks, slot map and one
+ * incoming slot of `stride`. */
 inline uint64_t fixed_bytes(const Shape& s, const Lanes& l, uint64_t stride) {
-    return lanes_bytes(s, l) + pointer_bank_bytes(s) + slot_map_bytes(s) + stride;
+    return lanes_bytes(s, l) + prequeue_bytes(s, l) + pointer_bank_bytes(s) + slot_map_bytes(s) + stride;
 }
 
 /* The expert budget a card can hold: what the arch reserve leaves of its VRAM, less the helper's own fixed memory; 0 when that

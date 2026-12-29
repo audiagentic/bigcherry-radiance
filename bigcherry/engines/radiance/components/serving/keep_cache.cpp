@@ -1,6 +1,7 @@
 #include "keep_cache.h"
 
 #include <algorithm>
+#include <fcntl.h>
 #include <cerrno>
 #include <cstring>
 #include <stdexcept>
@@ -46,28 +47,36 @@ std::vector<Kept> open_folder(const fs::path& dir, const fs::path& own) {
     return kept;
 }
 
+uint64_t mailbox_reserve(const fs::path& folder, uint64_t current) {
+    const auto path = folder / ".mailbox-bytes";
+    const int fd = ::open(path.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_CREAT, 0600);
+    struct stat st{};
+    uint64_t peak = 0;
+    if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
+        st.st_nlink != 1 || (st.st_mode & 0777) != 0600 ||
+        (st.st_size && (st.st_size != sizeof peak || pread(fd, &peak, sizeof peak, 0) != sizeof peak)) ||
+        (current > peak && pwrite(fd, &current, sizeof current, 0) != sizeof current)) {
+        if (fd >= 0) close(fd);
+        throw std::runtime_error("cannot record the helper mailbox reserve in " + folder.string());
+    }
+    close(fd);
+    return peak > current ? peak - current : 0;
+}
+
 uint64_t total(const std::vector<Kept>& kept) {
     uint64_t sum = 0;
     for (const auto& k : kept) sum += k.bytes;
     return sum;
 }
 
-void make_room(std::vector<Kept>& kept, uint64_t demand, const callback::Guarded<uint64_t()>& free,
+bool make_room(std::vector<Kept>& kept, uint64_t demand, const callback::Guarded<uint64_t()>& free,
                const callback::Guarded<void(const Kept&)>& drop) {
     while (!kept.empty() && free.require("keep_cache.free") < demand) {
         drop.require("keep_cache.drop", kept.front());
         kept.erase(kept.begin());
     }
+    return free.require("keep_cache.free") >= demand;
 }
 
-std::string refuse_save(uint64_t bytes, uint64_t own, uint64_t free, uint64_t demand, uint64_t folder_free) {
-    // By subtraction: a sum of two free-space figures may not fit 64 bits.
-    const uint64_t grow = bytes > own ? bytes - own : 0;
-    if (folder_free < grow)
-        return "the folder cannot grow by " + std::to_string(grow) + " bytes";
-    if (free < demand || free - demand < grow)
-        return "host memory beside this start does not hold " + std::to_string(bytes) + " bytes";
-    return {};
-}
 
 }  // namespace bc::serving::keep

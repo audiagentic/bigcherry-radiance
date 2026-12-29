@@ -36,6 +36,17 @@ bool in_range(const Capability& cap, int64_t value) {
            value <= *cap.maximum;
 }
 
+// Whether the transaction leaves the voltage offset out. A card can show the offset without offering it: gfx1030 prints the
+// OD_VDDGFX_OFFSET row and lists no range for it in OD_RANGE, so no value of it can be checked or written. A profile that
+// asks for no offset then neither writes it nor needs a range to restore it, and the readback still holds it to the
+// original. Only an original read as zero is left alone: a commit of the other rows must not have anything to lose. The
+// range is the card's as it answers now (a stored journal keeps values, not ranges); `before` gives the original value.
+bool voltage_left_alone(const Tuning& tuning, const CardSnapshot& before, const CardSnapshot& now) {
+    const auto& offered = now.at(ControlId::voltage);
+    return !tuning.voltage_offset && before.at(ControlId::voltage).current == std::optional<int64_t>{0} && offered.current &&
+           !offered.minimum && !offered.maximum && !before.at(ControlId::shader_offset).current;
+}
+
 Status original_can_restore(const SavedDevice& saved, const CardSnapshot& current) {
     const auto& before = saved.before;
     const auto& tuning = saved.policy.tuning;
@@ -63,8 +74,9 @@ Status original_can_restore(const SavedDevice& saved, const CardSnapshot& curren
     // An OverDrive commit is coupled: SCLK and the voltage offset must both
     // be restored even when a profile requests only one of them.
     if (tuning.changes_overdrive()) {
-        if (auto error = check(ControlId::voltage, "voltage offset"))
-            return error;
+        if (!voltage_left_alone(tuning, before, current))
+            if (auto error = check(ControlId::voltage, "voltage offset"))
+                return error;
         const bool absolute = before.at(ControlId::shader).current.has_value();
         if (absolute == signed_shader || (signed_shader && tuning.shader_ceiling) ||
             (!signed_shader && tuning.shader_offset) ||
@@ -135,12 +147,14 @@ bool lost_reading(const SavedDevice& saved, const CardSnapshot& now) {
 constexpr int kSettleTries = 20; // 20 waits of 500 ms: about ten seconds for a reset to finish
 
 // original_can_restore on a fresh read, read again while the only fault is a control the card has stopped reporting.
-Status restorable_after_settle(Hardware& hardware, const SavedDevice& saved) {
+Status restorable_after_settle(Hardware& hardware, const SavedDevice& saved, CardSnapshot* answered = nullptr) {
     for (int attempt = 0;; ++attempt) {
         auto live = probe(hardware, saved.policy.device.pci);
         if (!live)
             return live.error();
         auto failure = original_can_restore(saved, live.value());
+        if (!failure && answered)
+            *answered = live.value();
         if (!failure || !lost_reading(saved, live.value()) || attempt + 1 >= kSettleTries)
             return failure;
         if (auto err = hardware.settle())
@@ -199,11 +213,16 @@ v2::Result<Journal> validate_recovery(Journal record, Hardware& hardware) {
             return invalid("power.recovery", "journal touched list differs from devices");
     }
     // Crucial: inspect *all* touched cards before issuing even the first restore.
-    for (const auto& saved : record.devices) {
+    for (auto& saved : record.devices) {
         if (!touched.contains(saved.policy.device.pci.value))
             continue;
-        if (auto failure = restorable_after_settle(hardware, saved))
+        CardSnapshot now;
+        if (auto failure = restorable_after_settle(hardware, saved, &now))
             return *failure;
+        // The journal keeps no ranges: the restore program takes what the card offers from its answer now.
+        auto& voltage = saved.before.controls[slot(ControlId::voltage)];
+        voltage.minimum = now.at(ControlId::voltage).minimum;
+        voltage.maximum = now.at(ControlId::voltage).maximum;
     }
     return record;
 }
@@ -370,7 +389,7 @@ v2::Result<std::vector<PowerCommand>> commands_for(const DevicePolicy& policy, c
                 return previous.error();
             issue(MemoryClock{Megahertz{previous.value()}});
         }
-        if (tuning.changes_overdrive()) {
+        if (tuning.changes_overdrive() && !voltage_left_alone(tuning, before, before)) {
             auto previous = original(ControlId::voltage);
             if (!previous)
                 return previous.error();
@@ -383,7 +402,7 @@ v2::Result<std::vector<PowerCommand>> commands_for(const DevicePolicy& policy, c
             issue(MemoryClock{*tuning.memory_ceiling});
         if (tuning.voltage_offset) {
             issue(VoltageOffset{*tuning.voltage_offset});
-        } else if (tuning.shader_ceiling || tuning.memory_ceiling) {
+        } else if ((tuning.shader_ceiling || tuning.memory_ceiling) && !voltage_left_alone(tuning, before, before)) {
             auto previous = original(ControlId::voltage);
             if (!previous)
                 return previous.error();

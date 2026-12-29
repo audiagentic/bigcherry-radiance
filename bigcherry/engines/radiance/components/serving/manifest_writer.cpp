@@ -704,6 +704,12 @@ static BuiltManifest build_document(const ManifestInputs& in, OwnerPlan* owner_m
         }
     }
 
+    // RSC56: what "auto" gave, or why it kept one lane.
+    if (!owner_map_out && !engine_only && in.resolved.provenance.contains("handoff.small_lanes")) {
+        const std::string by = in.resolved.provenance.at("handoff.small_lanes").value("source", std::string());
+        if (by.rfind("auto:", 0) == 0) std::fprintf(stderr, "bc-serve: small_lanes %s\n", by.c_str());
+    }
+
     if (!owner_map_out && !engine_only && in.measured)
         drop_unconsumed_histogram(spec, derived_provenance, in.resolved.provenance,
                                   !live_policy.is_null() || learned_placement_on(in.resolved));
@@ -1169,10 +1175,5 @@ void write_manifest_file(const fs::path& path, const std::string& text) {
     if (dfd >= 0) { ::fsync(dfd); ::close(dfd); }
 }
 
-bool calibrated_resumable_checkpoints(const Resolved& r, const fs::path& calibration_cache) {
-    const Json entries = calibration_entries(r, calibration_cache);
-    const Json* share = calibrated(entries, "checkpoint_share");
-    return share && *share == "resumable";
-}
 
 }  // namespace bc::serving

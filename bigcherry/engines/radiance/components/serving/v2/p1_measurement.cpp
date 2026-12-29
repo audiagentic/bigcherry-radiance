@@ -86,7 +86,7 @@ Result<Json> publish_p1_measurement(const P1Native& m) {
         !h.shape.act_group)
       return fail("helpers", "selected helper has no unique role/BDF or measured model shape");
     namespace fp = r3::worker_footprint;
-    const uint64_t lane = fp::lanes_bytes(h.shape, h.lanes);
+    const uint64_t lane = fp::lanes_bytes(h.shape, h.lanes) + fp::prequeue_bytes(h.shape, h.lanes);   // tables counted with the lanes
     const uint64_t pointers = fp::pointer_bank_bytes(h.shape);
     const uint64_t slots = fp::slot_map_bytes(h.shape);
     const uint64_t incoming = fp::stride_bound(h.largest_expert_device_bytes);

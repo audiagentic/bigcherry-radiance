@@ -159,7 +159,7 @@ Result<NativeMeasurementOutput> produce_native_measurement(const NativeMeasureme
         native.incoming_stride_bytes > static_cast<uint64_t>(kMax))
       return fail("helpers.shape", "worker_footprint.h needs measured model shape and incoming stride");
     namespace fp = r3::worker_footprint;
-    const uint64_t lanes = fp::lanes_bytes(shape, native.lanes);
+    const uint64_t lanes = fp::lanes_bytes(shape, native.lanes) + fp::prequeue_bytes(shape, native.lanes);   // tables counted with the lanes
     const uint64_t banks = fp::pointer_bank_bytes(shape);
     const uint64_t slots = fp::slot_map_bytes(shape);
     const uint64_t stride = native.incoming_stride_bytes;

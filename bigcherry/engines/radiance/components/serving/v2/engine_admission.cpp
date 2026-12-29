@@ -38,6 +38,7 @@ Json engine_admission_to_json(const EngineAdmission& a) {
                       {"reserve_mib", a.host_reserve_mib},
                       {"kv_tier_verify", a.kv_tier_verify},
                       {"prefix_cache_save", a.prefix_cache_save},
+                      {"save_shm_reserve", a.save_shm_reserve}, {"save_ram", a.save_ram}, {"save_disk", a.save_disk}, {"save_progress", a.save_progress},
                       {"checkpoint_slots", a.checkpoint_slots ? Json(*a.checkpoint_slots) : Json(nullptr)}}},
             {"kv_backing_floor_ppm", a.kv_backing_floor_ppm},
             {"expected", a.expected ? *a.expected : Json(nullptr)},
@@ -85,10 +86,18 @@ v2::Result<EngineAdmission> engine_admission_from_json(const Json& j) {
                 a.kv_tier_verify = v.get<std::string>();
             else
                 throw Fault{v2::ConfigErrorCode::invalid_value, h.path("kv_tier_verify"), "expected off, sample, all or empty"};
-            if (const Json& v = h.at("prefix_cache_save"); v.is_string() && (v == "" || v.get<std::string>().front() == '/'))
-                a.prefix_cache_save = v.get<std::string>();
-            else
-                throw Fault{v2::ConfigErrorCode::invalid_value, h.path("prefix_cache_save"), "expected an absolute path or empty"};
+            const auto path = [&](const char* key) {
+                const Json& v = h.at(key);
+                if (!v.is_string() || (v != "" && v.get<std::string>().front() != '/') ||
+                    v.get<std::string>().find('\0') != std::string::npos)
+                    throw Fault{v2::ConfigErrorCode::invalid_value, h.path(key), "expected an absolute path or empty"};
+                return v.get<std::string>();
+            };
+            a.prefix_cache_save = path("prefix_cache_save");
+            a.save_shm_reserve = size("save_shm_reserve");
+            a.save_ram = path("save_ram");
+            a.save_disk = path("save_disk");
+            a.save_progress = path("save_progress");
             if (const Json& c = h.at("checkpoint_slots"); !c.is_null()) {
                 if (!c.is_number_integer() || c.get<int64_t>() < 0)
                     throw Fault{v2::ConfigErrorCode::invalid_type, h.path("checkpoint_slots"), "expected a non-negative integer"};

@@ -162,7 +162,6 @@ struct EngineStart {
     nlohmann::json plan_reuse = nlohmann::json::object();
     nlohmann::json phase_ms = nlohmann::json::object();
     std::uint64_t native_helper_resident_mib = 0; // measured by the owner, outside the engine's P1 record
-    bool resumable_checkpoints = false;           // save even a kept RAM file before starting the stop grace
     // A forced placement schedule (`quality` or `serve --lab-experiment`): the placement transactions the helper
     // must have committed when scoring ends or serving stops (steps x repeat); 0 for every other start.
     std::uint64_t forced_transactions = 0;
@@ -310,6 +309,9 @@ struct Session {
     // Explicit native-serving diagnostic: per-pass HIP event phases under run_dir;
     // absent means no events, no file and no change to recording.
     bool step_phase_trace = false;
+    // Explicit diagnostic (ENG23): the serving engine times every dispatch of one recorded pass in N on card 0 into
+    // run_dir/dispatch-stamps.csv; 0 sets nothing. Measuring runs and helpers are never stamped.
+    uint32_t dispatch_stamps = 0;
     Timing timing;
     Canary canary;
     // Cards released before `stop` answers. Just before an engine child (measuring or serving) is launched the owner reads

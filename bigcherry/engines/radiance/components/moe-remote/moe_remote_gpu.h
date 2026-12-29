@@ -54,6 +54,10 @@ public:
 #endif
     }
 #if R3MOE_NATIVE_PREQUEUE
+    /* How many lanes prepare_prequeue will be asked for, so the room report and the start check count their tables. */
+    void expect_prequeue(uint32_t lanes) {
+        prequeue_table_bytes_ = lanes * r3::worker_footprint::prequeue_table_bytes(footprint_shape());
+    }
     r3::native_prequeue::Prepared prepare_prequeue(void *map, const std::vector<bool> &served, uint32_t &lanes_on, uint32_t &wanted) {
         using r3::native_prequeue::Prepared;
         using namespace r3::moe_shm;
@@ -154,7 +158,11 @@ public:
                 !hip_ok(hipHostGetDevicePointer(reinterpret_cast<void **>(&q->dev_started), q->started, 0), "map front start words"))
                 return failed("front start words");
             q->started[0] = q->started[1] = 0;
-            bytes += q->dst.bytes + q->src.bytes + q->live.bytes + q->state.bytes;
+            const size_t tables_bytes = q->dst.bytes + q->src.bytes + q->live.bytes + q->state.bytes;
+            if (tables_bytes > r3::worker_footprint::prequeue_table_bytes(footprint_shape()))
+                std::fprintf(stderr, "r3_moe_worker: lane %u pre-queue tables take %zu bytes, more than worker_footprint.h counts\n",
+                             lane, tables_bytes);
+            bytes += tables_bytes;
             n.prequeue = std::move(q);
             ++lanes_on;
             std::fprintf(stderr, "r3_moe_worker: native prequeue lane %u rows %u entries %u epoch %llu\n", lane,
@@ -523,7 +531,8 @@ public:
         }
         const r3::worker_slots::DeviceMemory memory{
             plan.lanes, plan.tables, plan.slot_map, plan.stride,
-            uint64_t(plan.expert_capacity) * plan.stride
+            uint64_t(plan.expert_capacity) * plan.stride,
+            prequeue_table_bytes_
         };
         size_t free_now = 0, total_now = 0;
         if (!lane_free_sampled_ ||
@@ -1458,7 +1467,7 @@ private:
         void release(void* p) { (void)hipFree(p); }
     } slot_allocator_;
     std::unique_ptr<r3::worker_slots::Pool<HipSlotAllocator>> slots_;
-    uint64_t free_before_lanes_ = 0, prepared_lane_bytes_ = 0;
+    uint64_t free_before_lanes_ = 0, prepared_lane_bytes_ = 0, prequeue_table_bytes_ = 0;
     bool lane_free_sampled_ = false;
     std::vector<int32_t> initial_locals_; // bootstrap's retained per-layer logical index
     std::vector<int32_t> fixed_locals_; // engine's immutable per-layer expert map

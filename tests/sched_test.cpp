@@ -2819,8 +2819,6 @@ TEST(preemption_takes_the_lowest_priority_victim_and_requeues_it_to_the_front) {
     CHECK_EQ(f.sch.metrics().preempted_waiting, 1);
 }
 
-#include "tests/cache_reuse_sched_test.inc"
-
 /* A request preempted mid-decode tells its sink, which times it out of the batch until it is
  * re-admitted, so timings can split the decode window into the time it ran and the time it
  * waited. A request never preempted reports none. */
@@ -6288,8 +6286,6 @@ TEST(interleave_does_not_hold_after_a_prompts_last_chunk) {
     CHECK(admitted);
     CHECK_EQ(f.sch.metrics().steps_held, 0);
 }
-
-#include "tests/next_step_sched_test.inc"
 
 /* A decode-only step of the hold may be issued ahead; it counts toward N and as a held step, and
  * once the hold is spent the next step is a full one that carries the chunk. */
@@ -13637,3 +13633,5 @@ TEST(async_prefill_flush_clear_and_zero_step_allocs) {
     CHECK_EQ(ev1.queries, queries_before);
     CHECK_EQ(f.sch.take_retired_tps_events(retired, 4), 0);
 }
+#include "tests/cache_reuse_sched_test.inc"
+#include "tests/next_step_sched_test.inc"

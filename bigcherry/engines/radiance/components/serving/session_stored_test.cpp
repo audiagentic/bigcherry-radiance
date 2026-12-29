@@ -10,6 +10,7 @@
 #include "sha256.h"
 #include "test_native_session_fixture.h"
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -115,6 +116,13 @@ struct World {
     bc::test::NativeSessionPlan plan() const {
         auto native = bc::test::native_session_inputs(host, scratch, port, Json::object(),
                                                       bc::test::SessionLayout::helpers, runtime_home());
+        // Plain helper starts derive heat.live. The measured writer drops
+        // it when idle, and the next start must replay that manifest directly.
+        // Retain the explicit histogram in the profiled case.
+        if (power_profile.empty())
+            std::erase_if(native.inputs.options.decisions, [](const auto& option) {
+                return option.first == "handoff.histogram";
+            });
         // A shipped config leaves the n-gram tier to the engine ("auto"): the measuring run resolves it and the stored
         // manifest records the result, while the draft of every later start still says "auto".
         auto& inspected = native.inputs.native_admission->runtime_overrides["TEST_NATIVE_INSPECT_SETTINGS"];
@@ -438,6 +446,9 @@ int main(int argc, char** argv) {
         int id = 0;
         const auto next_root = [&] { return tmp.root / ("case-" + std::to_string(++id)); };
 
+        const auto telemetry = Json::parse(world.bytes).at("spec").at("handoff").at("telemetry");
+        check(telemetry.at("histogram_file").is_null() && telemetry.at("period_s") == 0,
+              "a plain helper plan must drop its unused derived histogram");
         Case healthy(world, next_root());
         healthy.run_owner(true);
         if (!g_installed_engine) {

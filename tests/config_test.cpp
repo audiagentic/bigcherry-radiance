@@ -696,6 +696,10 @@ std::vector<std::pair<std::string, std::string>> usage_options() {
 /* A legal value for every option that takes one, with any option it cannot be given without. */
 const std::map<std::string, std::vector<std::string>>& legal_values() {
     static const std::map<std::string, std::vector<std::string>> v = {
+#include "bc_rad0082_options.inc"
+#include "bc_rad0081_options.inc"
+#include "bc_rad0020_options.inc"
+#include "bc_rad0018_options.inc"
         { "--model", { "/m/y.rad" } }, { "--download-dir", { "/d" } },
         { "--model-revision", { "v1.2" } },
         { "--radiance-home", { "/h1:/h2" } }, { "--kernels", { "libref" } },
@@ -736,9 +740,6 @@ const std::map<std::string, std::vector<std::string>>& legal_values() {
         { "--checkpoint-policy", { "tip-only" } },
         { "--checkpoint-dtype", { "bf16" } },
         { "--prefix-resume", { "nearest" } },
-        { "--kv-tier-verify", { "sample" } },   /* BC_RSC26_TIER_VERIFY_CONFIG_TEST */
-        { "--overlap-size", { "auto", "--kv-cache-method", "overlap" } },
-        { "--kv-cache-method", { "copy-all" } },
         { "--num-speculative-tokens", { "2" } }, { "--spec-ngram", { "4" } },
         { "--spec-ngram-min", { "1" } }, { "--spec-ngram-max", { "6" } },
         { "--draft-window", { "fixed" } }, { "--draft-short-from", { "4" } },
@@ -796,8 +797,6 @@ const std::map<std::string, std::vector<std::string>>& legal_values() {
         { "--video-min-frames", { "2" } }, { "--video-max-frames", { "8" } },
         { "--video-max-frame-tokens", { "70" } }, { "--image-tokens", { "280" } },
         { "--max-source-pixels", { "1000000" } },
-        { "--pipelined-prefill", { "on" } }, { "--pipelined-prefill-min-rows", { "2048" } }, /* BC_VTP14_PIPE_CONFIG_TEST */
-        { "--tp-ownership", { "kv=1,1,1;kvfirst=0,0,1;q=8,8,16;ffn=7424,7424,5120" } }, /* BC_VTP14_N2_CONFIG_TEST BC_GLM03_CONFIG_TEST */
         { "--rank-devices", { "0000:03:00.0,0000:07:00.0", "--tp", "2" } }, /* BC_VTP14_N1_CONFIG_TEST */
         { "--document-layers", { "text" } }, { "--document-text-order", { "stream" } },
         { "--document-max-pages", { "10" } },

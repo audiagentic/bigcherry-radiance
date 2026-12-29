@@ -96,7 +96,7 @@ void usage() {
            "  serve CONFIG --run-dir DIR [--configs DIR] [--model-root DIR]\n"
            "         [--engine-binary PATH] [--allow-power-apply]\n"
            "         [--keep-cache-dir DIR]   keep the RAM cache in DIR over a stop and load it at the next start\n"
-           "                     resumable checkpoints save before stop; older files give way for memory\n"
+           "                     save the newest resumable prefixes that fit at shutdown\n"
            "         [--keep-cache-disk-dir DIR]   use disk alone or for overflow with --keep-cache-dir\n"
            "         [--lab-experiment FILE]  lab run, foreground serve only: apply FILE's forced placement schedule (as\n"
            "                     for quality) while serving, on a lab-profile plan measured afresh and never stored, with\n"
@@ -109,6 +109,8 @@ void usage() {
            "                     read or written, and --calibration is not taken). Stop it with `stop` once the owner log says\n"
            "                     the record was stored\n"
            "         [--step-phase-trace]  per-rank HIP event trace (radiance-diag only); changes timing\n"
+           "         [--dispatch-stamps N] card 0 start and end of every dispatch of one pass in N, into\n"
+           "                     RUN/dispatch-stamps.csv; changes timing\n"
            "         pre-measure strict-v2 power admission, optional hardware write only with a profile that "
            "applies or the explicit\n"
            "         opt-in; own one session in the foreground: measured manifest (a named start "
@@ -256,6 +258,7 @@ int session_command(const std::string& cmd, int argc, char** argv) {
     bool allow_power_apply = false;
     bool strict_production_features = false;
     bool step_phase_trace = false;
+    uint32_t dispatch_stamps = 0;
     bool json = false;
     std::vector<std::string> passed; // the options as given, for `start` to hand to its detached `serve`
     for (int i = 2; i < argc; ++i) {
@@ -328,6 +331,14 @@ int session_command(const std::string& cmd, int argc, char** argv) {
             if (step_phase_trace) throw std::runtime_error("--step-phase-trace given twice");
             step_phase_trace = true;
             passed.push_back(arg);
+        } else if (arg == "--dispatch-stamps") {
+            if (dispatch_stamps) throw std::runtime_error("--dispatch-stamps given twice");
+            const std::string value = need();
+            if (value.empty() || value.size() > 6 || value.find_first_not_of("0123456789") != std::string::npos ||
+                !(dispatch_stamps = static_cast<uint32_t>(std::stoul(value))))
+                throw std::runtime_error("--dispatch-stamps takes N from 1 to 999999");
+            passed.push_back(arg);
+            passed.push_back(value);
         } else {
             std::string message = cmd;
             message += ": unknown option ";
@@ -394,6 +405,8 @@ int session_command(const std::string& cmd, int argc, char** argv) {
                       << '\n';
             return 0;
         }
+        if (reply->contains("cache_save"))
+            std::cerr << "bc-serve: cache " << reply->at("cache_save").get<std::string>() << '\n';
         if (reply->value("ok", false)) {
             std::cout << "stopped\n";
             return 0;
@@ -493,6 +506,8 @@ int session_command(const std::string& cmd, int argc, char** argv) {
     }
     if (quality && step_phase_trace)
         throw std::runtime_error("--step-phase-trace is a serving-only diagnostic");
+    if (quality && dispatch_stamps)
+        throw std::runtime_error("--dispatch-stamps is a serving-only diagnostic");
     if (quality) {
         const bool scoring = !quality->output.empty();
         if (native_config.empty() || quality->reference.empty() || scoring == record_requested ||
@@ -615,6 +630,7 @@ int session_command(const std::string& cmd, int argc, char** argv) {
         session.effective_store_root = fs::absolute(work_root);
     session.strict_production_features = strict_production_features;
     session.step_phase_trace = step_phase_trace;
+    session.dispatch_stamps = dispatch_stamps;
     session.plan = [inputs](const fs::path& rd, const ss::Hooks& given) {
         ss::Hooks hooks = given;
         if (!inputs.work_root.empty()) {
