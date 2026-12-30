@@ -524,6 +524,11 @@ inline int Dflash1::declare_core(RadBuilder* b, Names& nm, const Geom& geom, con
         else                             RAD_ARCH_TRY(map_copy(b, dhn, ck_head));
         RAD_ARCH_TRY(dhead.declare_weights(b, dhn, nm.f("%s.draft_head.scale", pfx),
                                            head_rows(g), E, dh_split, grp_model()));
+        if (sharded && vocab_head_uneven(g)) {
+            const int64_t end = g.vocab_off + g.n_vocab;
+            RAD_ARCH_TRY(rad_weight_shard_span(b, dhead.w_dh, g.vocab_off, end));
+            RAD_ARCH_TRY(rad_weight_shard_span(b, dhead.w_dhs, g.vocab_off, end));
+        }
     } else if (is_f32 && !w_head && ck_head) {
         RAD_ARCH_TRY(map_copy(b, nm.f("%s.head.weight", pfx), ck_head));
         w_head = decl_w(b, nm.f("%s.head.weight", pfx), RAD_BF16, {g.n_vocab_all, E},
@@ -571,7 +576,7 @@ inline int Dflash1::declare_core(RadBuilder* b, Names& nm, const Geom& geom, con
         if (is_f32) {
             /* The f32 head's bf16 copy for the argmax, and the gathered copy at TP > 1. */
             w.dlog_bf = decl_b(b, nm.f("df_dlog_bf"), RAD_BF16, {srows, g.n_vocab});
-            if (sharded)
+            if (sharded && !vocab_head_uneven(g))
                 w.dlog_all = decl_b(b, nm.f("df_dlog_all"), RAD_BF16, {srows, g.n_vocab_all});
             w.best_score = decl_b(b, nm.f("df_best_score"), RAD_F32, {srows});
         }
@@ -1075,7 +1080,7 @@ inline int Dflash1::declare_core(RadBuilder* b, Names& nm, const Geom& geom, con
     }
     op_dlogbf = cast_op(b, srows, g.n_vocab, "f32", "bf16", w.dlog, w.dlog_bf);
     if (!op_dlogbf) return RAD_E_INVAL;
-    if (sharded) {
+    if (sharded && !vocab_head_uneven(g)) {
         op_dgath_lg = rw(b, RAD_OP(b, "all_gather",
                             RAD_PARAMS(RAD_INT("world_size", g.world),
                                        RAD_INT("numel", srows * g.n_vocab),
@@ -1689,7 +1694,7 @@ inline int declare_muse_dflash_impl(Dflash1* ds, Dflash1::Wire* w, rad_kvgroup* 
     }
     if (c.rank <= 0) {
         dw.dlog_bf = decl_b(b, nm.f("ds_dlog_bf"), RAD_BF16, {sr, dg.n_vocab});
-        if (sharded)
+        if (sharded && !vocab_head_uneven(dg))
             dw.dlog_all = decl_b(b, nm.f("ds_dlog_all"), RAD_BF16, {sr, dg.n_vocab_all});
     }
     const int64_t n_tiles = (dg.n_vocab_all + 63) / 64;

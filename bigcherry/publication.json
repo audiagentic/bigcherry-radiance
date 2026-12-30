@@ -1,7 +1,7 @@
 {
-  "bundle_name": "bigcherryrad-bb85aaa95f238177a303a340b0fd8b73.tar.gz",
-  "bundle_sha256": "fa9732fd8186b0da4f61ac6a77d48532cdf2702851ad61486ed86f7dbae13a91",
-  "commit": "825387c02bb736a15af04c4a5fbb21183875f141",
+  "bundle_name": "bigcherryrad-0c9c987c8cabe268ebace908ac169868.tar.gz",
+  "bundle_sha256": "6dfaf889efa50aa7bf64151d7b950fa505f5d92458dffa2b0379562d59698031",
+  "commit": "6203e30c65b018c7aab8ec0e697fe460087d350c",
   "patches": [
     {
       "digest": "e53ce45dc9ade8c31ad6c8fe6108742f1624bfca2aecbabed12c59eec7ab0d41",
@@ -230,10 +230,14 @@
     {
       "digest": "636685653c5405531333baf00d0b6519d2f2b11a50384a730e5e9d74a0ae8854",
       "id": "rad0152_rum79_queue_pick"
+    },
+    {
+      "digest": "0261e1cbd6ea1fc24a5fe88dae18e1e6920be4490aa57a578ccf262f33939192",
+      "id": "rad0153_rsc69_draft_vocab_spans"
     }
   ],
-  "release": "bc-radiance-2140.6.0",
-  "source_tree_oid": "883a1df786b782d2f1bb0c2cd25be2e3cb001513",
+  "release": "bc-radiance-2140.7.0",
+  "source_tree_oid": "14aef2f469741ca7bbed487b5b4a5311af6bb8a8",
   "upstream": "v2.14.0",
   "upstream_commit": "9de96b5faed138c869a36611e8f269d229454c4c"
 }

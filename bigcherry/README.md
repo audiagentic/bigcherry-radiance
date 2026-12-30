@@ -1,7 +1,7 @@
-# BigCherry's build of Radiance: bc-radiance-2.14.0-r7
+# BigCherry's build of Radiance: bc-radiance-2.14.0-r8
 
 BigCherry generates this branch from Radiance v2.14.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/825387c02bb736a15af04c4a5fbb21183875f141).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/6203e30c65b018c7aab8ec0e697fe460087d350c).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -24,12 +24,12 @@ upstream's kernels, which BigCherry does not test.
 
 [What each feature does and how to turn it on](docs/BIGCHERRY_FEATURES.md)
 
-[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2140.6.0)
+[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2140.7.0)
 
 Supply your own configurations and heat files. The serving integration tests
 use fixtures from the BigCherry checkout. Build here with BUILD_TESTING=OFF.
 
-bigcherryrad-bb85aaa95f238177a303a340b0fd8b73.tar.gz SHA-256: fa9732fd8186b0da4f61ac6a77d48532cdf2702851ad61486ed86f7dbae13a91
+bigcherryrad-0c9c987c8cabe268ebace908ac169868.tar.gz SHA-256: 6dfaf889efa50aa7bf64151d7b950fa505f5d92458dffa2b0379562d59698031
 
 ## Licensing
 
@@ -48,6 +48,7 @@ Third-party code retains the licences listed here.
 - `abi/rad_runtime.h`
 - `arch/common/rad_arch.h`
 - `arch/common/rad_block_attn_gated_q.h`
+- `arch/common/rad_block_dflash1.h`
 - `arch/common/rad_block_dflash2.h`
 - `arch/common/rad_block_gdn_q.h`
 - `arch/common/rad_block_hc.h`
@@ -159,6 +160,7 @@ Third-party code retains the licences listed here.
 - `tests/museglimmer_test.cpp`
 - `tests/place_test.cpp`
 - `tests/plugin_test.cpp`
+- `tests/ref_test.cpp`
 - `tests/sched_fakes.h`
 - `tests/sched_test.cpp`
 
@@ -189,5 +191,6 @@ Third-party code retains the licences listed here.
 - `tests/bc_rad0082_options.inc`
 - `tests/bc_rad0132_mem_test.inc`
 - `tests/bc_rad0143_mem_test.inc`
+- `tests/bc_rad0153_draft_vocab_ref_test.inc`
 - `tests/bc_rank_devices_test.cpp`
 - `tests/bc_shared_slot_test.cpp`

@@ -13,8 +13,13 @@ A test layout: we try settings with it. It is not the recommended one, and the r
 | Setting | This layout | Recommended |
 | --- | --- | --- |
 | `draft-hybrid` | not set | off |
-| `expert-split` | not set | 128,128 |
+| `expert-split` | not set | 86,86,84 |
+| `kv-cache-tokens` | 1048576 | not set |
+| `max-model-len` | not set | 1048576 |
 | `model` | qwen4-35b-a3b-iq4r-v4-df2.rad | qwen4-35b-a3b-iq8r-df2.rad |
+| `tp` | 2 | 3 |
+| `x-bigcherry.ranks` | arch gfx1100, count 2 | arch gfx1100, count 2; arch gfx1201, count 1 |
+| `x-bigcherry.tuning.tune-pin` | not set | all_reduce:nblocks=4,nthreads=256,ts_pieces=4,ts_fuse=1,ts_once=1,ts_duplex=1 |
 
 ## Settings
 

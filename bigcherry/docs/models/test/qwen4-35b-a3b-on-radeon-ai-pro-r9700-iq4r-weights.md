@@ -15,14 +15,17 @@ A test layout: we try settings with it. It is not the recommended one, and the r
 | `checkpoint-draft-window` | False | True |
 | `draft-hybrid` | not set | off |
 | `draft-window` | adaptive | not set |
-| `expert-split` | not set | 128,128 |
+| `expert-split` | not set | 86,86,84 |
+| `kv-cache-tokens` | 1048576 | not set |
+| `max-model-len` | not set | 1048576 |
 | `model` | qwen4-35b-a3b-iq4r-v4-df2.rad | qwen4-35b-a3b-iq8r-df2.rad |
 | `num-speculative-tokens` | 7 | 3 |
 | `p2p` | not set | off |
-| `tp` | 1 | 2 |
+| `tp` | 1 | 3 |
 | `tp-wire` | not set | exact |
 | `x-bigcherry.memory.host-kv-mib` | 0 | auto |
-| `x-bigcherry.ranks` | arch gfx1201, count 1 | arch gfx1100, count 2 |
+| `x-bigcherry.ranks` | arch gfx1201, count 1 | arch gfx1100, count 2; arch gfx1201, count 1 |
+| `x-bigcherry.tuning.tune-pin` | not set | all_reduce:nblocks=4,nthreads=256,ts_pieces=4,ts_fuse=1,ts_once=1,ts_duplex=1 |
 
 ## Settings
 

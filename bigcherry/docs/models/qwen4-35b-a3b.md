@@ -1,30 +1,20 @@
 # Qwen4-35B-A3B
 
-A mixture-of-experts model with int8 weights on two equal cards. The fastest of our five for everyday prompts.
+A mixture-of-experts model with int8 weights on three cards: two equal ones and a larger third.
 
 ![Qwen4-35B-A3B: what each card holds and how one step flows](qwen4-35b-a3b.svg)
 
-Each card holds whole experts, 128 of the 256 in each layer. The n-gram table stays in main memory to leave room on the cards.
+Each card holds whole experts: 86 of the 256 in each layer on each of the two equal cards and 84 on the third, which keeps no conversation cache. Every expert is on a card. The n-gram table stays in main memory to leave room on the cards.
 
 ## Speed
 
 <!-- generated:figures -->
-| Measured | One client | Eight clients together |
-| --- | ---: | ---: |
-| Everyday prompts, tokens a second | 238 | 724 |
-| Repetitive text, tokens a second | 333 | 1050 |
-| Time for one decode step, everyday prompts | 10.2 ms | 23.6 ms |
-
-A prompt of 35K tokens is read at 6,435 tokens a second. A new long prompt that joins four running replies gets its first token after 1.3 s.
-
-Release test of BC Radiance 2140.5.0, 30 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
-
-Shared KV cache: 1,048,688 tokens. One session can use up to 1,048,576 tokens.
+Not measured yet with today's settings.
 <!-- /generated -->
 
 ## Why this layout
 
-More cards made it slower: in December 2026 a third card in the split made a step about 5 % slower, and an R9700 helper about 40 % slower, in separate runs.
+The third card, added in December 2026, holds about a third more conversation cache with no expert in main memory, and generates more tokens a second than two cards did. A cold prompt is about 12 % slower. An R9700 as a helper instead was about 40 % slower.
 
 ## Settings
 
@@ -40,16 +30,17 @@ the cards).
 cards:
 - 0
 - 1
+- 2
 server:
   host: 127.0.0.1
   port: 8000
 models:
   mymodel:
     model: /path/to/model.rad
-    tp: 2
+    tp: 3
     tp-wire: exact
     max-num-seqs: 8
-    kv-cache-tokens: 1048576
+    max-model-len: 1048576
     placement: expert_tiered
     kv-cache-dtype: i8
     num-speculative-tokens: 3
@@ -60,13 +51,17 @@ models:
     rope-scaling: none
     reasoning-effort-map: high=xhigh,max=xhigh
     p2p: 'off'
-    expert-split: 128,128
+    expert-split: 86,86,84
 x-bigcherry:
-  description: Qwen4-35B-A3B on 2 x RX 7900 XTX
+  description: Qwen4-35B-A3B on 2 x RX 7900 XTX and Radeon AI PRO R9700
+  tuning:
+    tune-pin: all_reduce:nblocks=4,nthreads=256,ts_pieces=4,ts_fuse=1,ts_once=1,ts_duplex=1
   schema: 1
   ranks:
   - arch: gfx1100
     count: 2
+  - arch: gfx1201
+    count: 1
   memory:
     host-kv-mib: auto
 ```
