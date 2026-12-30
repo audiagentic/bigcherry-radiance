@@ -2830,7 +2830,12 @@ void host_kv_auto_sizes_the_admitted_tier() {
         const int64_t working_set_mib = (sessions * ((context + 15) / 16) * 262144 + 1048575) / 1048576;
         std::cerr << "host-kv " << arm.name << ": kv_mib " << host.kv_mib << " working set " << working_set_mib << " sessions " << sessions << " context " << context << " verify " << bool(host.kv_tier_verify) << std::endl;
         assert(host.kv_tier_verify);
-        if (std::string(arm.name) == "sized") assert(host.kv_mib == 96);
+        if (std::string(arm.name) == "sized") {
+            // The 27B layout keeps the automatic tier and adds slots above the measured want of 72.
+            assert(host.kv_mib == 96 && host.checkpoint_slots == 144);
+            const auto admission = bc::serving::engine_admission_from_manifest(*manifest, false, std::nullopt);
+            assert(admission && admission.value().checkpoint_slots == 144);
+        }
         else if (std::string(arm.name) == "fixed") assert(host.kv_mib == 64);
         else if (std::string(arm.name) == "session-expression") assert(host.kv_mib == 256);
         else if (std::string(arm.name) == "kv-expression") assert(host.kv_mib == 128);
@@ -3688,12 +3693,24 @@ int test_main(int argc, char** argv) {
         std::cout << "PASS: native owner host-facts start receipt before child\n";
         return 0;
     }
-    // The tests, in four groups of about equal run time (measured), so that CTest can run them side by side: each
+    // Session cases are grouped so CTest can run them side by side. Each
     // group is its own ctest test (`--group N`) with its own fixture directory, and running with no argument runs them
     // all. Every test is in exactly one group.
     static const std::vector<std::vector<void (*)()>> groups = {
         {real_session_power_returned_errors, manifest_writer_before_durable_admission, native_config_inspector_before_admission, callback_exception_matrix, power_hook_returned_status_errors, stop_while_waiting_for_health, stop_during_plan, unwritable_record_still_stops},
-        {expert_ownership_remeasured_once, typed_diagnostics_reach_the_engine_at_exec, native_only_planning_refusals, stored_plan_follows_the_stated_options, limited_pool_is_fixed_across_measurements, zero_pool_that_does_not_hold_falls_back, automatic_host_kv_never_causes_a_second_measurement, an_omitted_context_length_is_measured_once_and_sealed, stop_waits_for_the_engines_cards, stop_waits_for_a_failed_measuring_engines_cards, power_apply_reaches_the_admitted_plan, native_profile_ops_reaches_the_start, dispatch_stamps_reach_the_engine, host_kv_auto_sizes_the_admitted_tier, unstated_host_kv_takes_the_larger_of_the_default_and_auto, resumable_checkpoint_store_reaches_the_engine, engine_first_remeasure_is_derived_and_falls_back, predicted_host_pool_saves_a_round, premeasurement_manifest_hook_integration, serve_status_stop, kept_cache_shutdown, kept_ram_cache, serve_command_keeps_the_cache, helpers_order_and_killed, refused_request_is_named, calibration_ingest_never_fails_serving, helper_power_hook_boundary, canary_fails, engine_ignores_sigint, unknown_command_and_no_owner, no_record_no_session},
+        {expert_ownership_remeasured_once, typed_diagnostics_reach_the_engine_at_exec,
+         native_only_planning_refusals, stored_plan_follows_the_stated_options,
+         limited_pool_is_fixed_across_measurements, zero_pool_that_does_not_hold_falls_back,
+         automatic_host_kv_never_causes_a_second_measurement, an_omitted_context_length_is_measured_once_and_sealed},
+        {stop_waits_for_the_engines_cards, stop_waits_for_a_failed_measuring_engines_cards,
+         power_apply_reaches_the_admitted_plan, native_profile_ops_reaches_the_start, dispatch_stamps_reach_the_engine,
+         host_kv_auto_sizes_the_admitted_tier, unstated_host_kv_takes_the_larger_of_the_default_and_auto,
+         resumable_checkpoint_store_reaches_the_engine},
+        {engine_first_remeasure_is_derived_and_falls_back, predicted_host_pool_saves_a_round},
+        {premeasurement_manifest_hook_integration, serve_status_stop, kept_cache_shutdown, kept_ram_cache,
+         serve_command_keeps_the_cache, helpers_order_and_killed, refused_request_is_named,
+         calibration_ingest_never_fails_serving, helper_power_hook_boundary, canary_fails,
+         engine_ignores_sigint, unknown_command_and_no_owner, no_record_no_session},
         {injected_owner_plan_exception, feature_state_start_status_and_warning, feature_state_invalid_manifest_prevents_child, helper_failure_unwinds, helper_shared_segment_gate, long_run_dir, shared_run_dir_and_stale_socket, engine_refuses_the_stored_plan, a_refused_stored_measurement_is_measured_in_the_same_start, a_stop_between_the_two_attempts_prevents_the_second, shrunken_host_memory_is_planned_again_in_the_same_start, a_short_time_limit_is_raised_to_its_phases, engine_never_healthy, plan_refused},
         {recorder_parallel_endpoint_pulls_then_final_owner_snapshot,
          recorder_capture_contract_rejects_ambiguous_json, recorder_sigint_timeout_keeps_end_capture,

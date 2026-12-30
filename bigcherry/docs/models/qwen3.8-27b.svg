@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="795" viewBox="0 0 900 795" role="img" aria-labelledby="t d">
 <title id="t">Qwen3.8-27B: what each card holds and how one step flows</title>
-<desc id="d">3 cards share every layer · 8 sessions · one may use about 930,000 tokens. RX 7900 XTX, 24 GB, PCIe Gen4 x8: part 1 of 3 of every layer: KV heads 1 / 4; FFN rows 6,656 / 17,408; Delta-net heads 24 / 64; KV cache ¼; Draft check ≤ 7. RX 7900 XTX, 24 GB, PCIe Gen4 x8: part 2 of 3 of every layer: KV heads 1 / 4; FFN rows 6,656 / 17,408; Delta-net heads 24 / 64; KV cache ¼; Draft check ≤ 7. AI PRO R9700, 32 GB, PCIe Gen4 x4: part 3 of 3 of every layer: KV heads 2 / 4; FFN rows 4,096 / 17,408; Delta-net heads 16 / 64; KV cache ½; Draft check ≤ 7. RX 6900 XT, 16 GB, PCIe Gen3 x4: not used. CPU and main memory (no P2P: all card traffic meets here): Exchange 4 pieces; Conversations saved; Checkpoints every 4,096. One decode step: 1 Compute shares; 2 Parts to memory; 3 Shares added; 4 Sums back.</desc>
+<desc id="d">3 cards share every layer · 8 sessions · one may use the whole cache. RX 7900 XTX, 24 GB, PCIe Gen4 x8: part 1 of 3 of every layer: KV heads 1 / 4; FFN rows 6,656 / 17,408; Delta-net heads 24 / 64; KV cache ¼; Draft check ≤ 7. RX 7900 XTX, 24 GB, PCIe Gen4 x8: part 2 of 3 of every layer: KV heads 1 / 4; FFN rows 6,656 / 17,408; Delta-net heads 24 / 64; KV cache ¼; Draft check ≤ 7. AI PRO R9700, 32 GB, PCIe Gen4 x4: part 3 of 3 of every layer: KV heads 2 / 4; FFN rows 4,096 / 17,408; Delta-net heads 16 / 64; KV cache ½; Draft check ≤ 7. RX 6900 XT, 16 GB, PCIe Gen3 x4: not used. CPU and main memory (no P2P: all card traffic meets here): Exchange 4 pieces; Conversations saved; Checkpoints every 4,096. One decode step: 1 Compute shares; 2 Parts to memory; 3 Shares added; 4 Sums back.</desc>
 <style>
 svg { --bg:#f8fafc; --edge:#dbe3ec; --ink:#0f172a; --muted:#56657a; --card:#ffffff; --cardedge:#cbd5e1;
   --eng:#2563eb; --engsoft:#e8f0ff; --hlp:#c2410c; --hlpsoft:#fff0e4; --off:#94a3b8;
@@ -45,7 +45,7 @@ text { font-family: 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, 'Liberation 
 </style>
 <rect x="0.5" y="0.5" width="899" height="794" rx="16" class="panel"/>
 <text x="24.0" y="44.0" font-size="26" font-weight="700" text-anchor="start">Qwen3.8-27B</text>
-<text x="24.0" y="70.0" font-size="14.5" class="muted" text-anchor="start">3 cards share every layer · 8 sessions · one may use about 930,000 tokens</text>
+<text x="24.0" y="70.0" font-size="14.5" class="muted" text-anchor="start">3 cards share every layer · 8 sessions · one may use the whole cache</text>
 <line x1="24" y1="99" x2="46" y2="99" class="out" stroke-width="3"/>
 <path d="M44,93.5 L54,99 L44,104.5 Z" class="out-head"/>
 <text x="61.0" y="104.0" font-size="13" class="muted" text-anchor="start">each card&#x27;s part</text>

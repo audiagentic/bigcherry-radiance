@@ -1,7 +1,7 @@
 # BigCherry's build of Radiance: BigCherry main
 
 BigCherry generates this branch from Radiance v2.14.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/8f855ee9bede95297cd49bcbaf20807d628e3c72).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/b7294ef878b7dbbf9e1d685093ee90719167e3f6).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -20,7 +20,7 @@ these GPU targets: `gfx1201;gfx12-generic;gfx11-generic;gfx1100;gfx1150;gfx1151;
 list and compiles much faster. Each BigCherry kernel library builds for the
 cards in its own declaration, whatever the list says. BigCherry's own release
 bundle and its tests cover gfx1201, gfx1100 and gfx1030; the other targets are
-upstream's kernels, compiled here and not tested by BigCherry.
+upstream's kernels, which BigCherry does not test.
 
 [What each feature does and how to turn it on](docs/BIGCHERRY_FEATURES.md)
 

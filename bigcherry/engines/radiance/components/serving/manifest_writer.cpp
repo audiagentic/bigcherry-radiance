@@ -233,6 +233,8 @@ LedgerInputs ledger_inputs_of(const Resolved& r, const CachedPlan& measured, con
         li.checkpoints.share = share->get<std::string>();
         li.checkpoints.share_from = "calibration.checkpoint_share";
     }
+    if (const Json* target = calibrated(calibration, "checkpoint_target_slots"))
+        li.checkpoints.target_slots = target->get<uint64_t>();
     li.retention_keep = r.values.at("service").at("retention") == "keep";
     const v2::PlanHostKvTier& paged = measured.plan.host_kv_tier;
     const int64_t cached = card_cache_tokens(measured);
