@@ -18,7 +18,7 @@ struct TraceHeader {
     int64_t block_tokens, entry_bytes, vram_entries, host_mib, max_seqs, step_tokens;
     int64_t interval, quantum, snapshot_slots, copy_limit, copy_beside;
     bool early_publish;
-    std::string method, window, state, resume, checkpoint_policy;
+    std::string method, window, state, resume, checkpoint_policy, prefill_governor;
 };
 
 struct TraceEvent {
@@ -107,6 +107,7 @@ inline TraceHeader read_trace_header(const std::unordered_map<std::string, std::
         fields.contains("copy_beside") ? trace_integer(get("copy_beside")) : -1,
         trace_integer(get("early_publish")) == 1,
         get("method"), get("window"), get("state"), get("resume"), get("checkpoint_policy", "default"),
+        get("prefill_governor", ""),
     };
     if (h.block_tokens == 0 || h.entry_bytes == 0 || h.vram_entries == 0 || h.max_seqs == 0 || h.step_tokens == 0 ||
         trace_integer(get("early_publish")) > 1 ||

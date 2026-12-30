@@ -2073,7 +2073,9 @@ class Owner {
         try {
             std::vector<std::string> helpers;
             for (const auto& path : helper_logs_) helpers.push_back(read_file(path));
-            const std::string line = bc::serving::start_rates(read_file(engine_log_), helpers, total_s);
+            const auto seconds = [&](const char* key) { return record_.at("phases_ms").value(key, 0.0) / 1000.0; };
+            const std::string line = bc::serving::start_rates(read_file(engine_log_), helpers, total_s,
+                seconds("measure"), seconds("runtime_identity"), seconds("helper_start"));
             if (!line.empty()) std::cerr << "bc-serve: " << line << '\n';
         } catch (const std::exception& e) {
             std::cerr << "bc-serve: start rates not reported: " << e.what() << '\n';

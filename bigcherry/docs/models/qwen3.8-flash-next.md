@@ -2,39 +2,27 @@
 
 A mixture-of-experts model that is larger than any of our cards. One card runs it; three helper cards compute most of the experts.
 
-```mermaid
-flowchart LR
-  classDef engine fill:#dbeafe,stroke:#2563eb,color:#111
-  classDef helper fill:#ffedd5,stroke:#c2410c,color:#111
-  classDef memory fill:#f3f4f6,stroke:#6b7280,color:#111
-  E["<b>Radeon AI PRO R9700</b><br/>runs all layers<br/>INT8 KV cache<br/>the experts that still fit"]
-  A["<b>RX 7900 XTX</b><br/>helper: the busiest experts"]
-  B["<b>RX 7900 XTX</b><br/>helper: the busiest experts"]
-  C["<b>RX 6900 XT</b><br/>helper: some of the least used experts"]
-  H[("<b>Main memory</b><br/>rows to the helpers, results back<br/>saved conversations<br/>experts that fit on no card")]
-  E <--> H
-  A <--> H
-  B <--> H
-  C <--> H
-  class E engine
-  class A,B,C helper
-  class H memory
-```
+![Qwen3.8-Flash-Next: what each card holds and how one step flows](qwen3.8-flash-next.svg)
 
 The helpers do not join the split. For each layer they receive the rows for their experts, compute them and send the results back. While a prompt is being read, each helper adds its results up first and returns one sum; on the few rows of a reply step it does not.
+
+- Each helper queues its next rows ahead.
+- Which experts go where is decided at the start from a saved record of earlier use. Use is recorded every second, for a later ranking. The INT8 KV cache takes the memory the experts leave; experts that fit on no card stay in main memory.
+- The drafter guesses up to 4 tokens a step, fewer when guesses miss or the load is high. A waiting prompt is read without reply steps between its pieces.
+- Conversations that leave the card are kept in main memory and come back without being read again. A repeated beginning resumes at the nearest checkpoint, one every 4,096 tokens.
 
 ## Speed
 
 <!-- generated:figures -->
 | Measured | One client | Eight clients together |
 | --- | ---: | ---: |
-| Everyday prompts, tokens a second | 141 | 382 |
-| Repetitive text, tokens a second | 163 | 380 |
-| Time for one decode step, everyday prompts | 18.9 ms | 42.8 ms |
+| Everyday prompts, tokens a second | 140 | 388 |
+| Repetitive text, tokens a second | 170 | 391 |
+| Time for one decode step, everyday prompts | 18.8 ms | 40.7 ms |
 
-A new long prompt that joins four running replies gets its first token after 2.2 s.
+A prompt of 35K tokens is read at 3,075 tokens a second. A new long prompt that joins four running replies gets its first token after 2.3 s.
 
-BC Radiance 2140.0.0, 29 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
+Release test of BC Radiance 2140.2.0, 30 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
 <!-- /generated -->
 
 ## Why this layout

@@ -1,9 +1,11 @@
 #pragma once
 
+#include "bc_prefill_governor.h"
 #include "cache_rig.h"
 #include "replay_trace.h"
 
 #include <map>
+#include <optional>
 
 namespace bc::kv_cache::test {
 
@@ -11,12 +13,15 @@ struct ReplayOptions {
     std::string method;
     int64_t vram_entries = 0, host_entries = -1, snapshot_slots = -1, copy_limit = -1;
     bool check_each_release = false;
+    std::optional<std::string> prefill_governor;
 };
 
 struct ReplayResult {
     int64_t resumed = 0, recorded = 0, prefilled = 0, waits = 0, delayed = 0;
     int64_t whole = 0, returns = 0, unfinished = 0;
     std::map<int64_t, int64_t> differences;
+    std::map<int64_t, int64_t> first_step_differences;
+    size_t missing_first_steps = 0;
     Result cache;
 };
 
@@ -26,10 +31,20 @@ inline std::string trace_method(const TraceHeader& h) {
     return std::string(name);
 }
 
+inline rad::PrefillGovernor replay_governor(const TraceHeader& header, const ReplayOptions& options) {
+    rad::PrefillGovernor governor;
+    const auto& spec = options.prefill_governor ? *options.prefill_governor : header.prefill_governor;
+    std::string error;
+    if (!rad::PrefillGovernor::parse(spec, &governor, &error))
+        throw std::runtime_error("prefill governor: " + error);
+    return governor;
+}
+
 class CacheReplay {
 public:
     CacheReplay(const ReplayTrace& trace, const ReplayOptions& options)
-        : trace_(trace), h_(trace.header), method_(options.method.empty() ? trace_method(h_) : options.method),
+        : trace_(trace), h_(trace.header), governor_(replay_governor(h_, options)),
+          method_(options.method.empty() ? trace_method(h_) : options.method),
           gpu_(capacity(options.vram_entries ? options.vram_entries : h_.vram_entries, "VRAM entries")),
           host_(capacity(options.host_entries < 0 ? host_entries(h_) : options.host_entries, "host entries")),
           rig_(method_.c_str(), gpu_, host_, 0, 0, h_.step_tokens,
@@ -58,6 +73,7 @@ public:
         rig_.check();
         result_.cache = rig_.result();
         result_.waits = result_.cache.waits;
+        result_.missing_first_steps = first_.size() - result_.first_step_differences.size();
         return std::move(result_);
     }
 
@@ -66,11 +82,11 @@ private:
         std::vector<int32_t> prompt;
         std::vector<int32_t> tokens;
         int64_t tail;
-        int64_t first_step, finish_step;
+        int64_t first_step = 0, finish_step;
         int64_t computed = 0, reused = 0, published = 0;
         int64_t recorded_limit = 0;
         std::vector<int64_t> snapshots;
-        bool admitted = false, pending = false, first_token = false, delayed = false;
+        bool admitted = false, pending = false, first_token = false, delayed = false, preempted = false;
     };
 
     static int capacity(int64_t n, const char* name) {
@@ -96,11 +112,9 @@ private:
 
     void arrive(const TraceEvent& e) {
         auto finish = ends_.find(e.request);
-        auto first_token = first_.find(e.request);
         Live r{};
         r.prompt = trace_.prompt_tokens(e.tail, e.tokens, e.request);
         r.tail = e.tail;
-        r.first_step = first_token == first_.end() ? std::numeric_limits<int64_t>::max() : first_token->second;
         r.finish_step = finish == ends_.end() ? e.step : finish->second->step;
         if (finish == ends_.end()) {
             r.tokens = r.prompt;
@@ -125,6 +139,7 @@ private:
             return;
         }
         r.admitted = true;
+        r.preempted = false;
         r.computed = r.reused = r.published = hit->resumed;
         result_.resumed += hit->resumed;
         result_.differences[id] += hit->resumed;
@@ -164,14 +179,21 @@ private:
         if (prefill > 0 && h_.early_publish) publish(id, r);
     }
 
+    void note_first_step(int64_t id, Live& r, int64_t step) {
+        r.first_token = true;
+        r.first_step = step;
+        const auto recorded = first_.find(id);
+        if (recorded != first_.end()) result_.first_step_differences.try_emplace(id, step - recorded->second);
+    }
+
     void advance(int64_t step) {
         int64_t left = h_.step_tokens;
         int64_t remaining = 0;
         bool decode_only = true;
         bool includes_decode = false;
-        for (auto& [id, r] : live_) {
+        const auto place = [&](int64_t id, Live& r) {
             if (r.pending) admit(id, r);
-            if (!r.admitted) continue;
+            if (!r.admitted) return;
             const auto prompt = (int64_t)r.prompt.size();
             if (!r.first_token || r.computed < prompt) {
                 decode_only = false;
@@ -179,7 +201,8 @@ private:
                 grow(id, r, std::min(left, prompt - r.computed));
                 left -= r.computed - previous;
                 remaining += prompt - r.computed;
-                continue;
+                if (!r.first_token && r.computed >= prompt) note_first_step(id, r, step + 1);
+                return;
             }
             includes_decode = true;
             const auto reply = (int64_t)r.tokens.size() - prompt;
@@ -187,8 +210,26 @@ private:
             const auto elapsed = std::min(duration, step - r.first_step + 1);
             const auto target = prompt + (int64_t)((__int128)reply * elapsed / duration);
             grow(id, r, target - r.computed);
+        };
+        // L already fixes when the admission gate passed. Apply the engine's
+        // order to work that is eligible now, using this method's actual hit.
+        if (governor_.remaining && live_.size() > 1) {
+            std::vector<std::pair<int64_t, int64_t>> order;
+            order.reserve(live_.size());
+            for (const auto& [id, r] : live_) {
+                const auto left = std::max<int64_t>(0, (int64_t)r.prompt.size() - r.computed);
+                order.emplace_back(governor_.key(left, left <= 1 || r.preempted), id);
+            }
+            std::sort(order.begin(), order.end());
+            for (const auto& entry : order) place(entry.second, live_.at(entry.second));
+        } else {
+            for (auto& [id, r] : live_) place(id, r);
         }
         rig_.tick(decode_only, includes_decode ? 0 : remaining);
+        if (!h_.early_publish) {
+            for (auto& [id, r] : live_)
+                if (r.admitted && r.first_token && r.first_step == step + 1) publish(id, r);
+        }
     }
 
     void finish(int64_t id, Live& r, const TraceEvent& event) {
@@ -228,12 +269,9 @@ private:
             r.snapshots.clear();
             if (r.admitted) publish(id, r);
             rig_.release((uint64_t)id);
+            r.preempted = r.admitted || r.pending;
             r.admitted = false;
-            r.first_token = r.first_step <= event.step;
             admit(id, r);
-        } else if (event.kind == 'T') {
-            if (r.admitted) publish(id, r);
-            r.first_token = true;
         } else if (event.kind == 'S') {
             if (h_.state != "paged" && (r.admitted || r.pending) && event.tokens > r.reused) {
                 if (r.admitted && event.tokens <= r.computed)
@@ -241,7 +279,7 @@ private:
                 else
                     r.snapshots.push_back(event.tokens);
             }
-        } else {
+        } else if (event.kind == 'F') {
             finish(id, r, event);
             live_.erase(id);
             if (check_each_release_) rig_.check();
@@ -250,6 +288,7 @@ private:
 
     const ReplayTrace& trace_;
     const TraceHeader& h_;
+    rad::PrefillGovernor governor_;
     std::string method_;
     int gpu_, host_;
     Carousel rig_;

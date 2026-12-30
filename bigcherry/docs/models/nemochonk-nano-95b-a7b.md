@@ -2,21 +2,7 @@
 
 A mixture-of-experts model with sparse attention, held completely on three cards, with room for about 2.7 million cached tokens.
 
-```mermaid
-flowchart LR
-  classDef engine fill:#dbeafe,stroke:#2563eb,color:#111
-  classDef helper fill:#ffedd5,stroke:#c2410c,color:#111
-  classDef memory fill:#f3f4f6,stroke:#6b7280,color:#111
-  A["<b>RX 7900 XTX</b><br/>half the dense feed-forward<br/>214 experts a layer"]
-  B["<b>RX 7900 XTX</b><br/>half the dense feed-forward<br/>214 experts a layer"]
-  C["<b>Radeon AI PRO R9700</b><br/>sparse attention and its index<br/>the whole KV cache<br/>84 experts a layer"]
-  H[("<b>Main memory</b><br/>card-to-card exchange<br/>image encoder<br/>saved conversations")]
-  A <--> H
-  B <--> H
-  C <--> H
-  class A,B,C engine
-  class H memory
-```
+![NemoChonk Nano 95B-A7B: what each card holds and how one step flows](nemochonk-nano-95b-a7b.svg)
 
 The cards do different jobs. The R9700 has the most memory, so it does the attention and holds the whole cache; the XTX do the dense arithmetic and most of the experts.
 
@@ -25,13 +11,13 @@ The cards do different jobs. The R9700 has the most memory, so it does the atten
 <!-- generated:figures -->
 | Measured | One client | Eight clients together |
 | --- | ---: | ---: |
-| Everyday prompts, tokens a second | 194 | 586 |
-| Repetitive text, tokens a second | 306 | 1099 |
-| Time for one decode step, everyday prompts | 11.7 ms | 23.9 ms |
+| Everyday prompts, tokens a second | 194 | 610 |
+| Repetitive text, tokens a second | 308 | 1108 |
+| Time for one decode step, everyday prompts | 11.7 ms | 22.8 ms |
 
-A new long prompt that joins four running replies gets its first token after 3.1 s.
+A prompt of 34K tokens is read at 3,841 tokens a second. A new long prompt that joins four running replies gets its first token after 3.1 s.
 
-BC Radiance 2140.0.0, 29 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
+Release test of BC Radiance 2140.2.0, 30 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
 <!-- /generated -->
 
 ## Why this layout

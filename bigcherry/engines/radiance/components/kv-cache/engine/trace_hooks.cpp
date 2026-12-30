@@ -56,6 +56,7 @@ void Scheduler::trace_open(const IdleTiers& tiers, int64_t copy_limit, int64_t c
             " resume=" + (geo_.exact ? "exact" : "nearest") + " " + kv("snapshot_slots", cfg_.checkpoint_slots),
         std::string("checkpoint_policy=") + (checkpoint_policy ? checkpoint_policy : "default") + " " +
             kv("copy_limit", copy_limit) + " " + kv("copy_beside", copy_beside),
+        "prefill_governor=" + gov_.describe(),
     };
     std::string error;
     trace_ = bc::kv_trace::Recorder::open(o, &error);

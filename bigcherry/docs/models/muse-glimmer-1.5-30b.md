@@ -2,21 +2,7 @@
 
 A dense model with image input and int8 weights, shared by three unequal cards with room for about 2.4 million cached tokens.
 
-```mermaid
-flowchart LR
-  classDef engine fill:#dbeafe,stroke:#2563eb,color:#111
-  classDef helper fill:#ffedd5,stroke:#c2410c,color:#111
-  classDef memory fill:#f3f4f6,stroke:#6b7280,color:#111
-  A["<b>RX 7900 XTX</b><br/>copy of the first KV head<br/>7,424 feed-forward rows"]
-  B["<b>RX 7900 XTX</b><br/>copy of the first KV head<br/>7,424 feed-forward rows"]
-  C["<b>Radeon AI PRO R9700</b><br/>the second KV head<br/>5,120 feed-forward rows"]
-  H[("<b>Main memory</b><br/>card-to-card exchange<br/>image encoder<br/>saved conversations")]
-  A <--> H
-  B <--> H
-  C <--> H
-  class A,B,C engine
-  class H memory
-```
+![Muse Glimmer 1.5 30B: what each card holds and how one step flows](muse-glimmer-1.5-30b.svg)
 
 The model has only two KV heads. Each XTX keeps a copy of the first and the R9700 keeps the second, so all three can take part in attention.
 
@@ -25,13 +11,13 @@ The model has only two KV heads. Each XTX keeps a copy of the first and the R970
 <!-- generated:figures -->
 | Measured | One client | Eight clients together |
 | --- | ---: | ---: |
-| Everyday prompts, tokens a second | 136 | 454 |
-| Repetitive text, tokens a second | 306 | 698 |
-| Time for one decode step, everyday prompts | 22.6 ms | 33.8 ms |
+| Everyday prompts, tokens a second | 139 | 486 |
+| Repetitive text, tokens a second | 307 | 710 |
+| Time for one decode step, everyday prompts | 22.5 ms | 33.2 ms |
 
-A new long prompt that joins four running replies gets its first token after 6.6 s.
+A prompt of 32K tokens is read at 2,613 tokens a second. A new long prompt that joins four running replies gets its first token after 6.0 s.
 
-BC Radiance 2140.0.0, 29 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
+Release test of BC Radiance 2140.2.0, 30 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
 <!-- /generated -->
 
 ## Why this layout
