@@ -2,6 +2,7 @@
 // (build_manifest), for EVERY layout the release ships (layouts/radiance/*/*.yaml, read as test_config_fixture.h does) on the
 // card-free four-card host. They must agree byte for byte; a layout the full path refuses must be refused by the plan alone too.
 #include "manifest_writer.h"
+#include "owner_map.h"
 #include "test_manifest_fixture.h"
 #include "test_native_session_fixture.h"
 #include "v2/manifest.h"
@@ -135,7 +136,7 @@ int main() {
         std::optional<sv::BuiltManifest> full;
         std::optional<sv::OwnerPlan> plan;
         try { full = sv::build_manifest(inputs); } catch (const std::exception& e) { full_error = e.what(); }
-        try { plan = sv::plan_owner_map(inputs); } catch (const std::exception& e) { plan_error = e.what(); }
+        try { plan = sv::plan_owner_map(inputs, true); } catch (const std::exception& e) { plan_error = e.what(); }
         if (!full) {
             std::printf("owner-plan %-36s full manifest refused: %s\n", layout.c_str(), full_error.substr(0, 90).c_str());
             ++refused;
@@ -148,6 +149,38 @@ int main() {
         check(back.ok(), layout + ": the built manifest reads back");
         const size_t n = full->document.at("spec").at("processes").at("helpers").size();
         check(plan->helper_settings.size() == n, layout + ": one effective setting per helper");
+        if (n == 0) {
+            check(plan->placement.empty() && sv::expert_placement_table(plan->placement).find("no helpers") != std::string::npos,
+                  layout + ": engine-only explanation");
+        } else {
+            const auto& spec = full->document.at("spec");
+            const size_t engines = spec.at("processes").at("engine").at("device").at("gpus").size();
+            check(plan->placement.size() == engines + n + 1, layout + ": one projection per card and for RAM");
+            check(plan->placement.back().at("planned").is_null(), layout + ": RAM is unknown before measurement");
+            check(plan->placement.at(0).at("from") == "estimated, measured at the first start",
+                  layout + ": estimated engine provenance");
+            uint64_t total = plan->placement.at(0).at("planned").is_null() ? 0
+                             : plan->placement.at(0).at("planned").get<uint64_t>();
+            for (size_t i = 0; i < n; ++i) {
+                const auto& helper = plan->placement.at(engines + i);
+                const auto& expert_set = want.at("helpers").at(i);
+                check(helper.at("planned") == expert_set.at("count") && helper.at("bytes") == expert_set.at("bytes"),
+                      layout + ": exact helper ownership and device bytes");
+                check(helper.at("traffic_pct").is_null(), layout + ": a hot-first ranking has no raw traffic share");
+                check(helper.at("ranking") == "", layout + ": the estimate leaves ranking ranges open");
+                total += helper.at("planned").get<uint64_t>();
+            }
+            if (engines == 1) check(total == 4 * experts, layout + ": every fixture expert assigned");
+            auto projected = plan->placement;
+            const auto& first = projected.at(engines);
+            const auto held = first.at("planned").get<uint64_t>() - 1;
+            Json reports;
+            reports["features"]["helper_prequeue"]["helpers"] = Json::array({{{"experts", held}, {"bytes", 1024}}});
+            sv::apply_held_experts(projected, reports);
+            check(projected.at(engines).at("held") == held &&
+                      sv::expert_placement_table(projected).find("(held / planned)") != std::string::npos,
+                  layout + ": status reports and marks the actual helper count");
+        }
         for (size_t i = 0; i < n; ++i) {
             const auto& got = plan->helper_settings[i];
             const auto exp = sv::v2::effective_helper_settings(back.value(), i);
@@ -173,6 +206,39 @@ int main() {
                 for (const char* part : {"lanes_bytes", "pointer_banks_bytes", "slot_map_bytes", "incoming_slot_bytes", "total_bytes"})
                     card[part] = 0;
             measured.calibration_cache = store;
+            const auto stored_spec = sv::build_manifest(measured).document.at("spec");
+            const auto stored = sv::expert_placement(stored_spec);
+            check(stored.at(0).at("from") == "stored plan", "measured engine provenance is stored");
+            uint64_t assigned = 0;
+            for (const auto& row : stored) assigned += row.at("planned").get<uint64_t>();
+            check(assigned == 4 * experts, "stored plan covers all standard experts across cards and RAM");
+            // Model a receipt with four experts left on the engine path, of
+            // which only three fit in the reservation. The real manifest
+            // fixture above keeps its authenticated owner-map scope.
+            auto partial_spec = stored_spec;
+            partial_spec["handoff"]["placement"]["engine_resident_units"] = 3;
+            auto& head = partial_spec["plan"]["owner_map"]["helpers"][0];
+            auto& head_experts = head.at("experts");
+            const auto original = head_experts.size();
+            head_experts.erase(head_experts.begin(), head_experts.begin() + 4);
+            head["count"] = head_experts.size();
+            head["bytes"] = head.at("bytes").get<uint64_t>() / original * head_experts.size();
+            const auto partial = sv::expert_placement(partial_spec);
+            check(partial.at(0).at("planned") == 3 && partial.back().at("planned") == 1,
+                  "the RAM row holds the expert outside the reservation");
+            auto two_rank_spec = partial_spec;
+            two_rank_spec["processes"]["engine"]["device"]["gpus"].push_back("0000:04:00.0");
+            const auto two_rank = sv::expert_placement(two_rank_spec);
+            for (size_t rank = 0; rank < 2; ++rank)
+                check(two_rank.at(rank).at("planned").is_null() && two_rank.at(rank).at("traffic_pct").is_null(),
+                      "engine ranks without individual planned counts have no estimate");
+            auto counter_spec = stored_spec;
+            counter_spec["handoff"]["placement"]["heat_form"] = "counts";
+            const auto counted = sv::expert_placement(counter_spec);
+            double total_share = 0;
+            for (const auto& row : counted)
+                if (row.at("traffic_pct").is_number()) total_share += row.at("traffic_pct").get<double>();
+            check(total_share > 99.999 && total_share < 100.001, "raw count traffic shares cover the expert set");
             const auto placement = [&](const char* moves) {
                 measured.resolved.values["handoff"]["live_moves"] = moves;
                 return sv::build_manifest(measured).document.at("spec").at("handoff").at("placement");

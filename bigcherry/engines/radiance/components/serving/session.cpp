@@ -1,3 +1,4 @@
+#include "owner_map.h"
 #include "session.h"
 #include "effective.h"
 #include "effective_features.h"
@@ -1490,6 +1491,11 @@ class Owner {
                 write_atomic(s_.run_dir / feature_state::kFileName, observed.entries.dump(2) + "\n");
                 record_["feature_states"] = observed.entries;
                 const auto& spec = document.at("spec");
+                try {
+                    record_["expert_placement"] = expert_placement(spec);
+                } catch (const std::exception& error) {
+                    record_["expert_placement_error"] = error.what();
+                }
                 const auto& helpers = spec.at("processes").at("helpers");
                 if (helpers.empty()) {
                     record_["calibration_record"] = Json{
@@ -2025,9 +2031,19 @@ class Owner {
             }
         }
         record_["effective"] = effective_;
+        if (record_.contains("expert_placement")) {
+            try {
+                apply_held_experts(record_["expert_placement"], effective_);
+            } catch (const std::exception& error) {
+                std::cerr << "bc-serve: cannot update expert placement: " << error.what() << '\n';
+            }
+        }
         auto& report = record_.at("effective");
         compare_start(report);
-        std::cout << effective::summary(report) << std::flush;
+        std::cout << effective::summary(report);
+        if (record_.contains("expert_placement"))
+            std::cout << expert_placement_table(record_.at("expert_placement"));
+        std::cout << std::flush;
         try {
             write_atomic(s_.run_dir / "effective.v1.json", report.dump(2) + "\n");
         } catch (const std::exception&) {
@@ -4322,14 +4338,14 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
     if (in.step_phase_trace && !native_inspection.step_phase_trace)
         throw PlanFailed("step-phase trace requires the radiance-diag source (rad0055)");
     if (in.native_preflight) {
-        // Same inspection and reconcile as a start (above); nothing past it runs: no cache reuse, writer, power
-        // admission, engine or helper child, so no GPU is touched.
+        // The inspector can project a matching receipt or plan a first estimate.
+        // Neither path admits power, starts serving processes or measures a card.
         out.native_preflight_receipt = native_inspection.receipt;
-        out.native_preflight_values = resolve(in.options, facts, &native_inspection.settings).values;
+        const Resolved resolved = resolve(in.options, facts, &native_inspection.settings);
+        out.native_preflight_values = resolved.values;
         if (in.rekey_dry_run) {
             if (in.work_root.empty())
                 throw PlanFailed("records-rekey: --work-root is required (the named-config store lives there)");
-            const Resolved resolved = resolve(in.options, facts, &native_inspection.settings);
             const auto key = [&](bool before) {
                 return *named_cache(in, native_inspection, resolved, facts, engine, helper_binary, run_dir, &snapshot, before);
             };
@@ -4338,6 +4354,33 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
             out.rekey_new_key = now.key;
             out.rekey_outcome = rekey_outcome_name(rekey_stored_measurement(
                 old.index, now.index, now.key, now.model_digest, now.inputs.at("model_artifact"), *in.rekey_dry_run));
+        } else if (resolved.manifest.at("process_helpers").empty()) {
+            out.summary["expert_placement"] = Json::array();
+        } else {
+            try {
+                if (!in.work_root.empty()) {
+                    const auto cache = named_cache(in, native_inspection, resolved, facts, engine, helper_binary, run_dir, &snapshot);
+                    const auto reuse = lookup_stored_manifest(cache->index, cache->key, cache->inputs);
+                    if (!reuse.manifest.empty() && load_carried_measurement(reuse.manifest).carried) {
+                        const auto saved = Json::parse(read_manifest_file(reuse.manifest));
+                        out.summary["expert_placement"] = expert_placement(saved.at("spec"));
+                    }
+                }
+                if (!out.summary.contains("expert_placement")) {
+                    ManifestInputs estimate;
+                    estimate.resolved = resolved;
+                    estimate.native_config = snapshot;
+                    estimate.profile = "production";
+                    estimate.instance_id = new_instance_id();
+                    estimate.producer_sha256 = file_sha256(in.self);
+                    estimate.calibration_cache = in.options.calibration_cache;
+                    estimate.s10.power_profile = native_inspection.x_bigcherry.power_profile();
+                    estimate.s10.power_rules = selected_power_rules(native_inspection.power_profiles, estimate.s10.power_profile);
+                    out.summary["expert_placement"] = plan_owner_map(estimate, true).placement;
+                }
+            } catch (const std::exception& error) {
+                out.summary["expert_placement_error"] = error.what();
+            }
         }
         out.port = native_inspection.settings.port;
         return out;

@@ -1855,7 +1855,9 @@ void session_engine_plan(Fixture& t) {
                                               "--model-root", native_root.string(), "--sys-root", t.root.string(),
                                               "--engine-binary", (build / "bin/radiance").string()}, native_overrides);
             if (result.exit_code != 0) throw std::runtime_error("named explain failed: " + result.output);
-            const auto manifest = Json::parse(result.output).at("manifest");
+            const auto decoded = Json::parse(result.output);
+            assert(decoded.at("expert_placement").empty());
+            const auto manifest = decoded.at("manifest");
             assert(manifest.at("values").at("layout").at("engine_cards") == session_resolved.values.at("layout").at("engine_cards"));
             assert(manifest.at("values").at("engine").at("model") == model.string());
             assert(manifest.at("facts").at("gpus") == session_facts.at("gpus"));

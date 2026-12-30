@@ -11,6 +11,7 @@
 #include "manifest_power.h"
 #include "lab_experiment.h"
 #include "manifest_writer.h"
+#include "owner_map.h"
 #include "plan_cache.h"
 #include "power_qualification.h"
 #include "power_io.h"
@@ -449,6 +450,10 @@ int session_command(const std::string& cmd, int argc, char** argv) {
             std::cout << "manifest " << reply->at("manifest").get<std::string>() << '\n';
         if (reply->contains("effective"))
             std::cout << bc::serving::effective::summary(reply->at("effective"));
+        if (reply->contains("expert_placement"))
+            std::cout << bc::serving::expert_placement_table(reply->at("expert_placement"));
+        else if (reply->contains("expert_placement_error"))
+            std::cout << "Expert placement unavailable: " << reply->at("expert_placement_error").get<std::string>() << '\n';
         if (reply->contains("calibration_record")) {
             const auto& selected = reply->at("calibration_record");
             std::cout << "calibration " << selected.at("status").get<std::string>();
@@ -754,62 +759,84 @@ int explain_command(int argc, char** argv) {
     if (described.run_dir.empty())
         described.run_dir = "run-dir";
     const auto resolved = bc::serving::resolve(described, bc::serving::detect(opts.sys_root));
-    if (!native_config.empty()) {
+    const bool explicit_native = !native_config.empty();
+    Json placement = Json::array();
+    std::string placement_error;
+    if (explicit_native || !resolved.manifest.at("process_helpers").empty()) {
         ss::EnginePlanInputs preflight;
         preflight.options = opts;
         preflight.named_config = name;
         preflight.self = self;
         preflight.engine_binary = engine_binary;
-        preflight.native_admission = ss::NativeAdmissionRequest{native_config, opts.model_root, {}};
+        const fs::path yaml = explicit_native ? native_config : fs::path(opts.inspected->yaml_path);
+        preflight.native_admission = ss::NativeAdmissionRequest{yaml, opts.model_root, {}};
         preflight.native_preflight = true;
-        if (rekey) {
-            preflight.work_root = work_root;
-            preflight.rekey_dry_run = dry_run;
-        }
-        // The planner's scratch directory: nothing persistent is written, no child outlives the inspector.
-        char scratch[] = "/tmp/bc-explain-XXXXXX";
-        if (!::mkdtemp(scratch))
-            throw std::runtime_error("explain: cannot create a scratch directory");
-        struct Cleanup {
-            fs::path path;
-            ~Cleanup() { std::error_code ignored; fs::remove_all(path, ignored); }
-        } cleanup{scratch};
+        preflight.work_root = work_root;
+        if (rekey) preflight.rekey_dry_run = dry_run;
         try {
+            // The planner's scratch directory is removed at the end of inspection.
+            char scratch[] = "/tmp/bc-explain-XXXXXX";
+            if (!::mkdtemp(scratch))
+                throw std::runtime_error("explain: cannot create a scratch directory");
+            struct Cleanup {
+                fs::path path;
+                ~Cleanup() { std::error_code ignored; fs::remove_all(path, ignored); }
+            } cleanup{scratch};
             const ss::EngineStart plan = ss::plan_engine_only(preflight, scratch, reading);
             const Json& report = plan.native_preflight_receipt;
             if (rekey) {
                 std::cout << name << ": " << plan.rekey_outcome << '\n';
                 return 0;
             }
-            if (json) {
-                std::cout << Json{{"result", "pass"}, {"config", name}, {"values", plan.native_preflight_values},
-                                  {"parsed_scheduler", report.at("engine").at("scheduler")},
-                                  {"model_identity_cache", cache_note}}.dump(2) << '\n';
+            placement = plan.summary.value("expert_placement", Json::array());
+            placement_error = plan.summary.value("expert_placement_error", std::string{});
+            if (explicit_native && json) {
+                Json output = {{"result", "pass"}, {"config", name}, {"values", plan.native_preflight_values},
+                               {"parsed_scheduler", report.at("engine").at("scheduler")},
+                               {"model_identity_cache", cache_note}};
+                for (const char* key : {"expert_placement", "expert_placement_error"})
+                    if (plan.summary.contains(key)) output[key] = plan.summary.at(key);
+                std::cout << output.dump(2) << '\n';
                 return 0;
             }
-            std::cout << "native admission preflight: PASS\n  " << cache_note << "\n  config " << name << "\n  yaml " << native_config.string()
-                      << "\n  snapshot " << report.at("snapshot").at("sha256").get<std::string>() << "\n  model "
-                      << report.at("engine").at("model").get<std::string>() << "\n  tp "
-                      << report.at("engine").at("tp").get<int>() << ", cards " << report.at("engine").at("cards").dump()
-                      << ", port " << plan.port << "\n  parsed scheduler " << report.at("engine").at("scheduler").dump() << '\n';
-            return 0;
+            if (explicit_native) {
+                std::cout << "native admission preflight: PASS\n  " << cache_note << "\n  config " << name << "\n  yaml " << native_config.string()
+                          << "\n  snapshot " << report.at("snapshot").at("sha256").get<std::string>() << "\n  model "
+                          << report.at("engine").at("model").get<std::string>() << "\n  tp "
+                          << report.at("engine").at("tp").get<int>() << ", cards " << report.at("engine").at("cards").dump()
+                          << ", port " << plan.port << "\n  parsed scheduler " << report.at("engine").at("scheduler").dump() << '\n';
+                if (placement_error.empty())
+                    std::cout << bc::serving::expert_placement_table(placement);
+                else
+                    std::cout << "Expert placement unavailable: " << placement_error << '\n';
+                return 0;
+            }
         } catch (const ss::PlanFailed& error) {
-            std::cout << "native admission preflight: REFUSED\n  config " << name << "\n  " << error.what() << '\n';
-            return 1;
+            if (explicit_native) {
+                std::cout << "native admission preflight: REFUSED\n  config " << name << "\n  " << error.what() << '\n';
+                return 1;
+            }
+            placement_error = error.what();
+        } catch (const std::exception& error) {
+            if (explicit_native) throw;
+            placement_error = error.what();
         }
     }
     if (json) {
-        std::cout << Json{{"config", name},
-                          {"values", resolved.values},
-                          {"provenance", resolved.provenance},
-                          {"hash", resolved.hash},
-                          {"manifest", resolved.manifest},
-                          {"model_identity_cache", cache_note}}
-                         .dump(2)
-                  << '\n';
+        Json output = {{"config", name},
+                       {"values", resolved.values},
+                       {"provenance", resolved.provenance},
+                       {"hash", resolved.hash},
+                       {"manifest", resolved.manifest},
+                       {"model_identity_cache", cache_note}};
+        if (placement_error.empty()) output["expert_placement"] = placement;
+        else output["expert_placement_error"] = placement_error;
+        std::cout << output.dump(2) << '\n';
     } else {
         explain(resolved);
         std::cout << cache_note << '\n';
+        if (placement_error.empty()) std::cout << bc::serving::expert_placement_table(placement);
+        else std::cout << "Expert placement unavailable: " << placement_error << '\n';
     }
     return 0;
 }
