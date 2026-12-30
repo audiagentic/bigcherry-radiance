@@ -1,7 +1,7 @@
 {
   "bundle_name": null,
   "bundle_sha256": null,
-  "commit": "432daaa0df2d2dbc7e35f85d070170a21719721a",
+  "commit": "497a6c24889a9001aaacfba900178f19ad55f521",
   "patches": [
     {
       "digest": "e53ce45dc9ade8c31ad6c8fe6108742f1624bfca2aecbabed12c59eec7ab0d41",
@@ -56,7 +56,7 @@
       "id": "rad0048_abi44_kv_contract"
     },
     {
-      "digest": "65d2aaeafbf79423c23b54024c57c763e9720e299bc8c70bc57a3b10b89d984b",
+      "digest": "1a544fc096c362d037ea03e41b35b1a944316a43debf82732d406a1977751924",
       "id": "rad0056_b16i8_kv"
     },
     {
@@ -236,8 +236,8 @@
       "id": "rad0153_rsc69_draft_vocab_spans"
     }
   ],
-  "release": "432daaa0df2d2dbc7e35f85d070170a21719721a",
-  "source_tree_oid": "14aef2f469741ca7bbed487b5b4a5311af6bb8a8",
+  "release": "497a6c24889a9001aaacfba900178f19ad55f521",
+  "source_tree_oid": "1a89b1c66eca033704fa2616246a1c84476f134e",
   "upstream": "v2.14.0",
   "upstream_commit": "9de96b5faed138c869a36611e8f269d229454c4c"
 }

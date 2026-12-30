@@ -197,4 +197,24 @@ TEST(invalid_layout_refused_before_pool_setup) {
     CHECK_EQ(manager.plan_groups(wrong_page.program().kv_groups, cfg), RAD_E_INVAL);
 }
 
+
+TEST(latent_i8_group_binds_declared_row_width) {
+    Program p{};
+    p.kv_groups.resize(2);
+    auto& d = p.kv_groups[1].decl;
+    d.kind = RAD_KV_FULL;
+    d.dtype = RAD_I8;
+    d.n_head_kv = 1;
+    d.head_dim = 288;
+    // Hy4.1 has 512 codes, four f32 scales and 64 bf16 rotary columns.
+    d.state_dim[0] = 512 + 4 * 4 + 64 * 2;
+    KVGroupPlan plan{};
+    plan.n_layers = 1;
+    plan.block_size = 4;
+    plan.bytes_per_block = 4 * d.state_dim[0];
+    std::vector<KVPoolBinding> pools;
+    bind_kv_pools(p, [&](int32_t g) { return g == 1 ? &plan : nullptr; }, &pools);
+    CHECK_EQ(pools[1].shape[3], 656);
+}
+
 RAD_TEST_MAIN()
