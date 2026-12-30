@@ -1,7 +1,7 @@
 {
   "bundle_name": null,
   "bundle_sha256": null,
-  "commit": "8744404406be54293df3f4797acc4174f6ddf528",
+  "commit": "3efe669e303a659fa0fbdc8d68dd08533b8dbd46",
   "patches": [
     {
       "digest": "e53ce45dc9ade8c31ad6c8fe6108742f1624bfca2aecbabed12c59eec7ab0d41",
@@ -72,7 +72,7 @@
       "id": "rad0002_moe_remote_handoff"
     },
     {
-      "digest": "efdc30a0de4df9176da6a80d71b5d9881c17081fbc0b3fc14acd7a60997caae0",
+      "digest": "03570c7be687d282e9939f2f161d6abc1ab7447401331da292f229ab17bf2bff",
       "id": "rad0011_plan_memory"
     },
     {
@@ -104,7 +104,7 @@
       "id": "rad0081_tier_verify"
     },
     {
-      "digest": "0bbcf943f31d2f7ed7b04efec467b5a5429bbc958c7036b8fb968d7787d88deb",
+      "digest": "aa09611f37522662ce09894e6a43336e86cabaa1541ff1e48a6606cf7db07cb2",
       "id": "rad0082_kv_cache_method"
     },
     {
@@ -160,7 +160,7 @@
       "id": "rad0125_nck05_ownership"
     },
     {
-      "digest": "d9c3f5600c3f9ba289e60edc38249db179ef557b5e9339c37ab56b70b734695b",
+      "digest": "d44317d2ca202093db9537d9601d1a6cb3b2e2868db6f9fc9e7a7aedf200ff52",
       "id": "rad0126_nck06_nemochonk"
     },
     {
@@ -232,8 +232,8 @@
       "id": "rad0152_rum79_queue_pick"
     }
   ],
-  "release": "8744404406be54293df3f4797acc4174f6ddf528",
-  "source_tree_oid": "1fed0886dc46265426946b31c22a365649e68ddc",
+  "release": "3efe669e303a659fa0fbdc8d68dd08533b8dbd46",
+  "source_tree_oid": "883a1df786b782d2f1bb0c2cd25be2e3cb001513",
   "upstream": "v2.14.0",
   "upstream_commit": "9de96b5faed138c869a36611e8f269d229454c4c"
 }

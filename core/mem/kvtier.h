@@ -114,8 +114,8 @@ public:
         /* True when host_cap_bytes was zeroed specifically because the device has unified memory
          * and neither --prefix-cache-save nor --handoff-pool-mib requested a host arena. */
         bool    unified_off     = false;
-        /* The cache method's name; empty is the default one. */
-        std::string method;
+        /* Direct callers retain eager writeback. The engine assigns its method even when empty. */
+        std::string method = "copy-all";
     };
 
     int  configure(const Config& c);

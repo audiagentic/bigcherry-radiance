@@ -38,9 +38,12 @@ More cards made it slower: in December 2026 a third card in the split made a ste
 
 ## Settings
 
+<!-- generated:file -->
+The model file is [qwen4-35b-a3b-iq8r-df2.rad](https://huggingface.co/StillDeadcode/qwen4-35b-a3b-iq8r-rtn/blob/7e3f4bfd8a54687af4be6066ee30508b51b7e84b/qwen4-35b-a3b-iq8r-df2.rad), 54.2 GiB on Hugging Face, from StillDeadcode: IQ8R weights with a DFlash2 drafter. This is the earlier upload that we measured; the repository now also offers a newer file with another drafter.
+<!-- /generated -->
+
 Replace the model path, and adjust `cards` to your own numbering (`bc-serve --detect` lists
-the cards). The model file is a `.rad` container with IQ8R weights with a DFlash2 drafter; the home page links upstream's documentation, which
-explains converting.
+the cards).
 
 <!-- generated:settings -->
 ```yaml

@@ -37,6 +37,12 @@ if(RAD_BUILD_TESTS)
   # The retention comparison between the methods, and the tier's step-thread cost (reports, run by hand).
   add_executable(bc_kv_cache_carousel "${CMAKE_CURRENT_LIST_DIR}/tests/carousel.cpp")
   target_link_libraries(bc_kv_cache_carousel PRIVATE rad_core)
+  add_executable(bc_kv_cache_replay "${CMAKE_CURRENT_LIST_DIR}/tests/replay.cpp")
+  target_link_libraries(bc_kv_cache_replay PRIVATE rad_core)
+  add_executable(bc_kv_cache_replay_test "${CMAKE_CURRENT_LIST_DIR}/tests/trace_replay_test.cpp"
+      "${CMAKE_CURRENT_LIST_DIR}/trace_record.cpp")
+  target_link_libraries(bc_kv_cache_replay_test PRIVATE rad_core)
+  add_test(NAME bc_kv_cache_replay_test COMMAND bc_kv_cache_replay_test)
   add_executable(bc_kv_cache_cost_bench "${CMAKE_CURRENT_LIST_DIR}/tests/cost_bench.cpp")
   target_link_libraries(bc_kv_cache_cost_bench PRIVATE rad_core)
   add_executable(bc_kv_cache_contract_test "${CMAKE_CURRENT_LIST_DIR}/tests/contract_test.cpp")

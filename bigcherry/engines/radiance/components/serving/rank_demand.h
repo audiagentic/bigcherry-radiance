@@ -47,6 +47,9 @@ std::string admitted_ngram_placement(const EngineRankDemand& measured, bool has_
  * none, or carries no such facts. */
 bool every_rank_holds_its_experts(const EngineRankDemand& measured);
 
+/* Whole expert slots reported on one rank, including any capacity limit imposed by the engine. */
+std::optional<uint64_t> measured_expert_slots(const EngineRankGpuDemand& gpu);
+
 /* How many routed experts every rank can hold at once: the smallest floor(plane / unit) over the ranks (tensor-parallel puts
  * each expert on every rank). Throws, naming "remeasure", when a rank carries no expert-plane facts. */
 uint64_t engine_resident_units(const EngineRankDemand& measured);

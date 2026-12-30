@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <cerrno>
 #include <cstring>
+#include <cstdio>
 #include <stdexcept>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -57,7 +58,9 @@ uint64_t mailbox_reserve(const fs::path& folder, uint64_t current) {
         (st.st_size && (st.st_size != sizeof peak || pread(fd, &peak, sizeof peak, 0) != sizeof peak)) ||
         (current > peak && pwrite(fd, &current, sizeof current, 0) != sizeof current)) {
         if (fd >= 0) close(fd);
-        throw std::runtime_error("cannot record the helper mailbox reserve in " + folder.string());
+        std::fprintf(stderr, "keep-cache: cannot record helper mailbox size in %s, reserving 0 bytes\n",
+                     folder.c_str());
+        return 0;
     }
     close(fd);
     return peak > current ? peak - current : 0;

@@ -493,7 +493,9 @@ are dropped when a start needs the room, each with a log line. A start is sized
 as if they were free memory, so they never make the next model's cache smaller.
 On the shared-memory mount, each cache folder remembers the largest helper
 mailbox seen there. Saves reserve that space minus the current mailbox,
-which already occupies space. The first start with larger helpers can
+which already occupies space. If the size record cannot be read or updated,
+the owner logs a warning and reserves zero extra bytes for that save.
+The first start with larger helpers can
 still need to move or discard files.
 Before starting helpers, the owner also checks that their mailbox fits in
 shared memory. If needed it moves older kept files to the configured disk

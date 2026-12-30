@@ -40,9 +40,12 @@ The three cards share 2,426,400 cached tokens, against 1,567,472 on two XTX. The
 
 ## Settings
 
+<!-- generated:file -->
+The model file is [Muse-Glimmer-1.5-30B-IQ8R.rad](https://huggingface.co/Danielkgr/Muse-Glimmer-1.5-30B-IQ8R-Radiance/blob/dc1fe61cf34d65a9d997602ff489d0d9d219d5a1/Muse-Glimmer-1.5-30B-IQ8R.rad), 34.0 GiB on Hugging Face, a community conversion by Danielkgr: IQ8R weights with a DFlash2 drafter.
+<!-- /generated -->
+
 Replace the model path, and adjust `cards` to your own numbering (`bc-serve --detect` lists
-the cards). The model file is a `.rad` container with IQ8R weights; the home page links upstream's documentation, which
-explains converting.
+the cards).
 
 <!-- generated:settings -->
 ```yaml

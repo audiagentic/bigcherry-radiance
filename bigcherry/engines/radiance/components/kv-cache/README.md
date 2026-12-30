@@ -50,6 +50,34 @@ events, so do not use its replay to decide anything.
 [trace_record.cpp](trace_record.cpp) writes it from its own thread; [engine/trace_hooks.cpp](engine/trace_hooks.cpp)
 is the scheduler's side.
 
+## Replay a KV traffic trace
+
+Build the host test targets and run:
+
+```sh
+bc_kv_cache_replay TRACE --method copy-all --method auto --method responsive
+```
+
+With no method override it replays the recorded method and window. An old
+header without a copy budget uses 256 entries per step. A header without a
+beside-step budget uses the same limit for steps and flushes.
+`--copy-limit N` overrides the maximum budget. Override `--vram-entries`, `--host-entries` or
+`--snapshot-slots` to compare capacities. Build with the ranked-cuts
+experiment to select `--method conversation` in the replay.
+
+The replay keeps the recorded arrivals and step order. It reports reused and
+recomputed prompt tokens, full history returns, copy waits, delayed requests,
+and tokens copied in both directions. It uses the engine cache and checkpoint
+policy with synthetic token chains and memory pools. It omits idle-gap
+copies, loans to the expert mover and graceful-stop saves. It does not
+predict serving latency or how different prefill times would move arrivals.
+
+The recorded-method comparison reports the reuse delta and up to ten request
+IDs with the largest differences. A trace that dropped records or stopped
+at its size limit can be inspected but cannot validate a policy choice. A
+large delta or a replay that leaves requests unfinished also fails that
+reference check.
+
 ## Conversation policy under test
 
 The CPU test `bc_kv_conversation_order_test` calls `make_conversation()` directly.

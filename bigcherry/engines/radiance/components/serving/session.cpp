@@ -5036,6 +5036,12 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
             if (again.reason != EngineFirstReason::derived || again.units < engine_units)
                 throw EngineFirstFallback("the remeasure holds " + std::to_string(again.units) + " engine experts, fewer than the " +
                                           std::to_string(engine_units) + " it reserved");
+            const uint64_t owned = finished.built.routed_experts - finished.built.helper_experts;
+            for (const auto& gpu : decoded_ranks.gpu) {
+                if (const auto slots = measured_expert_slots(gpu); slots && *slots < owned)
+                    std::cerr << "warning: engine card " << gpu.bdf << " is short by " << owned - *slots
+                              << " expert slots with the KV cache full; those experts may need RAM\n";
+            }
         } else if (!carried && !engine_first_done && !handoff.empty()) {
             engine_first_done = true;
             const EngineFirstDerivation room = derive_engine_first(decoded_ranks);

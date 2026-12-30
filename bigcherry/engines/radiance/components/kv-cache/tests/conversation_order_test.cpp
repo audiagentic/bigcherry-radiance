@@ -151,7 +151,8 @@ static void random_trace() {
 int main() {
     using namespace bc::kv_cache;
     auto method = make_conversation();
-    CHECK(make_cache_method("")->name() == kDefaultCacheMethod);
+    CHECK(make_cache_method("")->name() == "overlap");
+    CHECK(make_cache_method("copy-all")->name() == "copy-all");
     CHECK(!is_cache_method(method->name()));
     CHECK(method->exclusive() && method->ranks_conversations());
     CHECK(method->overlap_target(71) == 71);

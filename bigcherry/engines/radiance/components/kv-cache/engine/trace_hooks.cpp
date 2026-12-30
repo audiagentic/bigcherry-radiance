@@ -2,8 +2,10 @@
  * calls these from the arrival, admission, snapshot, first-token and release points; each is behind `if (trace_)`,
  * the only cost with no --kv-trace. All run under the scheduler's lock except trace_open. */
 #include "sched/scheduler.h"
+#include "mem/kvtier.h"
 #include "sched/mem_iface.h"
 #include "rad_internal.h"
+#include "cache_method.h"
 #include "trace_record.h"
 
 #include <algorithm>
@@ -11,7 +13,8 @@
 
 namespace rad {
 
-void Scheduler::trace_open() {
+void Scheduler::trace_open(const IdleTiers& tiers, int64_t copy_limit, int64_t copy_beside,
+                           const char* checkpoint_policy) {
     trace_.reset();
     if (cfg_.kv_trace.empty() || !cfg_.prefix_cache || !pc_) return;
     bc::kv_trace::Recorder::Options o;
@@ -34,16 +37,25 @@ void Scheduler::trace_open() {
     /* Room for every sequence's ids twice over: an arrival and a release each. */
     o.queue_bytes = 2 * cfg_.max_seqs * std::max<int64_t>(ctx_limit_, cfg_.max_tok) * (int64_t)sizeof(int32_t);
     const auto kv = [](const char* k, int64_t v) { return std::string(k) + "=" + std::to_string((long long)v); };
+    bc::kv_cache::Window window;
+    window.parse(cfg_.overlap_size);
+    const auto method = window.method(cfg_.kv_cache_method.empty() ? bc::kv_cache::kDefaultCacheMethod :
+                                                                      std::string_view(cfg_.kv_cache_method));
+    // The host slot holds all ranks' shards. The per-rank pool byte count
+    // is a fallback only when there is no host tier.
+    const auto entry_bytes = tiers.entry_bytes() > 0 ? tiers.entry_bytes() : (entries > 0 ? bytes / entries : 0);
     o.header = {
-        kv("block_tokens", block) + " " + kv("entry_bytes", entries > 0 ? bytes / entries : 0) + " " +
-            kv("vram_entries", entries) + " " + kv("host_mib", cfg_.prefix_cache_mib),
+        kv("block_tokens", block) + " " + kv("entry_bytes", entry_bytes) + " " +
+            kv("vram_entries", entries) + " " + kv("host_mib", tiers.host_on() ? cfg_.prefix_cache_mib : 0),
         kv("max_seqs", cfg_.max_seqs) + " " + kv("step_tokens", cfg_.max_tok) + " " +
             kv("early_publish", cfg_.prefix_cache_early_publish ? 1 : 0),
-        "method=" + (cfg_.kv_cache_method.empty() ? std::string("default") : cfg_.kv_cache_method) +
+        "method=" + std::string(method) +
             " window=" + (cfg_.overlap_size.empty() ? std::string("auto") : cfg_.overlap_size),
         std::string("state=") + (geo_.window_ckpt ? "window" : has_linear_state_ ? "linear" : "paged") + " " +
             kv("interval", geo_.checkpoint_interval) + " " + kv("quantum", geo_.quantum) +
             " resume=" + (geo_.exact ? "exact" : "nearest") + " " + kv("snapshot_slots", cfg_.checkpoint_slots),
+        std::string("checkpoint_policy=") + (checkpoint_policy ? checkpoint_policy : "default") + " " +
+            kv("copy_limit", copy_limit) + " " + kv("copy_beside", copy_beside),
     };
     std::string error;
     trace_ = bc::kv_trace::Recorder::open(o, &error);

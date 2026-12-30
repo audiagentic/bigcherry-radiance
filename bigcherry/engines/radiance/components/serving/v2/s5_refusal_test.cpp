@@ -53,6 +53,50 @@ void check_wire(const v2::ConfigError& error, const char* reason, const char* re
 
 int main() {
     {
+        // RSC69 B2: the R9700 holds twice as many experts as either XTX.
+        const auto gib = [](double n) { return static_cast<int64_t>(n * 1024 * MiB); };
+        const v2::RankPoolInput xtx{gib(20.64), gib(2.42), gib(7.62), gib(0.11), gib(6.02)};
+        const v2::RankPoolInput r9700{gib(28.59), gib(2.38), gib(15.23), gib(0.11), gib(1.03)};
+        constexpr int64_t one = 6455033856;
+        const auto fit = v2::refit_rank_pools({xtx, xtx, r9700}, 0, one, one, one, 0);
+        assert(fit && fit.value().size() == 3);
+        assert(fit.value()[0].kv_bytes == one && fit.value()[0].kv_mib == 6156);
+        assert(fit.value()[1].kv_mib == 6156 && fit.value()[2].kv_mib == 6156);
+        // Nominal cache ceilings can be below a full session.
+        auto low_ceiling = xtx;
+        low_ceiling.cache_ceiling = one - MiB;
+        const auto preserved = v2::refit_rank_pools({low_ceiling, r9700}, 0, one, one - MiB, one - MiB, 0);
+        assert(preserved && preserved.value()[0].kv_bytes == one);
+        auto no_cache = r9700;
+        no_cache.claimable = 18147 * MiB;
+        no_cache.cache_ceiling = 0;
+        auto experts_only = v2::refit_rank_pools({no_cache, xtx, xtx}, 0, one, one, one, 0);
+        assert(experts_only && experts_only.value()[0].kv_mib == 1 && experts_only.value()[1].kv_mib == 6156);
+        --no_cache.claimable;
+        assert(!v2::refit_rank_pools({no_cache, xtx}, 0, one, one, one, 0));
+        assert(fit.value()[0].weights_mib == 10394 && fit.value()[2].weights_mib == 18146);
+        const int64_t session = 5 * MiB + MiB / 2;
+        v2::RankPoolInput stream{10 * MiB + 9 * MiB / 10, MiB, 4 * MiB, 0, 8 * MiB, false};
+        const auto rounded = v2::refit_rank_pools({stream}, 0, session, session, 8 * MiB, 0);
+        assert(rounded && rounded.value()[0].kv_bytes >= session);
+        assert(rounded.value()[0].kv_mib == 6 && rounded.value()[0].weights_mib == 4);
+        const auto streaming = stream;
+        stream.all_resident = true;
+        const auto fixed = v2::refit_rank_pools({stream}, 0, session, session, 8 * MiB, 0);
+        assert(fixed && fixed.value()[0].weights_mib == 5 && fixed.value()[0].kv_mib == 5);
+        const auto limited = v2::refit_rank_pools({streaming, stream}, 0, session, session, 8 * MiB, 0);
+        assert(limited && limited.value()[0].weights_mib == 5 && limited.value()[0].kv_mib == 5);
+        auto tighter = xtx;
+        tighter.claimable = (10394 + 5500) * MiB - 1;
+        const auto reduced = v2::refit_rank_pools({r9700, tighter, xtx}, 0, one, one, one, 0);
+        assert(reduced);
+        assert(reduced.value()[0].kv_mib == 5499 && reduced.value()[1].kv_mib == 5499 &&
+               reduced.value()[2].kv_mib == 5499);
+        tighter.claimable = 10393 * MiB;
+        assert(!v2::refit_rank_pools({r9700, tighter}, 0, one, one, one, 0));
+        assert(!v2::refit_rank_pools({}, 0, one, one, one, 0));
+    }
+    {
         constexpr int64_t floor = 54010966016LL, claimable = 27029782528LL + 332 * MiB;
         const auto fit = [&](int64_t bytes) {
             return v2::refit_serving_pools(claimable, 0, 0, 0, bytes, 332 * MiB, 332 * MiB, 332 * MiB, 0);

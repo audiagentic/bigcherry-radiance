@@ -13,8 +13,10 @@ that did not help, and how to set it up.
 | Radeon RX 7900 XTX | 24 GB | Gen4 x8 |
 | Radeon RX 7900 XTX | 24 GB | Gen4 x8 |
 | Radeon AI PRO R9700 | 32 GB | Gen4 x4 |
+| Radeon RX 6900 XT | 16 GB | Gen3 x4 through the chipset, about 3.5 GB/s to main memory |
 
-The two XTX share the processor's x16 slot lanes as 2 x8. The R9700 has its own x4 link. Your figures will differ with
+The two XTX share the processor's x16 slot lanes as 2 x8. The R9700 has its own x4 link. The RX 6900 XT is used only as
+a helper for experts, never in the split. Your figures will differ with
 other links; the order of the effects should not.
 
 ## Where the time goes

@@ -74,6 +74,16 @@ Result<ServingPools> refit_serving_pools(int64_t claimable, int64_t statics,
                                                 int64_t kv_one_session, int64_t kv_ceiling,
                                                 int64_t kv_backing_floor_ppm);
 
+// A per-card budget has already placed this rank's experts. Retain that
+// residency, including spare slots, when raising the common cache target.
+struct RankPoolInput {
+    int64_t claimable, statics, resident, spare, cache_ceiling;
+    bool all_resident = true;
+};
+Result<std::vector<ServingPools>> refit_rank_pools(
+    const std::vector<RankPoolInput>& ranks, int64_t stage, int64_t kv,
+    int64_t one_session, int64_t ceiling, int64_t ppm);
+
 /* S5's host allocation admission, measured at the same pre-weight decision.
  * No guessed RAM/pin cap or byte constants: call only with a readable bound
  * and the remaining allocations actually requested. */
