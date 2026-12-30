@@ -16,13 +16,15 @@ The helpers do not join the split. For each layer they receive the rows for thei
 <!-- generated:figures -->
 | Measured | One client | Eight clients together |
 | --- | ---: | ---: |
-| Everyday prompts, tokens a second | 140 | 388 |
-| Repetitive text, tokens a second | 170 | 391 |
-| Time for one decode step, everyday prompts | 18.8 ms | 40.7 ms |
+| Everyday prompts, tokens a second | 140 | 382 |
+| Repetitive text, tokens a second | 170 | 390 |
+| Time for one decode step, everyday prompts | 18.9 ms | 41.7 ms |
 
-A prompt of 35K tokens is read at 3,075 tokens a second. A new long prompt that joins four running replies gets its first token after 2.3 s.
+A prompt of 35K tokens is read at 3,351 tokens a second. A new long prompt that joins four running replies gets its first token after 2.2 s.
 
-Release test of BC Radiance 2140.2.0, 30 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
+Release test of BC Radiance 2140.5.0, 30 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
+
+Shared KV cache: 947,836 tokens. One session can use up to 524,288 tokens.
 <!-- /generated -->
 
 ## Why this layout
@@ -126,3 +128,20 @@ Some other features are on by default; the features page says which.
 ## Limits
 
 The window beyond 262,144 tokens uses static YaRN (factor 2). The ranking file is not shipped; the features page says how to make your own. Eight sessions share the cache, so not all can be at the longest length at once.
+
+## Test layouts
+
+Layouts we try settings with. They are not the recommended one.
+
+<!-- generated:tests -->
+- [Qwen3.8-Flash-Next on Radeon AI PRO R9700; helpers: 2 x RX 7900 XTX (helpers add results)](test/qwen3.8-flash-next-on-radeon-ai-pro-r9700-helpers-2-x-rx-7900-xtx-helpers-add-results.md)
+- [Qwen3.8-Flash-Next on Radeon AI PRO R9700; helpers: 2 x RX 7900 XTX, RX 6900 XT](test/qwen3.8-flash-next-on-radeon-ai-pro-r9700-helpers-2-x-rx-7900-xtx-rx-6900-xt.md)
+- [Qwen3.8-Flash-Next on Radeon AI PRO R9700; helpers: 2 x RX 7900 XTX, RX 6900 XT (coldest experts) (i8 cache, 524,288-token cache, helpers add results)](test/qwen3.8-flash-next-on-radeon-ai-pro-r9700-helpers-2-x-rx-7900-xtx-rx-6900-xt-coldest-experts-i8-cache-524288-token-cache-helpers-add-results.md)
+- [Qwen3.8-Flash-Next on Radeon AI PRO R9700; helpers: 2 x RX 7900 XTX, RX 6900 XT (coldest experts) (i8 cache, 524,288-token cache)](test/qwen3.8-flash-next-on-radeon-ai-pro-r9700-helpers-2-x-rx-7900-xtx-rx-6900-xt-coldest-experts-i8-cache-524288-token-cache.md)
+- [Qwen3.8-Flash-Next on Radeon AI PRO R9700; helpers: 2 x RX 7900 XTX](test/qwen3.8-flash-next-on-radeon-ai-pro-r9700-helpers-2-x-rx-7900-xtx.md)
+- [Qwen3.8-Flash-Next on Radeon AI PRO R9700; helpers: 2 x RX 7900 XTX, RX 6900 XT (coldest experts) (i8 cache, 1,048,576-token cache, helpers add results)](test/qwen3.8-flash-next-on-radeon-ai-pro-r9700-helpers-2-x-rx-7900-xtx-rx-6900-xt-coldest-experts-i8-cache-1048576-token-cache-helpers-add-results.md)
+- [Qwen3.8-Flash-Next on Radeon AI PRO R9700; helpers: 2 x RX 7900 XTX, RX 6900 XT (coldest experts) (bf16_i8 cache, 524,288-token cache, helpers add results)](test/qwen3.8-flash-next-on-radeon-ai-pro-r9700-helpers-2-x-rx-7900-xtx-rx-6900-xt-coldest-experts-bf16-i8-cache-524288-token-cache-helpers-add-results.md)
+- [Qwen3.8-Flash-Next on Radeon AI PRO R9700](test/qwen3.8-flash-next-on-radeon-ai-pro-r9700.md)
+- [Qwen3.8-Flash-Next on 2 x RX 7900 XTX; helpers: Radeon AI PRO R9700, HCBF16 weights](test/qwen3.8-flash-next-on-2-x-rx-7900-xtx-helpers-radeon-ai-pro-r9700-hcbf16-weights.md)
+- [Qwen3.8-Flash-Next on 2 x RX 7900 XTX; helpers: Radeon AI PRO R9700, RX 6900 XT (coldest experts), HCBF16 weights](test/qwen3.8-flash-next-on-2-x-rx-7900-xtx-helpers-radeon-ai-pro-r9700-rx-6900-xt-coldest-experts-hcbf16-weights.md)
+<!-- /generated -->

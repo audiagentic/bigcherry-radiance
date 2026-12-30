@@ -79,10 +79,9 @@ Ledger host_ledger(const LedgerInputs& in) {
     // The room each limit leaves for the tier with the store at `slots`; refuses when even that does not fit.
     // The store and the tier are pinned host memory; they count where pinned memory counts.
     struct Room { uint64_t bytes = 0; std::string limit; Json rows; };
-    // Only the resumable share leaves a margin under the pin cap: the other shares size tier and store as they always
-    // have. Without linear state there are no slots to leave room for either.
+    // The resumable share always leaves a pin margin. For tier_first it applies only to optional extra slots.
     const uint64_t pin_margin = ck.share == "resumable" && ck.slot_bytes ? in.pin_margin_bytes : 0;
-    auto room_with = [&](uint64_t slots) {
+    auto room_with = [&](uint64_t slots, uint64_t extra_margin = 0) {
         Room r{std::numeric_limits<uint64_t>::max(), "", Json::array()};
         const uint64_t store = host_bytes_mul(slots, ck.slot_bytes, "checkpoint slots x slot_bytes");
         for (const Limit& l : limits) {
@@ -114,7 +113,8 @@ Ledger host_ledger(const LedgerInputs& in) {
             // The pin cap's room is read again by the engine at start: what is handed out leaves the drift margin free.
             // The refusal above does not, so the floor is never refused for it.
             uint64_t left = l.room - used;
-            if (!l.all && l.only == Residence::pinned) left = left > pin_margin ? left - pin_margin : 0;
+            if (!l.all && l.only == Residence::pinned)
+                left -= std::min(left, std::max(pin_margin, extra_margin));
             if (pinned_counts && left < r.bytes) { r.bytes = left; r.limit = l.name; }
         }
         return r;
@@ -142,18 +142,27 @@ Ledger host_ledger(const LedgerInputs& in) {
     uint64_t slots = planned;
     Room room = room_with(slots);
     // tier_first: the tier takes its calibrated target out of the room the floor leaves, and the store the remainder,
-    // between its floor and its want, as the engine's own auto-size gives it.
+    // up to the measured want or a higher calibrated target for retained conversations.
     uint64_t tier_bytes = 0;
     if (tier_first) {
         const Room at_floor = room_with(ck.floor_slots);
         tier_bytes = keep ? std::min<uint64_t>(in.tier_target_bytes, at_floor.bytes) : 0;
         if (tier_bytes < in.min_tier_bytes) tier_bytes = 0;
         const uint64_t left = at_floor.bytes - tier_bytes;
-        slots = std::min<uint64_t>(ck.want_slots, host_bytes_add(ck.floor_slots, std::min(ck.want_slots - ck.floor_slots, ck.slot_bytes ? left / ck.slot_bytes : 0), "checkpoint slot accumulation"));
+        // Keep the measured want intact. Extra snapshots use only the space left after the chosen tier.
+        slots = ck.floor_slots + std::min(ck.want_slots - ck.floor_slots, ck.slot_bytes ? left / ck.slot_bytes : 0);
+        const uint64_t target = keep && tier_bytes ? std::max(ck.want_slots, ck.target_slots) : ck.want_slots;
+        if (target > ck.want_slots && slots == ck.want_slots && ck.slot_bytes) {
+            const uint64_t available = room_with(slots, in.pin_margin_bytes).bytes;
+            if (available > tier_bytes)
+                slots += std::min(target - slots, (available - tier_bytes) / ck.slot_bytes);
+        }
         room = room_with(slots);
         ck_why = "the calibrated share (tier_first: " + ck.share_from + "): the host KV tier takes " +
                  std::to_string(tier_bytes / kMiB) + " MiB first and the store the remainder, " + std::to_string(slots) +
-                 " of a want of " + std::to_string(ck.want_slots) + " (floor " + std::to_string(ck.floor_slots) + ")";
+                 (target > ck.want_slots ? " of calibration.checkpoint_target_slots " + std::to_string(target) +
+                                               ", engine want " : " of a want of ") +
+                 std::to_string(ck.want_slots) + " (floor " + std::to_string(ck.floor_slots) + ")";
     }
     if (!tier_first && keep && room.bytes < in.min_tier_bytes && slots > ck.floor_slots && ck.slot_bytes) {
         // Step 1: give the tier its minimum out of the store, never below the floor.

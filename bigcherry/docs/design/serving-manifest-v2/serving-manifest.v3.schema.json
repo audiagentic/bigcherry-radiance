@@ -376,6 +376,7 @@
                   "host_reserve.total_fraction_ppm",
                   "kv_backing_floor.fraction_ppm",
                   "checkpoint_share",
+                  "checkpoint_target_slots",
                   "host_kv_tier.target_mib",
                   "host_ledger_margin.mib",
                   "handoff.max_rows",
@@ -501,6 +502,25 @@
                         "floor",
                         "resumable"
                       ]
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "key": {
+                      "const": "checkpoint_target_slots"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "$ref": "#/$defs/uint"
                     }
                   }
                 }

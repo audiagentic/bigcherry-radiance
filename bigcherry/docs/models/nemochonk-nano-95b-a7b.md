@@ -1,6 +1,6 @@
 # NemoChonk Nano 95B-A7B
 
-A mixture-of-experts model with sparse attention, held completely on three cards, with room for about 2.7 million cached tokens.
+A mixture-of-experts model with sparse attention, held completely on three cards.
 
 ![NemoChonk Nano 95B-A7B: what each card holds and how one step flows](nemochonk-nano-95b-a7b.svg)
 
@@ -11,13 +11,15 @@ The cards do different jobs. The R9700 has the most memory, so it does the atten
 <!-- generated:figures -->
 | Measured | One client | Eight clients together |
 | --- | ---: | ---: |
-| Everyday prompts, tokens a second | 194 | 610 |
-| Repetitive text, tokens a second | 308 | 1108 |
-| Time for one decode step, everyday prompts | 11.7 ms | 22.8 ms |
+| Everyday prompts, tokens a second | 194 | 599 |
+| Repetitive text, tokens a second | 308 | 1117 |
+| Time for one decode step, everyday prompts | 11.7 ms | 23.5 ms |
 
-A prompt of 34K tokens is read at 3,841 tokens a second. A new long prompt that joins four running replies gets its first token after 3.1 s.
+A prompt of 34K tokens is read at 3,842 tokens a second. A new long prompt that joins four running replies gets its first token after 3.1 s.
 
-Release test of BC Radiance 2140.2.0, 30 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
+Release test of BC Radiance 2140.5.0, 30 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
+
+Shared KV cache: 2,674,912 tokens. One session can use up to 1,048,576 tokens.
 <!-- /generated -->
 
 ## Why this layout

@@ -192,6 +192,12 @@ value_values = ["tier_first", "want", "floor", "resumable"]
 doc = "How checkpoint memory is shared with the KV tier."
 
 [[calibration_key]]
+key = "checkpoint_target_slots"
+value_kind = "ref"
+value_ref = "uint"
+doc = "Total snapshot target under tier_first for retained conversations. Only spare room above the engine's want is used."
+
+[[calibration_key]]
 key = "host_kv_tier.target_mib"
 value_kind = "ref"
 value_ref = "uint"

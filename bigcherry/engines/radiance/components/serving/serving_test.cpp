@@ -866,6 +866,33 @@ void host_ledger_plan() {
     assert(l.explain.at("checkpoints").at("why").get<std::string>().find("takes 12288 MiB first") !=
            std::string::npos);
     assert(l.explain.at("host_kv_why").get<std::string>().find("calibrated target") != std::string::npos);
+    {
+        auto extra = in;
+        extra.checkpoints.target_slots = 144;
+        const auto tight = bc::serving::host_ledger(extra);
+        assert(tight.host_kv_mib == 12288 && tight.checkpoint_slots == 60);
+        extra.tier_target_bytes = 4096 * MiB;
+        const auto partial = bc::serving::host_ledger(extra);
+        assert(partial.host_kv_mib == 4096 && partial.checkpoint_slots == 134);
+        extra.tier_target_bytes = 2048 * MiB;
+        extra.min_tier_bytes = MiB;
+        const auto roomy = bc::serving::host_ledger(extra);
+        assert(roomy.host_kv_mib == 2048 && roomy.checkpoint_slots == 144);
+        assert(roomy.explain.at("checkpoints").at("want_slots") == 72);
+        // The pin cap leaves room for 100 slots and the drift margin takes two. The tier is unchanged.
+        extra.host_facts["amdgpu_pin"]["cap_mib"] = 48824 + 7300 + 2048 + 100 * 112;
+        extra.pin_margin_bytes = 224 * MiB;
+        const auto pinned = bc::serving::host_ledger(extra);
+        assert(pinned.checkpoint_slots == 98 && pinned.host_kv_mib == 2048);
+        extra.host_facts["amdgpu_pin"]["cap_mib"] = 48824 + 7300 + 2048 + 72 * 112;
+        assert(bc::serving::host_ledger(extra).checkpoint_slots == 72);
+        extra.host_facts = host;
+        extra.retention_keep = false;
+        assert(bc::serving::host_ledger(extra).checkpoint_slots == 72);
+        extra.retention_keep = true;
+        extra.checkpoints.target_slots = 32;
+        assert(bc::serving::host_ledger(extra).checkpoint_slots == 72);
+    }
     // A target larger than the room: the tier takes the room the floor leaves and the store stays at its floor.
     in.tier_target_bytes = 40000 * MiB;
     l = bc::serving::host_ledger(in);
@@ -876,6 +903,10 @@ void host_ledger_plan() {
     in.tier_target_bytes = 0;
     // The compiled-in share reproduces today's launch: tier first, 12 GiB.
     const auto standard = bc::serving::Calibration::standard();
+    const bc::serving::CalibrationMatch long_context{"m", "qwen27b-tp3-long-q8", "latency"};
+    assert(standard.get("calibration.checkpoint_share", long_context).value == "tier_first");
+    assert(standard.integer("calibration.checkpoint_target_slots", long_context) == 144);
+    assert(!standard.find("calibration.checkpoint_target_slots", {"m", "flashnext-4gpu", "latency"}));
     assert(standard.get("calibration.checkpoint_share", {"m", "flashnext-4gpu", "latency"}).value ==
            "tier_first");
     assert(standard.get("calibration.checkpoint_share", {"m", "nemochonk-tp3-xtx", "latency"}).value ==

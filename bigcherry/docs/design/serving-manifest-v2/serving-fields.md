@@ -508,6 +508,7 @@ Nonempty role override of power settings. Every member of `powerSettings`, each 
 | `host_reserve.total_fraction_ppm` | integer 0..<1000000 | Host reserve as a fraction of MemTotal, ppm. |
 | `kv_backing_floor.fraction_ppm` | integer 0..<1000000 | KV backing floor as a fraction of the total KV ceiling, ppm (spec §5.2). |
 | `checkpoint_share` | one of `"tier_first"`, `"want"`, `"floor"`, `"resumable"` | How checkpoint memory is shared with the KV tier. |
+| `checkpoint_target_slots` | `uint` | Total snapshot target under tier_first for retained conversations. Only spare room above the engine's want is used. |
 | `host_kv_tier.target_mib` | `uint` | Host KV tier target, MiB. |
 | `host_ledger_margin.mib` | `uint` | Host memory the host ledger leaves unplanned beyond the reserve, for what the host loses between the manifest being written and the engine's own host-room check, MiB (amendment 11). |
 | `handoff.max_rows` | `positive` | Largest transport batch size, qualified against engine dispatch capacity and row-batch A/Bs. |

@@ -11,13 +11,15 @@ Each card holds whole experts, 128 of the 256 in each layer. The n-gram table st
 <!-- generated:figures -->
 | Measured | One client | Eight clients together |
 | --- | ---: | ---: |
-| Everyday prompts, tokens a second | 238 | 734 |
-| Repetitive text, tokens a second | 333 | 1002 |
-| Time for one decode step, everyday prompts | 10.2 ms | 23.4 ms |
+| Everyday prompts, tokens a second | 238 | 724 |
+| Repetitive text, tokens a second | 333 | 1050 |
+| Time for one decode step, everyday prompts | 10.2 ms | 23.6 ms |
 
-A prompt of 35K tokens is read at 6,447 tokens a second. A new long prompt that joins four running replies gets its first token after 1.3 s.
+A prompt of 35K tokens is read at 6,435 tokens a second. A new long prompt that joins four running replies gets its first token after 1.3 s.
 
-Release test of BC Radiance 2140.2.0, 30 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
+Release test of BC Radiance 2140.5.0, 30 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
+
+Shared KV cache: 1,048,688 tokens. One session can use up to 1,048,576 tokens.
 <!-- /generated -->
 
 ## Why this layout
@@ -109,3 +111,12 @@ Some other features are on by default; the features page says which.
 ## Limits
 
 At the full window part of the experts can move to main memory, which slows replies. Eight sessions share the cache, so not all can be at the longest length at once.
+
+## Test layouts
+
+Layouts we try settings with. They are not the recommended one.
+
+<!-- generated:tests -->
+- [Qwen4-35B-A3B on Radeon AI PRO R9700, IQ4R weights](test/qwen4-35b-a3b-on-radeon-ai-pro-r9700-iq4r-weights.md)
+- [Qwen4-35B-A3B on 2 x RX 7900 XTX, IQ4R weights](test/qwen4-35b-a3b-on-2-x-rx-7900-xtx-iq4r-weights.md)
+<!-- /generated -->

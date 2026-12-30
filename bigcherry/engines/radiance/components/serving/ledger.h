@@ -50,11 +50,12 @@ struct CheckpointStore {
     uint64_t slot_bytes = 0, floor_slots = 0, want_slots = 0;
     std::string from;
     // calibration.checkpoint_share: "want" plans want_slots; "floor" plans floor_slots; "tier_first" gives the host KV
-    // tier its calibrated target first and the store the remainder, between floor and want; "resumable" plans want_slots
+    // tier its calibrated target first and the store the remainder, up to the slot target; "resumable" plans want_slots
     // for the running sessions and half the bytes of the cached pages (VRAM and tier) for the conversations they hold.
     std::string share = "want";
     std::string share_from;
     uint64_t cache_vram_bytes = 0;   // the paged KV held in VRAM, counted in host bytes
+    uint64_t target_slots = 0;       // tier_first: optional total for retained conversations, including the running want
 };
 
 /* The bytes of snapshots a store holds beyond the running sessions' for `vram` bytes of pages and a tier of `tier`, when

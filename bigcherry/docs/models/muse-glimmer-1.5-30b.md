@@ -1,6 +1,6 @@
 # Muse Glimmer 1.5 30B
 
-A dense model with image input and int8 weights, shared by three unequal cards with room for about 2.4 million cached tokens.
+A dense model with image input and int8 weights, shared by three unequal cards.
 
 ![Muse Glimmer 1.5 30B: what each card holds and how one step flows](muse-glimmer-1.5-30b.svg)
 
@@ -11,18 +11,20 @@ The model has only two KV heads. Each XTX keeps a copy of the first and the R970
 <!-- generated:figures -->
 | Measured | One client | Eight clients together |
 | --- | ---: | ---: |
-| Everyday prompts, tokens a second | 139 | 486 |
+| Everyday prompts, tokens a second | 138 | 455 |
 | Repetitive text, tokens a second | 307 | 710 |
-| Time for one decode step, everyday prompts | 22.5 ms | 33.2 ms |
+| Time for one decode step, everyday prompts | 22.5 ms | 33.5 ms |
 
-A prompt of 32K tokens is read at 2,613 tokens a second. A new long prompt that joins four running replies gets its first token after 6.0 s.
+A prompt of 32K tokens is read at 2,424 tokens a second. A new long prompt that joins four running replies gets its first token after 6.5 s.
 
-Release test of BC Radiance 2140.2.0, 30 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
+Release test of BC Radiance 2140.5.0, 30 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
+
+Shared KV cache: 2,499,040 tokens. One session can use up to 1,048,576 tokens.
 <!-- /generated -->
 
 ## Why this layout
 
-The three cards share 2,426,400 cached tokens, against 1,567,472 on two XTX. The coded exchange, on for large prompt steps, gave eight clients reviewing code 2.5 and 6.0 % more output in two runs. A single long prompt was not faster.
+The three cards hold a larger shared cache than the two XTX alone. The coded exchange, on for large prompt steps, gave eight clients reviewing code 2.5 and 6.0 % more output in two runs. A single long prompt was not faster.
 
 ## Settings
 

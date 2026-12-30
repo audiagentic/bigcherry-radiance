@@ -4,7 +4,7 @@ An inference server for AMD graphics cards, made for PCs with several unlike car
 
 This is a modified build of Radiance 2.14.0, not the original. Radiance supplies the engine, the API and most
 of the kernels. BigCherry adds its own kernels, ways to divide a model over mixed cards, a cache that keeps conversations
-in main memory, and faster drafting. This branch is release 2140.5.0.
+in main memory, and faster drafting. This branch is release 2140.6.0.
 
 ## Models
 
@@ -13,13 +13,13 @@ Our best tested setup for each model. Each page has a diagram, settings and limi
 <!-- generated:models -->
 | Model | Cards | Decode, t/s | Prefill, t/s | KV cache, tokens | Weights | KV cache type |
 | --- | --- | --- | --- | ---: | --- | --- |
-| [Qwen3.8-27B](bigcherry/docs/models/qwen3.8-27b.md) | 2 x RX 7900 XTX, Radeon AI PRO R9700 | 802 (8 clients, repetitive text); everyday prompts 566 | 2,594 (1 client, 1K-token prompt) | 931,504 | IQ8R | bf16 keys, int8 values |
-| [Qwen3.8-Flash-Next](bigcherry/docs/models/qwen3.8-flash-next.md) | Radeon AI PRO R9700; helpers: 2 x RX 7900 XTX, RX 6900 XT | 391 (8 clients, repetitive text); everyday prompts 388 | 3,236 (1 client, 1K-token prompt) | 947,836 | FP8, IQ4R experts | int8 |
-| [Qwen4-35B-A3B](bigcherry/docs/models/qwen4-35b-a3b.md) | 2 x RX 7900 XTX | 1,002 (8 clients, repetitive text); everyday prompts 734 | 6,463 (1 client, 1K-token prompt) | 1,048,688 | IQ8R | int8 |
-| [Muse Glimmer 1.5 30B](bigcherry/docs/models/muse-glimmer-1.5-30b.md) | 2 x RX 7900 XTX, Radeon AI PRO R9700 | 710 (8 clients, repetitive text); everyday prompts 486 | 2,613 (1 client, 32K-token prompt) | 2,499,040 | IQ8R | bf16 keys, int8 values |
-| [NemoChonk Nano 95B-A7B](bigcherry/docs/models/nemochonk-nano-95b-a7b.md) | 2 x RX 7900 XTX, Radeon AI PRO R9700 | 1,108 (8 clients, repetitive text); everyday prompts 610 | 3,841 (1 client, 34K-token prompt) | 2,674,912 | IQ8R, INT8 head, MXFP4 experts | bf16 keys, int8 values |
+| [Qwen3.8-27B](bigcherry/docs/models/qwen3.8-27b.md) | 2 x RX 7900 XTX, Radeon AI PRO R9700 | 783 (8 clients, repetitive text); everyday prompts 571 | 2,656 (1 client, 1K-token prompt) | 931,504 | IQ8R | bf16 keys, int8 values |
+| [Qwen3.8-Flash-Next](bigcherry/docs/models/qwen3.8-flash-next.md) | Radeon AI PRO R9700; helpers: 2 x RX 7900 XTX, RX 6900 XT | 390 (8 clients, repetitive text); everyday prompts 382 | 3,351 (1 client, 35K-token prompt) | 947,836 | FP8, IQ4R experts | int8 |
+| [Qwen4-35B-A3B](bigcherry/docs/models/qwen4-35b-a3b.md) | 2 x RX 7900 XTX | 1,050 (8 clients, repetitive text); everyday prompts 724 | 6,452 (1 client, 1K-token prompt) | 1,048,688 | IQ8R | int8 |
+| [Muse Glimmer 1.5 30B](bigcherry/docs/models/muse-glimmer-1.5-30b.md) | 2 x RX 7900 XTX, Radeon AI PRO R9700 | 710 (8 clients, repetitive text); everyday prompts 455 | 2,430 (1 client, 1K-token prompt) | 2,499,040 | IQ8R | bf16 keys, int8 values |
+| [NemoChonk Nano 95B-A7B](bigcherry/docs/models/nemochonk-nano-95b-a7b.md) | 2 x RX 7900 XTX, Radeon AI PRO R9700 | 1,117 (8 clients, repetitive text); everyday prompts 599 | 3,842 (1 client, 34K-token prompt) | 2,674,912 | IQ8R, INT8 head, MXFP4 experts | bf16 keys, int8 values |
 
-Peak figures of the release test of BC Radiance 2140.2.0, 30 December 2026, stock power. Tokens a second; the highest the test measured, with its clients and prompt.
+Peak figures of the release test of BC Radiance 2140.5.0, 30 December 2026, stock power. Tokens a second; the highest the test measured, with its clients and prompt.
 <!-- /generated -->
 
 Figures are taken at stock power; we run the cards on a lower, more efficient power profile day to day.

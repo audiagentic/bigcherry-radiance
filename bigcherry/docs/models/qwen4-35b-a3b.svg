@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="818" viewBox="0 0 900 818" role="img" aria-labelledby="t d">
 <title id="t">Qwen4-35B-A3B: what each card holds and how one step flows</title>
-<desc id="d">2 equal cards share every layer · 8 sessions · up to 1,048,576 tokens each. RX 7900 XTX, 24 GB, PCIe Gen4 x8: part 1 of 2 of every layer: Rest of layer ½; Experts 128 / 256; Experts; KV cache INT8; Draft check ≤ 3. RX 7900 XTX, 24 GB, PCIe Gen4 x8: part 2 of 2 of every layer: Rest of layer ½; Experts 128 / 256; Experts; KV cache INT8; Draft check ≤ 3. AI PRO R9700, 32 GB, PCIe Gen4 x4: not used. RX 6900 XT, 16 GB, PCIe Gen3 x4: not used. CPU and main memory (no P2P: all card traffic meets here): Exchange; N-gram table; Spare experts at full window; Conversations saved. One decode step: 1 Compute shares; 2 Parts to memory; 3 Shares added; 4 Sums back.</desc>
+<desc id="d">2 cards share every layer · 8 sessions · up to 1,048,576 tokens each. RX 7900 XTX, 24 GB, PCIe Gen4 x8: part 1 of 2 of every layer: Rest of layer ½; Experts 128 / 256; Experts; KV cache INT8; Draft check ≤ 3. RX 7900 XTX, 24 GB, PCIe Gen4 x8: part 2 of 2 of every layer: Rest of layer ½; Experts 128 / 256; Experts; KV cache INT8; Draft check ≤ 3. AI PRO R9700, 32 GB, PCIe Gen4 x4: not used. RX 6900 XT, 16 GB, PCIe Gen3 x4: not used. CPU and main memory (no P2P: all card traffic meets here): Exchange; N-gram table; Spare experts at full window; Conversations saved. One decode step: 1 Compute shares; 2 Parts to memory; 3 Shares added; 4 Sums back.</desc>
 <style>
 svg { --bg:#f8fafc; --edge:#dbe3ec; --ink:#0f172a; --muted:#56657a; --card:#ffffff; --cardedge:#cbd5e1;
   --eng:#2563eb; --engsoft:#e8f0ff; --hlp:#c2410c; --hlpsoft:#fff0e4; --off:#94a3b8;
@@ -45,7 +45,7 @@ text { font-family: 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, 'Liberation 
 </style>
 <rect x="0.5" y="0.5" width="899" height="817" rx="16" class="panel"/>
 <text x="24.0" y="44.0" font-size="26" font-weight="700" text-anchor="start">Qwen4-35B-A3B</text>
-<text x="24.0" y="70.0" font-size="14.5" class="muted" text-anchor="start">2 equal cards share every layer · 8 sessions · up to 1,048,576 tokens each</text>
+<text x="24.0" y="70.0" font-size="14.5" class="muted" text-anchor="start">2 cards share every layer · 8 sessions · up to 1,048,576 tokens each</text>
 <line x1="24" y1="99" x2="46" y2="99" class="out" stroke-width="3"/>
 <path d="M44,93.5 L54,99 L44,104.5 Z" class="out-head"/>
 <text x="61.0" y="104.0" font-size="13" class="muted" text-anchor="start">each card&#x27;s part</text>

@@ -256,11 +256,13 @@ if(BUILD_TESTING AND BC_TEST_LAYOUTS_DIR)
   target_compile_definitions(bc_session_test PRIVATE
     BC_FAKE_ENGINE="$<TARGET_FILE:bc_fake_engine>" BC_SERVE_EXE="$<TARGET_FILE:bc-serve>"
     BC_CONFIGS_DIR="${BC_TEST_LAYOUTS_DIR}")
-  # The session tests run as four CTest tests of about equal run time (session_test.cpp, `--group N`), each its own
+  # Session test groups (session_test.cpp, `--group N`) each have a
   # declared target, so CTest can run them side by side. Building any of them builds the one executable.
-  foreach(bc_session_group RANGE 1 4)
+  set(bc_session_ctests "")
+  foreach(bc_session_group RANGE 1 7)
     add_custom_target(bc_session_test_part${bc_session_group} DEPENDS bc_session_test)
     add_test(NAME bc_session_test_part${bc_session_group} COMMAND bc_session_test --group ${bc_session_group})
+    list(APPEND bc_session_ctests bc_session_test_part${bc_session_group})
   endforeach()
   add_executable(bc_lab_trace_experiment_test EXCLUDE_FROM_ALL lab_trace_experiment_test.cpp)
   target_link_libraries(bc_lab_trace_experiment_test PRIVATE bc_json_dependency)
@@ -405,7 +407,7 @@ if(BUILD_TESTING AND BC_TEST_LAYOUTS_DIR)
     endif()
   endforeach()
   # The loop above reaches only executables that are also a ctest test of the same name. A test executable run under
-  # other names (bc_session_test: the part1..4 groups and the host-start check) would keep NDEBUG and silently lose every
+  # other names (bc_session_test: the session groups and the host-start check) would keep NDEBUG and silently lose every
   # assertion, so every executable named *_test keeps them, whatever its ctests are called.
   get_property(_bc_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
   foreach(_bc_target IN LISTS _bc_targets)
@@ -418,7 +420,7 @@ if(BUILD_TESTING AND BC_TEST_LAYOUTS_DIR)
   # builds and runs these alone (tools/bigcherry/release/layout_tests.py).
   set(bc_layout_ctests bc_serving_test bc_config_init_test bc_session_stored_test bc_release_install_test
     bc_serving_v3_writer_test bc_owner_plan_layouts_test bc_session_host_start_test bc_front_queue_test
-    bc_session_test_part1 bc_session_test_part2 bc_session_test_part3 bc_session_test_part4)
+    ${bc_session_ctests})
   set_tests_properties(${bc_layout_ctests} PROPERTIES LABELS layouts)
   add_custom_target(bc_layouts_tests DEPENDS ${bc_layout_ctests})
   # All declared component tests fail fast on a hung process in CI.
@@ -426,7 +428,7 @@ if(BUILD_TESTING AND BC_TEST_LAYOUTS_DIR)
   set_tests_properties(${bc_component_ctests} PROPERTIES TIMEOUT 120)
   # The owner tests plan every case through plan_engine_only (minutes, not seconds); bc_serving_test runs the owner
   # through a full quality session per case and takes a minute and a half on a CI runner.
-  set_tests_properties(bc_serving_test bc_session_test_part1 bc_session_test_part2 bc_session_test_part3 bc_session_test_part4 PROPERTIES TIMEOUT 600)
+  set_tests_properties(bc_serving_test ${bc_session_ctests} PROPERTIES TIMEOUT 600)
   set_tests_properties(bc_release_install_test PROPERTIES TIMEOUT 300)
   set_tests_properties(bc_session_stored_test bc_session_host_start_test bc_release_install_test PROPERTIES RESOURCE_LOCK rsc02_fake_owner)
 endif()
