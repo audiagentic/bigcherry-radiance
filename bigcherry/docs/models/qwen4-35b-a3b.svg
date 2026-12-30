@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="818" viewBox="0 0 900 818" role="img" aria-labelledby="t d">
 <title id="t">Qwen4-35B-A3B: what each card holds and how one step flows</title>
-<desc id="d">2 cards share every layer · 8 sessions · up to 1,048,576 tokens each. RX 7900 XTX, 24 GB, PCIe Gen4 x8: part 1 of 2 of every layer: Rest of layer ½; Experts 128 / 256; Experts; KV cache INT8; Draft check ≤ 3. RX 7900 XTX, 24 GB, PCIe Gen4 x8: part 2 of 2 of every layer: Rest of layer ½; Experts 128 / 256; Experts; KV cache INT8; Draft check ≤ 3. AI PRO R9700, 32 GB, PCIe Gen4 x4: not used. RX 6900 XT, 16 GB, PCIe Gen3 x4: not used. CPU and main memory (no P2P: all card traffic meets here): Exchange; N-gram table; Spare experts at full window; Conversations saved. One decode step: 1 Compute shares; 2 Parts to memory; 3 Shares added; 4 Sums back.</desc>
+<desc id="d">3 cards share every layer · 8 sessions · up to 1,048,576 tokens each. RX 7900 XTX, 24 GB, PCIe Gen4 x8: part 1 of 3 of every layer: Rest of layer ⅓; Experts 86 / 256; Experts; KV cache INT8; Draft check ≤ 3. RX 7900 XTX, 24 GB, PCIe Gen4 x8: part 2 of 3 of every layer: Rest of layer ⅓; Experts 86 / 256; Experts; KV cache INT8; Draft check ≤ 3. AI PRO R9700, 32 GB, PCIe Gen4 x4: part 3 of 3 of every layer: Rest of layer ⅓; Experts 84 / 256; Experts; KV cache INT8; Draft check ≤ 3. RX 6900 XT, 16 GB, PCIe Gen3 x4: not used. CPU and main memory (no P2P: all card traffic meets here): Exchange; N-gram table; Spare experts at full window; Conversations saved. One decode step: 1 Compute shares; 2 Parts to memory; 3 Shares added; 4 Sums back.</desc>
 <style>
 svg { --bg:#f8fafc; --edge:#dbe3ec; --ink:#0f172a; --muted:#56657a; --card:#ffffff; --cardedge:#cbd5e1;
   --eng:#2563eb; --engsoft:#e8f0ff; --hlp:#c2410c; --hlpsoft:#fff0e4; --off:#94a3b8;
@@ -45,7 +45,7 @@ text { font-family: 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, 'Liberation 
 </style>
 <rect x="0.5" y="0.5" width="899" height="817" rx="16" class="panel"/>
 <text x="24.0" y="44.0" font-size="26" font-weight="700" text-anchor="start">Qwen4-35B-A3B</text>
-<text x="24.0" y="70.0" font-size="14.5" class="muted" text-anchor="start">2 cards share every layer · 8 sessions · up to 1,048,576 tokens each</text>
+<text x="24.0" y="70.0" font-size="14.5" class="muted" text-anchor="start">3 cards share every layer · 8 sessions · up to 1,048,576 tokens each</text>
 <line x1="24" y1="99" x2="46" y2="99" class="out" stroke-width="3"/>
 <path d="M44,93.5 L54,99 L44,104.5 Z" class="out-head"/>
 <text x="61.0" y="104.0" font-size="13" class="muted" text-anchor="start">each card&#x27;s part</text>
@@ -59,20 +59,20 @@ text { font-family: 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, 'Liberation 
 <g aria-label="RX 7900 XTX">
 <rect x="18.0" y="122.0" width="207.0" height="324.0" rx="12" class="card" />
 <path d="M18.0,134 a12,12 0 0 1 12,-12 h183.0 a12,12 0 0 1 12,12 v38 h-207.0 Z" class="band-rank"/>
-<text x="30.0" y="141.0" font-size="11.5" font-weight="700" class="white" text-anchor="start">PART 1 OF 2</text>
+<text x="30.0" y="141.0" font-size="11.5" font-weight="700" class="white" text-anchor="start">PART 1 OF 3</text>
 <text x="30.0" y="162.0" font-size="16" font-weight="700" class="white" text-anchor="start">RX 7900 XTX</text>
 <text x="213.0" y="162.0" font-size="13" class="white" text-anchor="end">24 GB</text>
 <text x="30.0" y="195.0" font-size="12.5" font-weight="700" class="muted" text-anchor="start">Share of each layer</text>
 <circle cx="205.0" cy="191.0" r="9" class="b-step"/>
 <text x="205.0" y="194.8" font-size="11.2" class="btext" text-anchor="middle">1</text>
 <text x="30.0" y="219.0" font-size="13.5" text-anchor="start">Rest of layer</text>
-<text x="213.0" y="219.0" font-size="13" class="muted" text-anchor="end">½</text>
+<text x="213.0" y="219.0" font-size="13" class="muted" text-anchor="end">⅓</text>
 <rect x="30.0" y="225.0" width="183.0" height="8.0" rx="4" class="bar" />
-<rect x="30.0" y="225.0" width="91.5" height="8.0" rx="4" class="a-layers" />
+<rect x="30.0" y="225.0" width="61.0" height="8.0" rx="4" class="a-layers" />
 <text x="30.0" y="255.0" font-size="13.5" text-anchor="start">Experts</text>
-<text x="213.0" y="255.0" font-size="13" class="muted" text-anchor="end">128 / 256</text>
+<text x="213.0" y="255.0" font-size="13" class="muted" text-anchor="end">86 / 256</text>
 <rect x="30.0" y="261.0" width="183.0" height="8.0" rx="4" class="bar" />
-<rect x="30.0" y="261.0" width="91.5" height="8.0" rx="4" class="a-layers" />
+<rect x="30.0" y="261.0" width="61.5" height="8.0" rx="4" class="a-layers" />
 <rect x="28.0" y="285.0" width="187.0" height="64.0" rx="7" class="k-experts" />
 <rect x="28.0" y="285.0" width="4.0" height="64.0" rx="2" class="a-experts" />
 <rect x="42.0" y="295.0" width="7.0" height="7.0" rx="1.6" class="a-experts" opacity="1.00"/>
@@ -142,20 +142,20 @@ text { font-family: 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, 'Liberation 
 <g aria-label="RX 7900 XTX">
 <rect x="237.0" y="122.0" width="207.0" height="324.0" rx="12" class="card" />
 <path d="M237.0,134 a12,12 0 0 1 12,-12 h183.0 a12,12 0 0 1 12,12 v38 h-207.0 Z" class="band-rank"/>
-<text x="249.0" y="141.0" font-size="11.5" font-weight="700" class="white" text-anchor="start">PART 2 OF 2</text>
+<text x="249.0" y="141.0" font-size="11.5" font-weight="700" class="white" text-anchor="start">PART 2 OF 3</text>
 <text x="249.0" y="162.0" font-size="16" font-weight="700" class="white" text-anchor="start">RX 7900 XTX</text>
 <text x="432.0" y="162.0" font-size="13" class="white" text-anchor="end">24 GB</text>
 <text x="249.0" y="195.0" font-size="12.5" font-weight="700" class="muted" text-anchor="start">Share of each layer</text>
 <circle cx="424.0" cy="191.0" r="9" class="b-step"/>
 <text x="424.0" y="194.8" font-size="11.2" class="btext" text-anchor="middle">1</text>
 <text x="249.0" y="219.0" font-size="13.5" text-anchor="start">Rest of layer</text>
-<text x="432.0" y="219.0" font-size="13" class="muted" text-anchor="end">½</text>
+<text x="432.0" y="219.0" font-size="13" class="muted" text-anchor="end">⅓</text>
 <rect x="249.0" y="225.0" width="183.0" height="8.0" rx="4" class="bar" />
-<rect x="249.0" y="225.0" width="91.5" height="8.0" rx="4" class="a-layers" />
+<rect x="249.0" y="225.0" width="61.0" height="8.0" rx="4" class="a-layers" />
 <text x="249.0" y="255.0" font-size="13.5" text-anchor="start">Experts</text>
-<text x="432.0" y="255.0" font-size="13" class="muted" text-anchor="end">128 / 256</text>
+<text x="432.0" y="255.0" font-size="13" class="muted" text-anchor="end">86 / 256</text>
 <rect x="249.0" y="261.0" width="183.0" height="8.0" rx="4" class="bar" />
-<rect x="249.0" y="261.0" width="91.5" height="8.0" rx="4" class="a-layers" />
+<rect x="249.0" y="261.0" width="61.5" height="8.0" rx="4" class="a-layers" />
 <rect x="247.0" y="285.0" width="187.0" height="64.0" rx="7" class="k-experts" />
 <rect x="247.0" y="285.0" width="4.0" height="64.0" rx="2" class="a-experts" />
 <rect x="261.0" y="295.0" width="7.0" height="7.0" rx="1.6" class="a-experts" opacity="1.00"/>
@@ -223,12 +223,74 @@ text { font-family: 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, 'Liberation 
 <rect x="389.0" y="447.0" width="2.4" height="6.0" rx="0" class="finger" />
 </g>
 <g aria-label="AI PRO R9700">
-<rect x="456.0" y="122.0" width="207.0" height="324.0" rx="12" class="card off" />
-<text x="468.0" y="141.0" font-size="11.5" font-weight="700" class="muted" text-anchor="start">NOT USED</text>
-<text x="468.0" y="162.0" font-size="16" font-weight="700" class="muted" text-anchor="start">AI PRO R9700</text>
-<text x="651.0" y="162.0" font-size="13" class="muted" text-anchor="end">32 GB</text>
-<text x="559.5" y="307.0" font-size="15" class="muted" text-anchor="middle">not used</text>
-<rect x="501.5" y="445.0" width="115.9" height="9.0" rx="2" class="gold off" />
+<rect x="456.0" y="122.0" width="207.0" height="324.0" rx="12" class="card" />
+<path d="M456.0,134 a12,12 0 0 1 12,-12 h183.0 a12,12 0 0 1 12,12 v38 h-207.0 Z" class="band-rank"/>
+<text x="468.0" y="141.0" font-size="11.5" font-weight="700" class="white" text-anchor="start">PART 3 OF 3</text>
+<text x="468.0" y="162.0" font-size="16" font-weight="700" class="white" text-anchor="start">AI PRO R9700</text>
+<text x="651.0" y="162.0" font-size="13" class="white" text-anchor="end">32 GB</text>
+<text x="468.0" y="195.0" font-size="12.5" font-weight="700" class="muted" text-anchor="start">Share of each layer</text>
+<circle cx="643.0" cy="191.0" r="9" class="b-step"/>
+<text x="643.0" y="194.8" font-size="11.2" class="btext" text-anchor="middle">1</text>
+<text x="468.0" y="219.0" font-size="13.5" text-anchor="start">Rest of layer</text>
+<text x="651.0" y="219.0" font-size="13" class="muted" text-anchor="end">⅓</text>
+<rect x="468.0" y="225.0" width="183.0" height="8.0" rx="4" class="bar" />
+<rect x="468.0" y="225.0" width="61.0" height="8.0" rx="4" class="a-layers" />
+<text x="468.0" y="255.0" font-size="13.5" text-anchor="start">Experts</text>
+<text x="651.0" y="255.0" font-size="13" class="muted" text-anchor="end">84 / 256</text>
+<rect x="468.0" y="261.0" width="183.0" height="8.0" rx="4" class="bar" />
+<rect x="468.0" y="261.0" width="60.0" height="8.0" rx="4" class="a-layers" />
+<rect x="466.0" y="285.0" width="187.0" height="64.0" rx="7" class="k-experts" />
+<rect x="466.0" y="285.0" width="4.0" height="64.0" rx="2" class="a-experts" />
+<rect x="480.0" y="295.0" width="7.0" height="7.0" rx="1.6" class="a-experts" opacity="1.00"/>
+<rect x="488.5" y="295.0" width="7.0" height="7.0" rx="1.6" class="a-experts" opacity="0.75"/>
+<rect x="480.0" y="303.5" width="7.0" height="7.0" rx="1.6" class="a-experts" opacity="0.75"/>
+<rect x="488.5" y="303.5" width="7.0" height="7.0" rx="1.6" class="a-experts" opacity="0.50"/>
+<text x="504.0" y="308.0" font-size="14" font-weight="700" text-anchor="start">Experts</text>
+<rect x="479.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.38"/>
+<rect x="490.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.7"/>
+<rect x="501.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.5"/>
+<rect x="512.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.38"/>
+<rect x="523.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.7"/>
+<rect x="534.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.5"/>
+<rect x="545.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.38"/>
+<rect x="556.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.7"/>
+<rect x="567.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.5"/>
+<rect x="578.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.38"/>
+<rect x="589.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.7"/>
+<rect x="600.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.5"/>
+<rect x="611.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.38"/>
+<rect x="622.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.7"/>
+<rect x="633.5" y="319.0" width="8" height="8" rx="2" class="a-experts" opacity="0.5"/>
+<rect x="479.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.5"/>
+<rect x="490.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.38"/>
+<rect x="501.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.7"/>
+<rect x="512.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.5"/>
+<rect x="523.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.38"/>
+<rect x="534.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.7"/>
+<rect x="545.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.5"/>
+<rect x="556.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.38"/>
+<rect x="567.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.7"/>
+<rect x="578.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.5"/>
+<rect x="589.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.38"/>
+<rect x="600.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.7"/>
+<rect x="611.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.5"/>
+<rect x="622.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.38"/>
+<rect x="633.5" y="330.0" width="8" height="8" rx="2" class="a-experts" opacity="0.7"/>
+<rect x="466.0" y="356.0" width="187.0" height="36.0" rx="7" class="k-cache" />
+<rect x="466.0" y="356.0" width="4.0" height="36.0" rx="2" class="a-cache" />
+<rect x="480.0" y="367.0" width="16.0" height="3.6" rx="1.6" class="a-cache" opacity="1.00"/>
+<rect x="480.0" y="372.4" width="16.0" height="3.6" rx="1.6" class="a-cache" opacity="0.75"/>
+<rect x="480.0" y="377.8" width="16.0" height="3.6" rx="1.6" class="a-cache" opacity="0.50"/>
+<text x="504.0" y="379.0" font-size="14" font-weight="700" text-anchor="start">KV cache</text>
+<text x="643.0" y="379.0" font-size="13" class="muted" text-anchor="end">INT8</text>
+<rect x="466.0" y="399.0" width="187.0" height="36.0" rx="7" class="k-draft" />
+<rect x="466.0" y="399.0" width="4.0" height="36.0" rx="2" class="a-draft" />
+<rect x="480.0" y="413.0" width="4.0" height="8.0" rx="1.2" class="a-draft" opacity="1.00"/>
+<rect x="486.0" y="413.0" width="4.0" height="8.0" rx="1.2" class="a-draft" opacity="0.72"/>
+<rect x="492.0" y="413.0" width="4.0" height="8.0" rx="1.2" class="a-draft" opacity="0.44"/>
+<text x="504.0" y="422.0" font-size="14" font-weight="700" text-anchor="start">Draft check</text>
+<text x="643.0" y="422.0" font-size="13" class="muted" text-anchor="end">≤ 3</text>
+<rect x="501.5" y="445.0" width="115.9" height="9.0" rx="2" class="gold" />
 <rect x="508.6" y="447.0" width="2.4" height="6.0" rx="0" class="finger" />
 <rect x="516.9" y="447.0" width="2.4" height="6.0" rx="0" class="finger" />
 <rect x="525.2" y="447.0" width="2.4" height="6.0" rx="0" class="finger" />
@@ -290,7 +352,17 @@ text { font-family: 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, 'Liberation 
 <path d="M344.5,468.0 L356.5,468.0 L350.5,458.0 Z" class="cache-head"/>
 <text x="364.5" y="500.5" font-size="13" class="muted" text-anchor="start">Gen4</text>
 <text x="364.5" y="516.5" font-size="13" font-weight="700" class="muted" text-anchor="start">x8</text>
-<line x1="537.5" y1="456" x2="537.5" y2="549" class="idle" stroke-width="2"/>
+<line x1="525.5" y1="456.0" x2="525.5" y2="541.0" class="out" stroke-width="3"/>
+<path d="M519.5,539.0 L531.5,539.0 L525.5,549.0 Z" class="out-head"/>
+<line x1="547.5" y1="549.0" x2="547.5" y2="464.0" class="back" stroke-width="3"/>
+<path d="M541.5,466.0 L553.5,466.0 L547.5,456.0 Z" class="back-head"/>
+<circle cx="525.5" cy="488.5" r="10" class="b-out"/>
+<text x="525.5" y="492.7" font-size="12.5" class="btext" text-anchor="middle">2</text>
+<circle cx="547.5" cy="516.5" r="10" class="b-back"/>
+<text x="547.5" y="520.7" font-size="12.5" class="btext" text-anchor="middle">4</text>
+<line x1="569.5" y1="466.0" x2="569.5" y2="539.0" class="cache" stroke-width="2.6"/>
+<path d="M563.5,537.0 L575.5,537.0 L569.5,547.0 Z" class="cache-head"/>
+<path d="M563.5,468.0 L575.5,468.0 L569.5,458.0 Z" class="cache-head"/>
 <text x="583.5" y="500.5" font-size="13" class="muted" text-anchor="start">Gen4</text>
 <text x="583.5" y="516.5" font-size="13" font-weight="700" class="muted" text-anchor="start">x4</text>
 <line x1="756.5" y1="456" x2="756.5" y2="549" class="idle" stroke-width="2"/>

@@ -1,7 +1,7 @@
 # BigCherry's build of Radiance: BigCherry main
 
 BigCherry generates this branch from Radiance v2.14.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/b7294ef878b7dbbf9e1d685093ee90719167e3f6).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/a766f0d46108ec9da9ca279c144c2c553e59b192).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -44,6 +44,7 @@ Third-party code retains the licences listed here.
 - `abi/rad_runtime.h`
 - `arch/common/rad_arch.h`
 - `arch/common/rad_block_attn_gated_q.h`
+- `arch/common/rad_block_dflash1.h`
 - `arch/common/rad_block_dflash2.h`
 - `arch/common/rad_block_gdn_q.h`
 - `arch/common/rad_block_hc.h`
@@ -155,6 +156,7 @@ Third-party code retains the licences listed here.
 - `tests/museglimmer_test.cpp`
 - `tests/place_test.cpp`
 - `tests/plugin_test.cpp`
+- `tests/ref_test.cpp`
 - `tests/sched_fakes.h`
 - `tests/sched_test.cpp`
 
@@ -185,5 +187,6 @@ Third-party code retains the licences listed here.
 - `tests/bc_rad0082_options.inc`
 - `tests/bc_rad0132_mem_test.inc`
 - `tests/bc_rad0143_mem_test.inc`
+- `tests/bc_rad0153_draft_vocab_ref_test.inc`
 - `tests/bc_rank_devices_test.cpp`
 - `tests/bc_shared_slot_test.cpp`

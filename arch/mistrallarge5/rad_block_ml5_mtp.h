@@ -460,7 +460,7 @@ struct Ml5Mtp {
                 RAD_ARCH_TRY(dhead.declare_weights(b, head_name(nm), nm.f("draft_head.scale"),
                                                    hrows, E, /* NCK06_DRAFT_VOCAB */ dh_split, grp_layer(layer), false,
                                                    true));
-            if (g.tp_owned && dh_shard) {
+            if (dh_shard && (g.tp_owned || vocab_head_uneven(g))) {
                 const auto end = g.vocab_off + g.n_vocab;
                 RAD_ARCH_TRY(rad_weight_shard_span(b, dhead.w_dh, g.vocab_off, end));
                 if (dhead.w_dhs)

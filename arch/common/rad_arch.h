@@ -1834,21 +1834,26 @@ inline int geom_from(Geom& g, const RadModelMeta* m, const RadBuildCtx* c,
 /* Whether a drafter's own head can be vocab-sharded. Shared so the block declaring the op and the
  * plugin sizing its buffer agree; a disagreement is a read past the buffer's end.
  *
- * Requires an even split in multiples of 16: the packed w2a8 layout is tile-major at 16 output
- * rows a block, so an unaligned share splits a block across ranks, and the candidate merge's
- * global ids are `rank * n_vocab + local`, true only for a contiguous equal split. */
+ * The packed w2a8 layout stores 16 output rows per tile. Each rank must own one or more
+ * whole tiles. The candidate merge carries global IDs derived from the vocabulary offset. */
 inline bool vocab_head_sharded(const Geom& g) {
     /* BC_VTP14_N2F_VOCAB_HEAD: under --tp-ownership the vocabulary is the ragged vocab_per_rank split
      * (82816/82816/82688 on the 27B). The candidate merge reads (global id, value) pairs, which
      * row_topk and logit_rerank form from vocab_off, so a contiguous split in whole 16-row tiles
      * shards the draft head as well as an equal one; replicated, it loses the exact rerank. */
-    if (g.world > 1 && g.tp_owned)
-        return g.n_vocab > 0 && (g.n_vocab % 16) == 0 && (g.vocab_off % 16) == 0 &&
-               g.vocab_off == shard_begin(g.n_vocab_all, g.world, g.rank) &&
-               g.n_vocab == shard_extent(g.n_vocab_all, g.world, g.rank);
-    return g.world > 1 && g.n_vocab > 0 && (g.n_vocab % 16) == 0 &&
-           g.n_vocab * (int64_t)g.world == g.n_vocab_all &&
-           g.vocab_off == (int64_t)g.rank * g.n_vocab;
+    if (g.world <= 1 || g.rank < 0 || g.rank >= g.world || g.n_vocab_all <= 0)
+        return false;
+    constexpr int64_t rows_per_tile = 16;
+    const int64_t stride = vocab_per_rank(g.n_vocab_all, g.world);
+    const int64_t last = shard_extent(g.n_vocab_all, g.world, g.world - 1);
+    // Decide whether the split can run collectively before validating the local span.
+    if (stride % rows_per_tile || last <= 0 || last % rows_per_tile)
+        return false;
+    return g.vocab_off == shard_begin(g.n_vocab_all, g.world, g.rank) &&
+           g.n_vocab == shard_extent(g.n_vocab_all, g.world, g.rank);
+}
+inline bool vocab_head_uneven(const Geom& g) {
+    return g.world > 1 && g.n_vocab_all % g.world != 0;
 }
 /* Rows of such a head on this rank, and so the width of its logit plane. */
 inline int64_t vocab_head_rows(const Geom& g) {
