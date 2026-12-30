@@ -201,6 +201,33 @@ void shared_and_preempted(int64_t limit) {
     }
 }
 
+void remaining_prefill_order() {
+    std::istringstream file(
+        "H 1 block_tokens=16 entry_bytes=1024 vram_entries=4096 host_mib=0 max_seqs=2 step_tokens=2048\n"
+        "H 1 method=overlap window=auto state=paged interval=0 quantum=16 resume=nearest snapshot_slots=0 "
+        "early_publish=1 prefill_governor=kind=budget;factor=1.5;long_tokens=16384;order=remaining;age_ms=120000\n"
+        "A 0 0 1 38912 0 2432\n"
+        "L 0 0 1 0 0\n"
+        "A 1 2 2 5 0 0\n"
+        "L 1 2 2 0 0\n"
+        "T 2 3 2\n"
+        "F 3 23 2 5 3 0 0\n"
+        "T 3 23 1\n"
+        "F 3 23 1 38912 3 2432 0\n");
+    const auto trace = read_replay_trace(file);
+    const auto remaining = CacheReplay(trace, {}).run();
+    check(!remaining.unfinished && remaining.first_step_differences.at(2) == 0,
+          "the short prompt should run immediately under remaining order");
+    check(3 + remaining.first_step_differences.at(2) < 23 + remaining.first_step_differences.at(1),
+          "remaining order completes the short prefill first");
+
+    ReplayOptions options;
+    options.prefill_governor = "";
+    const auto arrival = CacheReplay(trace, options).run();
+    check(!arrival.unfinished && 3 + arrival.first_step_differences.at(2) > 23 + arrival.first_step_differences.at(1),
+          "arrival order consumes the earlier long prefill first");
+}
+
 }  // namespace
 
 int main() {
@@ -210,6 +237,7 @@ int main() {
         exact_serial("overlap", 4);
         checkpoint_resume();
         trace_controls();
+        remaining_prefill_order();
         shared_and_preempted(1 << 20);
         shared_and_preempted(1024);
     } catch (const std::exception& error) {

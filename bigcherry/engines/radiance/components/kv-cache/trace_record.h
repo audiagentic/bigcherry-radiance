@@ -16,6 +16,8 @@
  * from the last new one. A request that ends before admission has A and F and no L.
  * The optional H fields checkpoint_policy, copy_limit and copy_beside name the engine's retention policy
  * and copy limits for flushes and beside a step. A copy_limit of zero means the copy pump was off.
+ * The optional prefill_governor field names the running prompt order. The trace's admission events
+ * already reflect the governor's admission gate.
  *
  * The callers hold the scheduler's lock, so a call only copies its ids into a queue bounded in bytes; a writer thread
  * hashes, numbers and writes. Nothing blocks or fails a request. */

@@ -63,12 +63,22 @@ header without a copy budget uses 256 entries per step. A header without a
 beside-step budget uses the same limit for steps and flushes.
 `--copy-limit N` overrides the maximum budget. Override `--vram-entries`, `--host-entries` or
 `--snapshot-slots` to compare capacities. Build with the ranked-cuts
-experiment to select `--method conversation` in the replay.
+experiment to select `--method conversation` in the replay. Set
+`--prefill-governor SPEC` to supply the engine's governor spec for an
+older trace. The default for older traces is arrival order.
 
-The replay keeps the recorded arrivals and step order. It reports reused and
+The replay keeps the recorded arrivals, admissions and finish steps. For
+`order=remaining`, it calls the engine's ordering key with the number of
+prompt tokens still to be computed after replayed reuse. The recorded
+admissions already carry the effect of the governor's admission gate.
+The first-token step comparison measures replayed prompt completion
+against the trace. The replay reports reused and
 recomputed prompt tokens, full history returns, copy waits, delayed requests,
 and tokens copied in both directions. It uses the engine cache and checkpoint
-policy with synthetic token chains and memory pools. It omits idle-gap
+policy with synthetic token chains and memory pools. The trace omits
+request priority, and under `order=remaining` the engine can reserve one
+shared chunk for other prefills while the replay gives the first prompt
+the whole available step. It omits idle-gap
 copies, loans to the expert mover and graceful-stop saves. It does not
 predict serving latency or how different prefill times would move arrivals.
 

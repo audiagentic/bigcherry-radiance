@@ -2,36 +2,27 @@
 
 A dense model with int8 weights and a built-in drafter, shared by three unequal cards. One session can use about 930,000 tokens.
 
-```mermaid
-flowchart LR
-  classDef engine fill:#dbeafe,stroke:#2563eb,color:#111
-  classDef helper fill:#ffedd5,stroke:#c2410c,color:#111
-  classDef memory fill:#f3f4f6,stroke:#6b7280,color:#111
-  A["<b>RX 7900 XTX</b><br/>a quarter of the KV cache<br/>6,656 feed-forward rows"]
-  B["<b>RX 7900 XTX</b><br/>a quarter of the KV cache<br/>6,656 feed-forward rows"]
-  C["<b>Radeon AI PRO R9700</b><br/>half of the KV cache<br/>4,096 feed-forward rows"]
-  H[("<b>Main memory</b><br/>card-to-card exchange<br/>saved conversations")]
-  A <--> H
-  B <--> H
-  C <--> H
-  class A,B,C engine
-  class H memory
-```
+![Qwen3.8-27B: what each card holds and how one step flows](qwen3.8-27b.svg)
 
 All three cards work on every layer. The R9700 has the most memory and the slowest link, so it holds half the cache and does less of the arithmetic.
+
+- The exchange through main memory is exact. Each card writes its part, adds up one share and writes it once, and then all cards read the finished shares, several times a layer, in both directions at once.
+- A single reply drafts up to 7 tokens a step, and 3 once two replies are decoding. All three cards check the same draft.
+- Long prompt steps run in overlapping pieces, so one card computes while another exchanges. Two reply steps run between prompt pieces, and long prompts cannot crowd out short ones.
+- Each card keeps the cache of its own heads, BF16 keys and INT8 values. A request that starts like a prompt still being read shares its finished part.
 
 ## Speed
 
 <!-- generated:figures -->
 | Measured | One client | Eight clients together |
 | --- | ---: | ---: |
-| Everyday prompts, tokens a second | 162 | 551 |
-| Repetitive text, tokens a second | 270 | 772 |
-| Time for one decode step, everyday prompts | 21.2 ms | 31.0 ms |
+| Everyday prompts, tokens a second | 163 | 566 |
+| Repetitive text, tokens a second | 271 | 802 |
+| Time for one decode step, everyday prompts | 21.1 ms | 30.7 ms |
 
-A new long prompt that joins four running replies gets its first token after 3.0 s.
+A prompt of 35K tokens is read at 2,525 tokens a second. A new long prompt that joins four running replies gets its first token after 2.8 s.
 
-BC Radiance 2140.0.0, 29 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
+Release test of BC Radiance 2140.2.0, 30 December 2026, stock power. One run. Tokens a second include drafting and depend on the text.
 <!-- /generated -->
 
 ## Why this layout
