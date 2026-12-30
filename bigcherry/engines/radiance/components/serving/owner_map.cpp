@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -139,6 +142,181 @@ v2::Status verify_owner_map(const v2::Manifest& m, const bc::experts::Container&
                                                std::to_string(want.bytes));
     }
     return std::nullopt;
+}
+
+nlohmann::json expert_placement(const nlohmann::json& spec) {
+    using nlohmann::json;
+    const auto& processes = spec.at("processes");
+    const auto& helpers = processes.at("helpers");
+    auto rows = json::array();
+    if (helpers.empty()) return rows;
+
+    const auto& plan = spec.at("plan");
+    const auto& owned = plan.at("owner_map").at("helpers");
+    const auto& placement = spec.at("handoff").at("placement");
+    const bool measured = plan.contains("engine_memory");
+    const uint64_t reservation = placement.value("engine_resident_units", uint64_t{0});
+    const auto card_name = [&](const std::string& bdf) {
+        for (const auto& card : spec.at("facts").at("gpus"))
+            if (card.at("bdf") == bdf)
+                return "gpu" + card.at("hip_ordinal").dump() + " " + card.at("arch").get<std::string>() + " (" + bdf + ")";
+        return bdf;
+    };
+    bc::experts::Container model;
+    const auto path = spec.at("intent").at("model").get<std::string>();
+    if (!model.open(path.c_str())) throw std::runtime_error("cannot read expert placement from " + path);
+    const auto [local_layers, local_units] = bc::experts::required_engine_layers(model);
+    std::vector<uint32_t> counts;
+    if (placement.value("heat_form", std::string{}) == "counts") {
+        if (std::ifstream heat(placement.value("heat_file", std::string{}), std::ios::binary); heat) {
+            counts.resize(static_cast<size_t>(model.layers) * model.experts);
+            if (!heat.read(reinterpret_cast<char*>(counts.data()), static_cast<std::streamsize>(counts.size() * sizeof(uint32_t))))
+                counts.clear();
+        }
+    }
+    std::vector<bool> remote(static_cast<size_t>(model.layers) * model.experts, false);
+    std::vector<uint64_t> helper_traffic(helpers.size());
+    for (size_t i = 0; i < helpers.size(); ++i) {
+        for (const auto& pair : owned.at(i).at("experts")) {
+            const auto index = pair.at(0).get<size_t>() * model.experts + pair.at(1).get<size_t>();
+            remote.at(index) = true;
+            if (!counts.empty()) helper_traffic[i] += counts.at(index);
+        }
+    }
+    uint64_t engine_total = 0, engine_bytes = 0, engine_traffic = 0;
+    for (uint32_t layer = 0; layer < model.layers; ++layer) {
+        for (uint32_t expert = 0; expert < model.experts; ++expert) {
+            const auto index = static_cast<size_t>(layer) * model.experts + expert;
+            // All traffic from a protected layer stays local even when the
+            // container's standard-format IDs differ from the model's IDs.
+            if (local_layers[layer] && !counts.empty()) engine_traffic += counts[index];
+            if (remote[index] || !model.weight(layer, expert, 0)) continue;
+            ++engine_total;
+            if (!measured) {
+                const auto bytes = bc::experts::canonical_expert_bytes(model, layer, expert);
+                if (bytes > 0) engine_bytes += static_cast<uint64_t>(bytes);
+            }
+            if (!local_layers[layer] && !counts.empty()) engine_traffic += counts[index];
+        }
+    }
+    uint64_t traffic_total = engine_traffic;
+    for (const uint64_t traffic : helper_traffic) traffic_total += traffic;
+    const auto share = [&](uint64_t traffic) -> json {
+        return traffic_total ? json(100.0 * static_cast<double>(traffic) / static_cast<double>(traffic_total)) : json();
+    };
+    const auto& engine_cards = processes.at("engine").at("device").at("gpus");
+    const bool single_engine = engine_cards.size() == 1;
+    const auto unit_cards = measured ? plan.at("engine_memory").at("expected").at("vram").value("cards", json::array())
+                                     : json::array();
+    const uint64_t ranked = reservation > local_units ? reservation - local_units : 0;
+    std::string engine_rank = local_units ? "local layers" : "";
+    if (ranked) engine_rank += (local_units ? " + " : "") + std::string("first ") + std::to_string(ranked);
+    const uint64_t reserved = std::min(reservation, engine_total);
+    for (size_t i = 0; i < engine_cards.size(); ++i) {
+        const auto bdf = engine_cards.at(i).get<std::string>();
+        const auto unit = i < unit_cards.size() ? unit_cards.at(i).value("expert_unit_max", uint64_t{0}) : uint64_t{0};
+        const json experts = single_engine ? json(measured ? reserved : engine_total) : json();
+        const json bytes = !single_engine ? json()
+                         : !measured ? json(engine_bytes)
+                         : unit || reserved == 0 ? json(unit * reserved) : json();
+        rows.push_back({{"card", card_name(bdf)}, {"bdf", bdf}, {"role", "engine"},
+                        {"planned", experts}, {"bytes", bytes}, {"unit_bytes", unit},
+                        {"ranking", measured && single_engine ? engine_rank : ""},
+                        {"traffic_pct", single_engine ? share(engine_traffic) : json()},
+                        {"from", measured ? "stored plan" : "estimated, measured at the first start"}});
+    }
+    for (size_t i = 0; i < helpers.size(); ++i) {
+        const auto& helper = helpers.at(i);
+        const auto bdf = helper.at("gpu").get<std::string>();
+        const auto role = helper.at("tier").get<std::string>();
+        rows.push_back({{"card", card_name(bdf)}, {"bdf", bdf}, {"role", role},
+                        {"planned", owned.at(i).at("count")}, {"bytes", owned.at(i).at("bytes")},
+                        {"ranking", !measured ? "" : role == "tail" ? "last" : "shared from " + std::to_string(ranked + 1)},
+                        {"traffic_pct", share(helper_traffic[i])}, {"from", measured ? "stored plan" : "budget"}});
+    }
+    // Only the measured reservation fixes how much of the engine's share fits on card.
+    const bool ram_known = measured && single_engine;
+    const auto ram = engine_total - reserved;
+    const auto unit = rows.at(0).at("unit_bytes").get<uint64_t>();
+    rows.push_back({{"card", "RAM"}, {"role", ""}, {"planned", ram_known ? json(ram) : json()},
+                    {"bytes", ram_known && (unit || ram == 0) ? json(ram * unit) : json()},
+                    {"ranking", ""}, {"traffic_pct", nullptr},
+                    {"from", ram_known ? "outside engine reservation"
+                                       : measured ? "count unavailable" : "not known before the first start"}});
+    return rows;
+}
+
+void apply_held_experts(nlohmann::json& rows, const nlohmann::json& effective) {
+    using nlohmann::json;
+    if (rows.empty()) return;
+    const auto ranks = effective.value("ranks", json::array());
+    const auto helpers = effective.value("features", json::object()).value("helper_prequeue", json::object())
+                             .value("helpers", json::array());
+    uint64_t spill_count = 0, spill_bytes = 0;
+    bool resident_known = true;
+    size_t helper = 0;
+    for (auto& row : rows) {
+        if (row.at("card") == "RAM") continue;
+        if (row.at("role") != "engine") {
+            if (helper < helpers.size() && helpers.at(helper).contains("experts") && helpers.at(helper).contains("bytes")) {
+                row["held"] = helpers.at(helper).at("experts");
+                row["bytes"] = helpers.at(helper).at("bytes");
+                row["from"] = "running helper";
+            } else {
+                row["from"] = "held count unavailable";
+            }
+            ++helper;
+            continue;
+        }
+        const auto rank = std::find_if(ranks.begin(), ranks.end(),
+                                       [&](const json& entry) { return entry.at("card") == row.at("bdf"); });
+        if (rank == ranks.end()) {
+            resident_known = false;
+            row["from"] = "held count unavailable";
+            continue;
+        }
+        const auto held = rank->at("experts_resident").get<uint64_t>();
+        row["held"] = held;
+        const auto unit = row.at("unit_bytes").get<uint64_t>();
+        row["bytes"] = unit ? json(unit * held) : json();
+        row["from"] = "running engine";
+        // Engine rank rows show shards. The RAM row shows the busiest rank,
+        // matching the existing host-weights summary instead of double-counting.
+        spill_count = std::max(spill_count, rank->at("experts_owned").get<uint64_t>() - held);
+        spill_bytes = std::max(spill_bytes, rank->at("host_weight_bytes").get<uint64_t>());
+    }
+    if (resident_known) {
+        auto& ram = rows.back();
+        ram["held"] = spill_count;
+        ram["bytes"] = spill_bytes;
+        ram["from"] = "fullest rank";
+    }
+}
+
+std::string expert_placement_table(const nlohmann::json& rows) {
+    if (rows.empty()) return "Expert placement: no helpers configured\n";
+    std::ostringstream out;
+    out << "\nExpert placement\n" << std::left << std::setw(30) << "card" << std::setw(9) << "role"
+        << std::setw(18) << "experts" << std::setw(10) << "GiB" << std::setw(24) << "ranking"
+        << std::setw(12) << "traffic" << "from\n";
+    for (const auto& row : rows) {
+        const auto& planned = row.at("planned");
+        std::string experts = planned.is_null() ? "" : planned.dump();
+        if (row.contains("held")) {
+            const auto& held = row.at("held");
+            experts = !planned.is_null() && held != planned ? held.dump() + " / " + planned.dump() : held.dump();
+        }
+        std::ostringstream bytes, traffic;
+        if (row.at("bytes").is_number()) bytes << std::fixed << std::setprecision(2) << row.at("bytes").get<double>() / (1ull << 30);
+        if (row.at("traffic_pct").is_number()) traffic << std::fixed << std::setprecision(1) << row.at("traffic_pct").get<double>() << '%';
+        out << std::setw(30) << row.at("card").get<std::string>() << std::setw(9) << row.at("role").get<std::string>()
+            << std::setw(18) << experts << std::setw(10) << bytes.str()
+            << std::setw(24) << row.at("ranking").get<std::string>() << std::setw(12) << traffic.str()
+            << row.at("from").get<std::string>();
+        if (row.contains("held") && !planned.is_null() && row.at("held") != planned) out << " (held / planned)";
+        out << '\n';
+    }
+    return out.str();
 }
 
 }  // namespace bc::serving

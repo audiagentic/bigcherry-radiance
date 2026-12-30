@@ -93,13 +93,14 @@ BuiltManifest build_manifest(const ManifestInputs& in);
 struct OwnerPlan {
     nlohmann::json owner_map;
     std::vector<v2::HelperCommon> helper_settings;
+    nlohmann::json placement;  // optional projection for explain
 };
 
 /* The owner plan build_manifest would write for these inputs, without the rest of the manifest: the same assembly and the same
  * shared planner (so the same refusals), stopping before the live policy, the histogram decision, S10 and the read-back. The
  * planner reads only the declared placement and the helpers' settings, so both parts are exactly those of the built manifest
  * (manifest_writer_v3_test compares them). Throws std::runtime_error like build_manifest. */
-OwnerPlan plan_owner_map(const ManifestInputs& in);
+OwnerPlan plan_owner_map(const ManifestInputs& in, bool describe_placement = false);
 
 /* Drops a histogram the session derived (handoff.histogram provenance "derived") when no live policy and no live
  * calibration consume it; an explicit path or "off" is untouched. Returns whether it dropped. Exposed for its test. */

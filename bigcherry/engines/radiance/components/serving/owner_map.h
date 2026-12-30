@@ -35,4 +35,10 @@ std::vector<uint64_t> helper_budgets(const v2::Manifest& m);
  * against the document's own experts, so equal experts mean equal digests. */
 v2::Status verify_owner_map(const v2::Manifest& m, const bc::experts::Container& model);
 
+/* Project a validated manifest's owner map for explain and status. The
+ * session adds held counts from the existing effective settings receipt. */
+nlohmann::json expert_placement(const nlohmann::json& spec);
+void apply_held_experts(nlohmann::json& placement, const nlohmann::json& effective);
+std::string expert_placement_table(const nlohmann::json& placement);
+
 }  // namespace bc::serving

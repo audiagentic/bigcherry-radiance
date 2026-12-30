@@ -195,7 +195,7 @@ int64_t laid_out_bytes(const Container& f, bool device_layout, uint32_t l, uint3
 static_assert(r3::moe_shm::kCombineMaskBits <= r3::worker_share::kMaxHelperShares,
               "the planner's helper bound is the runtime protocol's, which the share arithmetic must cover");
 
-static std::pair<std::vector<uint8_t>, uint64_t> required_engine_layers(const Container& f) {
+std::pair<std::vector<uint8_t>, uint64_t> required_engine_layers(const Container& f) {
     // The hook publishes an all-local map for a disabled layer or any
     // protected slot. In the container the protected slots have no helper pair;
     // exclude the entire routed layer before giving it a ranking or a budget.

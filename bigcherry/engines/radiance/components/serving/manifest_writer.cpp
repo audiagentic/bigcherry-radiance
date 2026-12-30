@@ -581,7 +581,7 @@ bool drop_unconsumed_histogram(Json& spec, Json& derived_provenance, const Json&
 // One implementation for the full manifest and for the owner map alone. `owner_map_out` non-null stops right after the shared planner
 // has written its answer into the document (the planner reads only the declared placement and helper settings, so nothing derived
 // after it, the live policy, the histogram, S10 and the read-back, can change it) and returns that block.
-static BuiltManifest build_document(const ManifestInputs& in, OwnerPlan* owner_map_out) {
+static BuiltManifest build_document(const ManifestInputs& in, OwnerPlan* owner_map_out, bool describe_placement = false) {
     if (!in.native_config)
         fail("the serving manifest requires an admitted native fleet YAML snapshot");
     if (in.measured) {
@@ -794,6 +794,7 @@ static BuiltManifest build_document(const ManifestInputs& in, OwnerPlan* owner_m
         const v2::Manifest planned_for = checked_decode(doc, "owner-planned manifest");
         if (const v2::Status e = verify_owner_map(planned_for, container)) fail(v2::render_human("bc-serve", *e));
         owner_map_out->owner_map = doc.at("spec").at("plan").at("owner_map");
+        if (describe_placement) owner_map_out->placement = expert_placement(doc.at("spec"));
         for (std::size_t i = 0; i < doc.at("spec").at("processes").at("helpers").size(); ++i)
             owner_map_out->helper_settings.push_back(v2::effective_helper_settings(planned_for, i));
         return {};
@@ -830,9 +831,9 @@ static BuiltManifest build_document(const ManifestInputs& in, OwnerPlan* owner_m
 
 BuiltManifest build_manifest(const ManifestInputs& in) { return build_document(in, nullptr); }
 
-OwnerPlan plan_owner_map(const ManifestInputs& in) {
+OwnerPlan plan_owner_map(const ManifestInputs& in, bool describe_placement) {
     OwnerPlan plan;
-    (void)build_document(in, &plan);
+    (void)build_document(in, &plan, describe_placement);
     return plan;
 }
 

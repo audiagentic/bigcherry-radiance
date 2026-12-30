@@ -302,6 +302,7 @@ void feature_state_start_status_and_warning() {
     const auto reply = ss::control(c.run, "status", 2s);
     assert(reply && reply->at("state") == "running");
     const auto& active = reply->at("effective");
+    assert(reply->at("expert_placement").empty());
     assert(Json::parse(text(c.run / "effective.v1.json")) == active);
     assert(active.at("engine_version") == "fixture");
     assert(active.dump().find("sensitive") == std::string::npos);
@@ -3006,6 +3007,23 @@ void engine_first_remeasure_is_derived_and_falls_back() {
         for (const auto& [key, value] : arm.env) env[key] = value;
         const fs::path plan_dir = g_root / (std::string("engine-first-plan-") + arm.name);
         fs::create_directories(plan_dir);
+        const auto describe = [&] {
+            auto preflight = native.inputs;
+            preflight.native_preflight = true;
+            const fs::path scratch = plan_dir / "explain";
+            fs::create_directories(scratch);
+            const auto preview = ss::plan_engine_only(preflight, scratch, {});
+            assert(preview.argv.empty() && preview.helpers.empty());
+            if (preview.summary.contains("expert_placement_error"))
+                throw std::runtime_error(preview.summary.at("expert_placement_error").get<std::string>());
+            return preview.summary.at("expert_placement");
+        };
+        if (n == "derived") {
+            const auto preview = describe();
+            assert(preview.at(0).at("from") == "estimated, measured at the first start");
+            assert(preview.back().at("card") == "RAM" && preview.back().at("planned").is_null());
+            assert(!fs::exists(log));
+        }
         std::ostringstream said;
         auto* const console = std::cerr.rdbuf(said.rdbuf());
         const auto start = [&] {
@@ -3055,6 +3073,14 @@ void engine_first_remeasure_is_derived_and_falls_back() {
         assert(measures == single_pass_measures + arm.extra_measures);
         assert(units == arm.units);
         assert(spec.plan.engine_memory);
+        if (n == "derived") {
+            const auto preview = describe();
+            assert(preview.at(0).at("planned") == units && preview.at(0).at("from") == "stored plan");
+            for (size_t i = 0; i < spec.plan.owner_map.helpers.size(); ++i)
+                assert(preview.at(i + 1).at("planned") == spec.plan.owner_map.helpers[i].count);
+            std::ifstream seen(log);
+            assert(std::count(std::istreambuf_iterator<char>(seen), std::istreambuf_iterator<char>(), '\n') == measures);
+        }
         single_pass_plan[arm.name] = bc::serving::v2::encode(spec.plan.engine_memory->expected).dump();
     }
     // N = 0 and every fallback seal what a single pass seals: the first measure's plan, byte for byte (the fake plan does not

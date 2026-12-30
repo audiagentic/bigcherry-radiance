@@ -211,6 +211,8 @@ struct Owned {
     uint64_t bytes = 0;
 };
 
+/* Routed layers kept whole by the engine, and their standard-format expert count. */
+std::pair<std::vector<uint8_t>, uint64_t> required_engine_layers(const Container& f);
 int64_t canonical_expert_bytes(const Container& f, uint32_t l, uint32_t e);
 bool describe_expert(const Container& f, uint32_t l, uint32_t e, MoeExpertDesc* out);
 bool container_shape(const Container& f, MoeShape* s);
