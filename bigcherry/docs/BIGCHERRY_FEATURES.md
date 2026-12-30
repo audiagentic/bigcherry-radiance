@@ -19,10 +19,10 @@ Keys: `tp`, `x-bigcherry.ranks`. Works with bc-serve for the `x-bigcherry` keys,
 | Model | Set in a shipped layout | Status |
 |---|---|---|
 | flashnext | yes | no recorded test yet |
-| glimmer | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| nemochonk | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| qwen27b | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| qwen4 | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| glimmer | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| nemochonk | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| qwen27b | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| qwen4 | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
 
 ```yaml
 models:
@@ -43,9 +43,9 @@ Keys: `tp-ownership`. Works with bc-serve or plain radiance.
 
 | Model | Set in a shipped layout | Status |
 |---|---|---|
-| glimmer | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| nemochonk | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| qwen27b | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| glimmer | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| nemochonk | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| qwen27b | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
 
 ```yaml
 models:
@@ -75,8 +75,8 @@ Keys: `expert-split`. Works with bc-serve or plain radiance.
 
 | Model | Set in a shipped layout | Status |
 |---|---|---|
-| nemochonk | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| qwen4 | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| nemochonk | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| qwen4 | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
 
 ```yaml
 models:
@@ -94,10 +94,10 @@ Keys: `tp-wire`, `tp-wire-min-kb`, `p2p`, `x-bigcherry.tuning.tune-pin`. Works w
 | Model | Set in a shipped layout | Status |
 |---|---|---|
 | flashnext | yes | no recorded test yet |
-| glimmer | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) · Eight code reviews, +2.48% and +6.03% throughput ([bc-radiance-2130.9.0](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-12-29-glm16-exchange/README.md)) |
-| nemochonk | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| qwen27b | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| qwen4 | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| glimmer | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) · Eight code reviews, +2.48% and +6.03% throughput ([bc-radiance-2130.9.0](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-12-29-glm16-exchange/README.md)) |
+| nemochonk | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| qwen27b | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| qwen4 | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
 
 ```yaml
 models:
@@ -130,7 +130,7 @@ Keys: `x-bigcherry.helpers`, `x-bigcherry.helper.power-save`, `x-bigcherry.memor
 
 | Model | Set in a shipped layout | Status |
 |---|---|---|
-| flashnext | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| flashnext | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
 
 ```yaml
 x-bigcherry:
@@ -141,7 +141,7 @@ x-bigcherry:
 
 ### Helpers sum their own results
 
-Helper cards add up their expert outputs before sending them back.
+While prompts are read, helper cards add up their expert outputs before sending them back.
 
 Limits: Acts on steps of `combine-min-rows` rows or more (256 by default), that is while prompts are read, not on the few rows of a reply step.
 
@@ -164,7 +164,7 @@ Keys: `x-bigcherry.handoff.heat`, `x-bigcherry.handoff.heat-form`, `x-bigcherry.
 
 | Model | Set in a shipped layout | Status |
 |---|---|---|
-| flashnext | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| flashnext | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
 
 ```yaml
 x-bigcherry:
@@ -228,11 +228,11 @@ Keys: `kv-cache-dtype`, `state-cache-dtype`. Works with bc-serve or plain radian
 
 | Model | Set in a shipped layout | Status |
 |---|---|---|
-| flashnext | yes | ran, effect not measured (bc-radiance-2130.8.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-12-28-radiance-2130.8.0/README.md)) |
-| glimmer | yes | ran, effect not measured (bc-radiance-2130.9.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-12-29-glm16-exchange/README.md)) |
-| nemochonk | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| qwen27b | yes | ran, effect not measured (bc-radiance-2130.8.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-12-28-radiance-2130.8.0/README.md)) |
-| qwen4 | yes | ran, effect not measured (bc-radiance-2130.8.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-12-28-radiance-2130.8.0/README.md)) |
+| flashnext | yes | ran, effect not measured (bc-radiance-2130.8.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-12-28-radiance-2130.8.0/README.md)) |
+| glimmer | yes | ran, effect not measured (bc-radiance-2130.9.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-12-29-glm16-exchange/README.md)) |
+| nemochonk | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| qwen27b | yes | ran, effect not measured (bc-radiance-2130.8.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-12-28-radiance-2130.8.0/README.md)) |
+| qwen4 | yes | ran, effect not measured (bc-radiance-2130.8.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-12-28-radiance-2130.8.0/README.md)) |
 
 ```yaml
 models:
@@ -250,7 +250,7 @@ Keys: `max-model-len`, `kv-cache-tokens`, `max-num-seqs`, `max-num-batched-token
 | Model | Set in a shipped layout | Status |
 |---|---|---|
 | flashnext | yes | no recorded test yet |
-| glimmer | yes | 2,426,400 shared tokens (bc-radiance-2130.9.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-12-29-glm16-exchange/README.md)) |
+| glimmer | yes | 2,426,400 shared tokens (bc-radiance-2130.9.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-12-29-glm16-exchange/README.md)) |
 | nemochonk | yes | no recorded test yet |
 | qwen27b | yes | no recorded test yet |
 | qwen4 | yes | no recorded test yet |
@@ -319,11 +319,11 @@ Keys: `num-speculative-tokens`, `draft-window`, `draft-short-from`, `draft-verif
 
 | Model | Set in a shipped layout | Status |
 |---|---|---|
-| flashnext | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| glimmer | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| nemochonk | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| qwen27b | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| qwen4 | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| flashnext | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| glimmer | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| nemochonk | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| qwen27b | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| qwen4 | yes | ran, effect not measured (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
 
 ```yaml
 models:
@@ -394,11 +394,11 @@ Keys: `prefill-governor`, `prefill-interleave`, `mixed-step-target-ms`, `busy-pr
 
 | Model | Set in a shipped layout | Status |
 |---|---|---|
-| flashnext | yes | 4/4 replies active across prompt arrival. Mixed steps unverified. (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| glimmer | yes | 4/4 replies active across prompt arrival. Mixed steps unverified. (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| nemochonk | yes | 4/4 replies active across prompt arrival. Mixed steps unverified. (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| qwen27b | yes | 4/4 replies active across prompt arrival. Mixed steps unverified. (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
-| qwen4 | no | 4/4 replies active across prompt arrival. Mixed steps unverified. (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| flashnext | yes | 4/4 replies active across prompt arrival. Mixed steps unverified. (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| glimmer | yes | 4/4 replies active across prompt arrival. Mixed steps unverified. (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| nemochonk | yes | 4/4 replies active across prompt arrival. Mixed steps unverified. (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| qwen27b | yes | 4/4 replies active across prompt arrival. Mixed steps unverified. (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
+| qwen4 | no | 4/4 replies active across prompt arrival. Mixed steps unverified. (bc-radiance-2130.10.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-11-24-gate-e-runs/README.md)) |
 
 ```yaml
 models:
@@ -415,8 +415,8 @@ Keys: `x-bigcherry.power`. Works with **bc-serve**.
 
 | Model | Set in a shipped layout | Status |
 |---|---|---|
-| glimmer | no | 43 rounds in 30 min, profile restored (bc-radiance-2130.9.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-12-29-efficient-power-soak/README.md)) |
-| nemochonk | no | 65 rounds in 30 min, profile restored (bc-radiance-2130.9.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.0/docs/evidence/2026-12-29-efficient-power-soak/README.md)) |
+| glimmer | no | 43 rounds in 30 min, profile restored (bc-radiance-2130.9.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-12-29-efficient-power-soak/README.md)) |
+| nemochonk | no | 65 rounds in 30 min, profile restored (bc-radiance-2130.9.0, [record](https://github.com/audiagentic/bigcherry/blob/bc-radiance-2140.2.1/docs/evidence/2026-12-29-efficient-power-soak/README.md)) |
 
 ### Where the image encoder lives
 

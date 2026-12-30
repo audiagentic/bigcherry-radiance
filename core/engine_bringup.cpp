@@ -3254,6 +3254,7 @@ int Engine::plan() {
                 kept = "no rank's cache pages a bounded token count in the common pool";
         }
         for (size_t i : cheaper) {
+            if (per_card && facts[i].kv_ceiling == 0) continue;
             const std::string costs =
                 fmt("kv: rank %d's cache costs %s at the worst case where its dearest peer's costs "
                     "%s", ranks_[i]->index, humanb(facts[i].kv_ceiling).c_str(),

@@ -90,8 +90,8 @@ void bc_plan_memory_note(rad::Config& cfg, const std::vector<rad::VramFacts>& fa
     // RSC45: a first measurement may need more pinned memory to finish planning.
     // The launcher must see the configured pair and remeasure before it can serve.
     const int64_t configured_pool = cfg.host_pool_mib;
-    const int64_t configured_floor = vb.expert_floor;
-    if (bc_plan::mode() == bc_plan::Mode::measure && cfg.placement == "expert_tiered") {
+    int64_t configured_floor = vb.expert_floor;
+    if (vb.per_card.empty() && bc_plan::mode() == bc_plan::Mode::measure && cfg.placement == "expert_tiered") {
         int64_t unit = 0;
         for (const auto& wf : wfs) unit = std::max<int64_t>(unit, wf.expert_unit_max);
         const auto trial = bc::serving::v2::measurement_pool(configured_pool, vb.claimable, vb.statics,
@@ -105,10 +105,59 @@ void bc_plan_memory_note(rad::Config& cfg, const std::vector<rad::VramFacts>& fa
             vb.expert_floor = trial.floor_bytes;
         }
     }
-    auto fitted = bc::serving::v2::refit_serving_pools(
-        vb.claimable, vb.statics, vb.experts, vb.stage,
-        vb.expert_floor, vb.kv, kv_one, vb.kv_ceiling,
-        bc_serving_kv_backing_floor_ppm());
+    auto fit = [&]() -> bc::serving::v2::Result<bc::serving::v2::ServingPools> {
+        namespace v2 = bc::serving::v2;
+        if (vb.per_card.empty())
+            return v2::refit_serving_pools(
+                vb.claimable, vb.statics, vb.experts, vb.stage,
+                vb.expert_floor, vb.kv, kv_one, vb.kv_ceiling,
+                bc_serving_kv_backing_floor_ppm());
+        if (vb.per_card.size() != facts.size())
+            return v2::make_error(v2::ConfigErrorCode::invalid_value, "vram.cards", "rank budget count mismatch");
+
+        // RSC69: the common expert floor can come from a bigger card. Fit the split
+        // Radiance already placed before asking every rank for a common token count.
+        std::vector<v2::RankPoolInput> ranks;
+        size_t small = 0;
+        for (size_t i = 0; i < vb.per_card.size(); ++i) {
+            const auto& r = vb.per_card[i];
+            if (facts[i].kv_ceiling > facts[small].kv_ceiling ||
+                (facts[i].kv_ceiling == facts[small].kv_ceiling && r.capacity < vb.per_card[small].capacity)) small = i;
+            // On a streaming rank resident bytes already fill its entire expert allocation.
+            ranks.push_back({r.claimable, r.statics, r.experts, r.all_resident ? facts[i].expert_spare : 0,
+                             facts[i].kv_ceiling, r.all_resident});
+        }
+        auto pools = v2::refit_rank_pools(ranks, vb.stage, vb.kv, kv_one, vb.kv_ceiling,
+                                          bc_serving_kv_backing_floor_ppm());
+        if (!pools) return pools.error();
+        for (size_t i = 0; i < vb.per_card.size(); ++i) {
+            const auto& pool = pools.value()[i];
+            const int64_t mib = int64_t{1} << 20;
+            const int64_t want = facts[i].kv_ceiling ? vb.per_card[i].kv_mib : 0;
+            const int64_t room = (ranks[i].claimable - vb.stage) / mib - pool.weights_mib;
+            if (room < want)
+                RAD_INFO("BigCherry memory: rank %zu short by %lld MiB for its %lld MiB cache",
+                         i, (long long)(want - room), (long long)want);
+            auto& card = vb.per_card[i];
+            if (pool.experts_bytes < card.experts) {
+                card.expert_off += card.experts - pool.experts_bytes;
+                card.experts = pool.experts_bytes;
+            }
+            vb.per_card[i].weights_mib = pool.weights_mib;
+            vb.per_card[i].kv_mib = pool.kv_mib;
+        }
+
+        // The scalar admission record names the smallest card among ranks with the largest cache. Which card has
+        // least free space may change between measurement and the live check.
+        const auto& r = vb.per_card[small];
+        vb.claimable = r.claimable;
+        vb.statics = r.statics;
+        vb.elastic = r.claimable - r.statics;
+        vb.expert_ceiling = facts[small].experts + facts[small].expert_spare;
+        configured_floor = vb.expert_floor = pools.value()[small].experts_bytes;
+        return pools.value()[small];
+    };
+    auto fitted = fit();
     if (!fitted) {
         std::fputs(bc::serving::v2::render_human("radiance", fitted.error()).c_str(), stderr);
         std::fflush(stderr);
@@ -200,8 +249,8 @@ void bc_plan_memory_note(rad::Config& cfg, const std::vector<rad::VramFacts>& fa
         g_rank_ngram_placement = rad::table_placement_name(cfg.ngram_resolved);
     }
     g_zero_pool_need.clear();
-    if (bc_plan::mode() == bc_plan::Mode::check && p.host_pool_mib == 0 && p.vram.experts < p.vram.expert_floor &&
-        facts.size() > 1) {
+    if (bc_plan::mode() == bc_plan::Mode::check && p.host_pool_mib == 0 && facts.size() > 1 &&
+        (!vb.per_card.empty() || p.vram.experts < p.vram.expert_floor)) {
         for (size_t i = 0; i < facts.size(); ++i)
             g_zero_pool_need.push_back(cfg.draft_expert_placement == "host" || cfg.copyless_residents
                                            ? -1 : facts[i].statics + expert_vram_floor(wfs.at(i), 0));

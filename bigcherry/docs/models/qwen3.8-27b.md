@@ -40,9 +40,12 @@ With the exact exchange, three cards decoded 16 % faster than the two XTX alone 
 
 ## Settings
 
+<!-- generated:file -->
+The model file is [qwen3.8-27b-iq8r-dflash.rad](https://huggingface.co/StillDeadcode/qwen3.8-27b-iq8r-dflash/blob/c127a34140e4cbc5c7c1a1925810f323b3f10920/qwen3.8-27b-iq8r-dflash.rad), 28.8 GiB on Hugging Face, from StillDeadcode: int8 weights with a DFlash2 drafter.
+<!-- /generated -->
+
 Replace the model path, and adjust `cards` to your own numbering (`bc-serve --detect` lists
-the cards). The model file is a `.rad` container with IQ8R weights with a DFlash drafter; the home page links upstream's documentation, which
-explains converting.
+the cards).
 
 <!-- generated:settings -->
 ```yaml

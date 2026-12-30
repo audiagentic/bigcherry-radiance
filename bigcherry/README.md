@@ -1,7 +1,7 @@
-# BigCherry's build of Radiance: bc-radiance-2.14.0-r2
+# BigCherry's build of Radiance: bc-radiance-2.14.0-r3
 
 BigCherry generates this branch from Radiance v2.14.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/a984092119e39d579c1bff0439a81274154d6158).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/e14cc8bdc1d1f6304fb5e41779a841aa5ab16e1a).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -20,16 +20,16 @@ these GPU targets: `gfx1201;gfx12-generic;gfx11-generic;gfx1100;gfx1150;gfx1151;
 list and compiles much faster. Each BigCherry kernel library builds for the
 cards in its own declaration, whatever the list says. BigCherry's own release
 bundle and its tests cover gfx1201, gfx1100 and gfx1030; the other targets are
-upstream's kernels, compiled here and not tested by BigCherry.
+upstream's kernels, which BigCherry does not test.
 
 [What each feature does and how to turn it on](docs/BIGCHERRY_FEATURES.md)
 
-[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2140.2.0)
+[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2140.2.1)
 
 Supply your own configurations and heat files. The serving integration tests
 use fixtures from the BigCherry checkout. Build here with BUILD_TESTING=OFF.
 
-bigcherryrad-5756c03d7bf4d54c30a57d0c1ca8fca7.tar.gz SHA-256: 072c7102e1efa40663014127e7411af1e8e9a0ea2ef5ce4bbb208b31c4f7b817
+Bundle not yet attached.
 
 ## Licensing
 

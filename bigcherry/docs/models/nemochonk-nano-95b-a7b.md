@@ -40,9 +40,12 @@ Moving experts from the R9700 to the XTX, together with the BF16/INT8 cache, mad
 
 ## Settings
 
+<!-- generated:file -->
+The model file is [nemochonk-nano-iq8r.rad](https://huggingface.co/1337Hero/nemochonk-nano-native-radiance/blob/a917529abc0e5ae385d600b3dcab8bd0980ad584/nemochonk-nano-iq8r.rad), 55.1 GiB on Hugging Face, a community conversion by 1337Hero: IQ8R weights with an int8 output head.
+<!-- /generated -->
+
 Replace the model path, and adjust `cards` to your own numbering (`bc-serve --detect` lists
-the cards). The model file is a `.rad` container with IQ8R weights with an int8 output head; the home page links upstream's documentation, which
-explains converting.
+the cards).
 
 <!-- generated:settings -->
 ```yaml
