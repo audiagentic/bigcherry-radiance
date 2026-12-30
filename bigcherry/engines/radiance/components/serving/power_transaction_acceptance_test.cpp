@@ -1233,6 +1233,22 @@ void peer_platform_admission() {
     SessionPower clean(make_plan(fixture), "clean", hardware, records, [] { return true; }, [] { return true; });
     expect(!clean.begin() && !clean.finish(), "resolved platform record permits native transaction");
 }
+void leftover_journal_is_taken_over() {
+    Temporary t;
+    const auto fixture =
+        load_json(fs::path(__FILE__).parent_path() / "testdata/power_qualified_inputs.json").at("cases").at(0);
+    auto hardware = make_hardware(fixture);
+    DiskRecords records(t.root / "journals", t.root / "receipts");
+    const auto yes = [] { return true; };
+    SessionPower killed(make_plan(fixture), "killed", hardware, records, yes, yes);
+    expect(!killed.begin(), "first owner applies");
+    expect(bool(bc::serving::power::take_over(hardware, records, [] { return false; })), "busy cards are left alone");
+    SessionPower blocked(make_plan(fixture), "blocked", hardware, records, yes, yes);
+    assert_error(blocked.begin(), ConfigErrorCode::admission_refused, "unresolved power journal");
+    expect(!bc::serving::power::take_over(hardware, records, yes), "idle cards are restored");
+    SessionPower next(make_plan(fixture), "next", hardware, records, yes, yes);
+    expect(!next.begin() && !next.finish(), "the next start applies and restores");
+}
 void real_records_are_safe() {
     Temporary t;
     const auto fixture =
@@ -1701,6 +1717,7 @@ int main() {
         python_refusal_and_recovery_parity();
         real_records_are_safe();
         peer_platform_admission();
+        leftover_journal_is_taken_over();
         owner_lock_contention();
         recovery_binding_disk();
         probe_is_the_capability_read();

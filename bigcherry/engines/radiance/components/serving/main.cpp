@@ -153,6 +153,15 @@ fs::path shared_power_root(const fs::path& work_root) {
 }
 
 // Explicit native recovery; no fresh plan or alternate writer.
+// No process but this one has the cards open. A missing or unreadable process list does not establish it.
+bool cards_idle() {
+    std::error_code ec;
+    for (fs::directory_iterator it("/sys/class/kfd/kfd/proc", ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().filename() != std::to_string(::getpid()))
+            return false;
+    return !ec;
+}
+
 int power_recover_command(int argc, char** argv) {
     namespace ss = bc::serving::session;
     namespace power = bc::serving::power;
@@ -176,12 +185,7 @@ int power_recover_command(int argc, char** argv) {
         run_id.empty() || run_id.size() > 128 ||
         run_id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos)
         throw std::runtime_error("power-recover requires --run-dir DIR --work-root DIR --run-id ID --processes-exited");
-    const auto idle = [] {
-        // Missing/unreadable process inventory does not establish idleness.
-        std::error_code ec;
-        const fs::directory_iterator it("/sys/class/kfd/kfd/proc", ec);
-        return !ec && it == fs::directory_iterator{};
-    };
+    const auto idle = cards_idle;
     const auto exited = [&] {
         const auto record = ss::read_record(run_dir);
         if (!record || !record->is_object() || record->value("schema_version", 0) != 1)
@@ -580,7 +584,7 @@ int session_command(const std::string& cmd, int argc, char** argv) {
     auto power = std::make_shared<ss::ManifestPower>(
         hardware, records, sensor, [power_lock] { return static_cast<bool>(*power_lock); }, config_name);
     ss::Session session;
-    session.power_hook.begin_manifest = [power, work_root, power_lock](const fs::path&, const bc::serving::v2::Manifest& plan, bc::serving::v2::PlanUse use) -> bc::serving::v2::Status {
+    session.power_hook.begin_manifest = [power, work_root, power_lock, &hardware, &records](const fs::path&, const bc::serving::v2::Manifest& plan, bc::serving::v2::PlanUse use) -> bc::serving::v2::Status {
         if (plan.spec.plan.power.mode == bc::serving::v2::PowerMode::kApply) {
             try {
                 if (work_root.empty())
@@ -591,6 +595,9 @@ int session_command(const std::string& cmd, int argc, char** argv) {
                 if (*power_lock)
                     throw std::runtime_error("duplicate native power admission");
                 *power_lock = bc::serving::power::detail::lock_power_owner(root);
+                if (const auto failed = bc::serving::power::take_over(
+                        hardware, records, [&] { return static_cast<bool>(*power_lock) && cards_idle(); }))
+                    std::cerr << "bc-serve: leftover power settings not restored: " << failed->message << '\n';
             } catch (const std::exception& e) {
                 return bc::serving::v2::make_error(bc::serving::v2::ConfigErrorCode::admission_refused,
                                                    "session.power", e.what());
