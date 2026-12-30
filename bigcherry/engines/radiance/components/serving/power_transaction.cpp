@@ -812,6 +812,17 @@ v2::Status SessionPower::finish() {
     return failure;
 }
 
+v2::Status take_over(Hardware& hardware, Records& records, const SessionPower::Predicate& idle_cards) {
+    auto pending = records.unresolved_journals();
+    if (!pending)
+        return pending.error();
+    if (pending.value().size() != 1)
+        return std::nullopt;
+    // The owner lock is this start's, so the journal's owner no longer holds it; no process on the cards means no
+    // serving child of it survives.
+    return recover(pending.value().front(), hardware, records, idle_cards, idle_cards);
+}
+
 v2::Status recover(const fs::path& journal_path, Hardware& hardware, Records& records,
                    const SessionPower::Predicate& owner, const SessionPower::Predicate& children_exited) {
     if (auto failure = SessionPower::checked(children_exited, "power.recovery",

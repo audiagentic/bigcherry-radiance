@@ -354,6 +354,12 @@ class SessionPower {
     void record(EventKind kind, std::optional<PciAddress> pci = {}, std::string reason = {});
 };
 
+// A start that finds the journal of an owner that was killed before restoring puts the originals back itself, so it
+// records true originals of its own. `idle_cards` holds only with the power owner lock and no other process on the
+// cards; otherwise the journal is left and begin() refuses as before. More than one unresolved journal is also left:
+// which one holds the originals needs a person.
+v2::Status take_over(Hardware& hardware, Records& records, const SessionPower::Predicate& idle_cards);
+
 // Manual crash recovery: the owner lock with idle cards, and all-child exit, all
 // selected originals re-probed and range-checked before any restore write.
 v2::Status recover(const fs::path& journal, Hardware& hardware, Records& records,
