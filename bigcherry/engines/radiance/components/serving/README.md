@@ -107,6 +107,7 @@ Both owners also use a nonblocking host-local exclusive lock at
 exit; platform prepare, apply, restore and recovery hold it for their
 durable mutation. A busy or unavailable lock refuses the operation.
 Do not remove or replace the lock file. The durable journal checks remain mandatory.
+Since bundle 2140.7.1, a new power-applying start attempts recovery of a single unresolved native journal after acquiring the owner lock, and only when the GPU process inventory establishes idleness. Busy cards or an unreadable inventory do not authorise recovery; unresolved journals still block admission. Card-free acceptance tests cover the busy and idle cases.
 Run one power-changing server on a host, and do not share its cards with another GPU job while it runs: the lock is
 per work root and nothing checks other users of a card. Scheduling the cards is the host's business.
 Do not create per-arm work roots for physical writes. Legacy private or
