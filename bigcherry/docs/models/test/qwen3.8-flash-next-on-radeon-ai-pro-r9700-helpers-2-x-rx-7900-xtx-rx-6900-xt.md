@@ -20,6 +20,7 @@ Not measured on the current release. [Earlier records, where there are any](http
 | `prefill-interleave` | not set | 0 |
 | `x-bigcherry.handoff.small-lanes` | not set | 5; 32 |
 | `x-bigcherry.helper.combine` | not set | True |
+| `x-bigcherry.helper.run` | not set | engine |
 | `x-bigcherry.helpers` | arch gfx1100, count all, placement head, share 5; arch gfx1030, count 1, placement head, share 1 | arch gfx1100, count all, placement head; arch gfx1030, count 1, placement tail |
 
 ## Settings

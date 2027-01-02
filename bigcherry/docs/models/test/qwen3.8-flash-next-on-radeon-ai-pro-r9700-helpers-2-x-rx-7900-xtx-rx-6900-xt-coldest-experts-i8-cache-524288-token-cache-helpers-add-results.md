@@ -67,4 +67,5 @@ x-bigcherry:
     - 32
   helper:
     combine: true
+    run: engine
 ```

@@ -23,6 +23,7 @@ Not measured on the current release. [Earlier records, where there are any](http
 | `x-bigcherry.handoff.histogram-period-s` | not set | 1 |
 | `x-bigcherry.handoff.small-lanes` | not set | 5; 32 |
 | `x-bigcherry.helper.combine` | not set | True |
+| `x-bigcherry.helper.run` | not set | engine |
 | `x-bigcherry.helpers` | not set | arch gfx1100, count all, placement head; arch gfx1030, count 1, placement tail |
 | `x-bigcherry.memory.host-kv-mib` | 0 | not set |
 

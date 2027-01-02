@@ -4,7 +4,7 @@ An inference server for AMD graphics cards, made for PCs with several unlike car
 
 This is a modified build of Radiance 2.14.0, not the original. Radiance supplies the engine, the API and most
 of the kernels. BigCherry adds its own kernels, ways to divide a model over mixed cards, a cache that keeps conversations
-in main memory, and faster drafting. This branch is BigCherry main at c2a1e602a784, not a release.
+in main memory, and faster drafting. This branch is BigCherry main at fa8f146e3230, not a release.
 
 ## Models
 
@@ -14,7 +14,7 @@ Our best tested setup for each model. Each page has a diagram, settings and limi
 | Model | Cards | Decode, t/s | Prefill, t/s | KV cache, tokens | Weights | KV cache type |
 | --- | --- | --- | --- | ---: | --- | --- |
 | [Qwen3.8-27B](bigcherry/docs/models/qwen3.8-27b.md) | 2 x RX 7900 XTX, Radeon AI PRO R9700 | 783 (8 clients, repetitive text); everyday prompts 571 | 2,656 (1 client, 1K-token prompt) | 931,504 | IQ8R | bf16 keys, int8 values |
-| [Qwen3.8-Flash-Next](bigcherry/docs/models/qwen3.8-flash-next.md) | Radeon AI PRO R9700; helpers: 2 x RX 7900 XTX, RX 6900 XT | 390 (8 clients, repetitive text); everyday prompts 382 | 3,351 (1 client, 35K-token prompt) | 947,836 | FP8, IQ4R experts | int8 |
+| [Qwen3.8-Flash-Next](bigcherry/docs/models/qwen3.8-flash-next.md) | Radeon AI PRO R9700; helpers: 2 x RX 7900 XTX, RX 6900 XT | not measured yet with today's settings | - | - | FP8, IQ4R experts | int8 |
 | [Qwen4-35B-A3B](bigcherry/docs/models/qwen4-35b-a3b.md) | 2 x RX 7900 XTX and Radeon AI PRO R9700 | not measured yet with today's settings | - | - | IQ8R | int8 |
 | [Muse Glimmer 1.5 30B](bigcherry/docs/models/muse-glimmer-1.5-30b.md) | 2 x RX 7900 XTX, Radeon AI PRO R9700 | 710 (8 clients, repetitive text); everyday prompts 455 | 2,430 (1 client, 1K-token prompt) | 2,499,040 | IQ8R | bf16 keys, int8 values |
 | [NemoChonk Nano 95B-A7B](bigcherry/docs/models/nemochonk-nano-95b-a7b.md) | 2 x RX 7900 XTX, Radeon AI PRO R9700 | 1,117 (8 clients, repetitive text); everyday prompts 599 | 3,842 (1 client, 34K-token prompt) | 2,674,912 | IQ8R, INT8 head, MXFP4 experts | bf16 keys, int8 values |
