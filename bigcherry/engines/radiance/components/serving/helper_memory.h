@@ -1,6 +1,6 @@
 #pragma once
 // What each helper card really has for its expert arena, as the measuring helper reports it
-// (r3_moe_worker "card memory: N bytes free for the expert arena"). The derived budget (serving.cpp) counts only the
+// (r3_moe_worker "card memory: helper I has N bytes free for the expert arena"). The derived budget (serving.cpp) counts only the
 // helper's own buffers against the card's reserve-mib; the plugin's scratch and the runtime can take more than that
 // reserve. One JSON object under the work root, "<layout>/helper<i>/<arch>/lanes <rows>": bytes. Every measuring start overwrites its
 // entries. A missing or unreadable file means nothing is recorded.
@@ -46,13 +46,15 @@ inline uint64_t capped_mib(uint64_t derived_mib, std::optional<uint64_t> room_by
     return room && room < derived_mib ? room : derived_mib;
 }
 
-// The last report in a helper log; nothing when the helper did not get that far.
-inline std::optional<uint64_t> reported(const std::filesystem::path& log) {
+// The helper's last report in a log, its own or that of the engine it runs in; nothing when it did not get that far.
+inline std::optional<uint64_t> reported(const std::filesystem::path& log, size_t helper) {
     std::ifstream in(log);
     std::optional<uint64_t> room;
     for (std::string line; std::getline(in, line);) {
+        size_t who = 0;
         unsigned long long n = 0;
-        if (std::sscanf(line.c_str(), "r3_moe_worker: card memory: %llu bytes free for the expert arena", &n) == 1)
+        if (std::sscanf(line.c_str(), "r3_moe_worker: card memory: helper %zu has %llu bytes free for the expert arena", &who, &n) == 2 &&
+            who == helper)
             room = n;
     }
     return room;

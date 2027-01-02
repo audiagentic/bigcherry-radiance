@@ -37,9 +37,10 @@ int main() {
     assert(hm::lane_list(rows, 1) == "4" && hm::lane_list(rows, 2) == "4,32");
 
     const fs::path log = root / "helper.log";
-    std::ofstream(log) << "starting\nr3_moe_worker: card memory: 123 bytes free for the expert arena\nready\n";
-    assert(hm::reported(log) == 123u);
+    std::ofstream(log) << "starting\nr3_moe_worker: card memory: helper 1 has 123 bytes free for the expert arena\n"
+                          "r3_moe_worker: card memory: helper 0 has 45 bytes free for the expert arena\nready\n";
+    assert(hm::reported(log, 1) == 123u && hm::reported(log, 0) == 45u && !hm::reported(log, 2));   // one log for all in the engine
     std::ofstream(log, std::ios::trunc) << "starting\n";
-    assert(!hm::reported(log));
+    assert(!hm::reported(log, 0));
     fs::remove_all(root);
 }

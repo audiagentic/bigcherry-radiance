@@ -1,7 +1,7 @@
-# BigCherry's build of Radiance: bc-radiance-2.14.0-r12
+# BigCherry's build of Radiance: bc-radiance-2.14.0-r13
 
 BigCherry generates this branch from Radiance v2.14.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/edfd0cfdeafa8b1e3177ab66e5434fcfd64f58f6).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/6cb0690be7217027f6a2ee696f2829bfe95e4de3).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -24,12 +24,12 @@ upstream's kernels, which BigCherry does not test.
 
 [What each feature does and how to turn it on](docs/BIGCHERRY_FEATURES.md)
 
-[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2140.9.0)
+[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2140.9.1)
 
 Supply your own configurations and heat files. The serving integration tests
 use fixtures from the BigCherry checkout. Build here with BUILD_TESTING=OFF.
 
-bigcherryrad-b462fb68115aefa0b1a8d2aa8f9b76d7.tar.gz SHA-256: 4e338b83ee28ab910da867a1463d05644d21549094ed2cca70243e909c755296
+bigcherryrad-3f6ef5abe46eafe2f705962b1c6484e3.tar.gz SHA-256: 9ae61aedbf2eb56124fadbfc9fc23ef32df33a04282376064303a0e52f7266db
 
 ## Licensing
 
@@ -87,6 +87,7 @@ Third-party code retains the licences listed here.
 - `core/engine_server.cpp`
 - `core/fleet/config.cpp`
 - `core/fleet/fleet.cpp`
+- `core/format/machine_key.cpp`
 - `core/format/table_copy.cpp`
 - `core/kvstream/bringup.cpp`
 - `core/main.cpp`
