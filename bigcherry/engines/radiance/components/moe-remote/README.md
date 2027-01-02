@@ -2,7 +2,7 @@
 
 ## Summary
 
-A separate `r3_moe_worker` process per helper card owns routed experts and computes their rows over a pinned-host mailbox with GPU-side signals. `libbc_moe_host.so` is the engine's host side of the production `rad0002_moe_remote_handoff` hooks; the kernel libraries that fill their operations are the `libr3moe` component's.
+Helper cards hold selected routed experts and process their rows over a pinned-host mailbox with GPU-side signals. The default uses one `r3_moe_worker` process per card; an optional `libbc_expert_runners.so` mode runs helpers on threads inside the engine.
 
 ## Engine integration
 
@@ -14,7 +14,11 @@ The native build checks for the rad0002 include in `core/engine.h` before adding
 
 The **engine hand-off patch** is validated in the Radiance production `serving-core` set; the component's individual settings retain their own states in `component.toml` (some are experimental/diagnostic rather than production defaults). See the [Flash-Next results](../../../../docs/reference/engines/radiance/models/qwen3.8-flash-next.md) for measured helper deployments.
 
+The optional `x-bigcherry.helper.run: engine` mode is available in bundle 2140.9.2. No production layout selects it. Private Flash-Next comparisons covered start, stop, restart, matching expert placement, image input, one long retrieval case and short greedy probability agreement. A real lost helper on a card remains untested; forced expert moves are refused in engine mode. See the [ENG29 qualification](../../../../docs/planning/active/tuning-radiance-engine/ENG29.md). These tests are not exact-release performance qualification.
+
 ## Detail
+
+`libbc_moe_host.so` provides the engine side of the `rad0002_moe_remote_handoff` hooks; `libr3moe` supplies the helper kernels. In engine mode the serving front includes helper cards in the same memory plan, reads per-helper reports from the engine log and identifies a failed runner before teardown. A runner fault ends the engine. The process mode is unchanged by default.
 
 The worker checks each provider and its target card through the registry. Its W4 launcher uses the [default engine snapshot](RSC06_KERNEL_CONFIG.md). Older stored plans can be [converted once](../serving/README.md#converting-stored-manifests-records-migrate).
 
