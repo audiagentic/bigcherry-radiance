@@ -411,6 +411,7 @@ The seven helper concern groups (spec §2.1). C++ `HelperCommon`.
 | `$defs/helperCommon/runtime` | object `HelperRuntime` | yes | policy |  | Helper runtime behaviour. |
 | `$defs/helperCommon/runtime/power_save` | boolean; default `true` (setting:R3_MOE_WORKER_POWER_SAVE) | yes | policy |  | Let the helper idle its GPU between requests. |
 | `$defs/helperCommon/runtime/prequeue` | one of `"auto"`, `"off"`; default `"auto"` (setting:R3_MOE_WORKER_PREQUEUE) |  | policy |  | Native IQ8R prequeue: `auto` uses it where the helper qualifies (a build with the device weight-table ownership patch, IQ8R with no placement policy), `off` never. |
+| `$defs/helperCommon/runtime/run` | one of `"process"`, `"engine"` |  | policy |  | Where the helpers run. Absent or `process` starts one helper process a card, `engine` runs them on threads of the engine process. |
 | `$defs/helperCommon/lanes` | object `HelperLanes` | yes | policy |  | Request lanes. |
 | `$defs/helperCommon/lanes/small_lanes` | array of `positive` (0–4) | yes | policy |  | Up to four sorted small-lane row thresholds. |
 | `$defs/helperCommon/combine` | object `HelperCombine` | yes | policy |  | Helper-side combine. |

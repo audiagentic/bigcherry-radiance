@@ -237,9 +237,10 @@ int main(int argc, char** argv) {
             set["helper"]["combine_min_rows"] = 7;
             set["helper"]["combine_threads"] = 3;
             set["helper"]["power_save"] = false;
+            set["helper"]["run"] = "engine";
             const Json common = sv::helper_common_settings(set);
             check(common.at("combine") == Json({{"enabled", true}, {"min_rows", 7}, {"threads", 3}}) &&
-                      common.at("runtime").at("power_save") == false,
+                      common.at("runtime").at("power_save") == false && common.at("runtime").at("run") == "engine",
                   "x-bigcherry.helper knobs reach helper_common");
         }
         const auto measuring = sv::build_manifest(inputs);

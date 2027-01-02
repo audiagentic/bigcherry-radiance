@@ -49,7 +49,7 @@
 #include "worker_forced_move.h"
 #include "worker_policy_driver.h"
 
-extern "C" int rad_code_preload(int ord) __attribute__((weak));
+extern "C" int rad_code_preload(int ord, const void* caller) __attribute__((weak));
 
 /* The lanes with a stream: those the runner serves, or every protocol lane with power save off. */
 static std::vector<bool> lanes_open(bool save, uint32_t count, uint32_t index, uint32_t world, uint32_t classes) {
@@ -73,6 +73,11 @@ static int run_runner(int argc, char** argv, void (*before_first_wait)()) {
         }
         return backend_accepts(model, argv[3], true) ? 0 : 3;
     }
+    std::fprintf(stderr, "r3_moe_worker: role %s, segment %s\n", settings.role.c_str(), settings.handoff.shm.c_str());
+    if (settings.vecio)
+        std::fprintf(stderr, "r3_moe_worker: R3_MOE_WORKER_VECIO on - 16-byte lane I/O\n");
+    if (settings.sparse_act)
+        std::fprintf(stderr, "r3_moe_worker: R3_MOE_WORKER_SPARSE_ACT on - sparse large-lane activation copy\n");
     /* --replay-sweep MODEL FILE...: one process, one model load and one expert allocation for every capture, each replayed
      * once under the one immutable manifest. */
     static std::vector<ReplayInput> sweep_replays;
@@ -337,6 +342,13 @@ static int run_runner(int argc, char** argv, void (*before_first_wait)()) {
     void* const map = seg.host();
     Header* const h = seg.header();
     const char* const name = seg.name();
+    /* A runner that ends without being asked to takes the engine down with it. A process is also watched by its pid, a runner
+     * inside the engine is not. Only after the header is known to be this start's. */
+    struct FaultOnEnd {
+        Header* header = nullptr;
+        uint32_t helper = 0;
+        ~FaultOnEnd() { if (header && !stopping()) raise_fault(header, fault_by_helper(helper)); }
+    } fault_on_end;
     if (helper_index == 0) {
         /* init aliases every helper's slot for a rank to helper 0's activation staging for it (one staging a step). */
         if (v26::init(map, lay.bytes, shape, model.layers, {helper_count, engine_ranks}, manifest_digest, true) != Refusal::None) return 1;
@@ -371,11 +383,14 @@ static int run_runner(int argc, char** argv, void (*before_first_wait)()) {
     /* The pid publication is the engine registration barrier: publish ownership first. */
     h->helper_start[helper_index] = process_start_ticks((int)::getpid());
     __atomic_store_n(&h->helper_pid[helper_index], (int32_t)::getpid(), __ATOMIC_RELEASE);
+    fault_on_end.header = h;
+    fault_on_end.helper = helper_index;
     notify(h);
     if (!cpu && !seg.register_gpu()) return 1;
     void* const dev_map = seg.device();
 
     std::fprintf(stderr, "r3_moe_worker: waiting for engine runtime expert maps\n");
+    context.attached.store(true, std::memory_order_release);
     /* The first map waits as long as the engine takes to start. After that the engine declares its
      * layers back to back, so a layer whose map has not come within 10 s is one this engine never
      * declares (the MTP layer in a run without speculation, e.g. KL mode): drop its ownership. */
@@ -584,8 +599,10 @@ static int run_runner(int argc, char** argv, void (*before_first_wait)()) {
             }
         }
         r3::policy::LaneServiceSource lane_service_signal(h->slot_count); // process-private sampled service data for this helper
-        /* RSC57: no code load while lanes wait (rad0137; absent without the patch). */
-        if (int ord = 0; rad_code_preload && hipGetDevice(&ord) == hipSuccess) (void)rad_code_preload(ord);
+        /* RSC57: no code load while lanes wait (rad0137; absent without the patch). In the runner library this file's kernels are
+         * not in the core's file, so it says where it is. */
+        static const char kHere = 0;
+        if (int ord = 0; rad_code_preload && hipGetDevice(&ord) == hipSuccess) (void)rad_code_preload(ord, &kHere);
         /* RSC57: the warm steps and the code load are done and the lane queues now sit empty until the first burst, which may
          * not start them. Reload each before any lane thread runs. This is also the first timing of the net's bound. */
         for (uint32_t lane = 0; lane < h->counts.lanes; ++lane)
@@ -791,6 +808,7 @@ static int run_runner(int argc, char** argv, void (*before_first_wait)()) {
     return 0;   /* seg releases the segment */
 }
 
+#ifndef BC_EXPERT_RUNNERS_LIBRARY
 static std::atomic<r3_serving::RunnerContext*> g_signal_runner{nullptr};
 
 /* The helper process: one runner, its settings from the owner and its stop from signals. */
@@ -829,7 +847,6 @@ int main(int argc, char** argv) {
     }
     r3_serving::RunnerBinding bound(*context);
     const auto& settings = context->settings;
-    std::fprintf(stderr, "r3_moe_worker: role %s, segment %s\n", settings.role.c_str(), settings.handoff.shm.c_str());
     // Diagnostic subcommands follow the strict manifest/role prefix. The
     // ordinary serving invocation obtains its model exclusively from values.
     std::vector<char*> args{argv[0]};
@@ -855,10 +872,6 @@ int main(int argc, char** argv) {
             lanes += s;
         (void)::setenv("GPU_MAX_HW_QUEUES", std::to_string(lanes + 3).c_str(), 0);
     }
-    if (settings.vecio)
-        std::fprintf(stderr, "r3_moe_worker: R3_MOE_WORKER_VECIO on - 16-byte lane I/O\n");
-    if (settings.sparse_act)
-        std::fprintf(stderr, "r3_moe_worker: R3_MOE_WORKER_SPARSE_ACT on - sparse large-lane activation copy\n");
     /* Armed before the runner's first wait (segment attach, the engine's maps): a stop signal must end every one of them. No
      * SA_RESTART (std::signal sets it): futex waits return EINTR and their loops see the stop word. Until then a signal ends
      * the process, which holds nothing shared yet. */
@@ -873,3 +886,4 @@ int main(int argc, char** argv) {
         sigaction(SIGUSR1, &sa, nullptr);
     });
 }
+#endif  // BC_EXPERT_RUNNERS_LIBRARY

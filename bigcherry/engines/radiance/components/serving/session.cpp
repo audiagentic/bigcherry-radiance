@@ -12,6 +12,7 @@
 #include "feature_state.h"
 #include "helper_memory.h"
 #include "helper_vram.h"
+#include "worker_footprint.h"
 #include "live_policy_ingest.h"
 #include "calibration_watch.h"
 #include "recorder_capture.h"
@@ -2459,7 +2460,7 @@ class Owner {
     }
 
     void start_helpers() {
-        if (!plan_.helpers.empty() && keeping_ && plan_.pinned_manifest) {
+        if ((!plan_.helpers.empty() || !plan_.runner_visibility.empty()) && keeping_ && plan_.pinned_manifest) {
             const auto manifest = plan_.admitted_manifest();
             if (!manifest) throw PlanFailed(v2::render_human("helper mailbox", manifest.error()));
             room_for_mailbox(manifest.value());
@@ -2743,6 +2744,7 @@ class Owner {
         const auto typed = engine_admission_from_manifest(manifest.value(), false);
         if (!typed) throw PlanFailed(v2::render_human("native engine admission", typed.error()));
         for (const auto& [name, value] : typed.value().env) engine_env[name] = value;
+        for (const auto& [name, value] : plan_.runner_visibility) engine_env[name] = value;
         if (s_.dispatch_stamps && !quality) {
             engine_env["RADIANCE_AQL_STAMP"] = std::to_string(s_.dispatch_stamps);
             engine_env["RADIANCE_AQL_STAMP_OUT"] = (s_.run_dir / "dispatch-stamps.csv").string();
@@ -3697,6 +3699,7 @@ std::vector<HelperStart> helper_starts(HelperSelection selected, const fs::path&
     const Json& processes = selected.processes;
     const Json& facts = selected.facts;
     std::vector<HelperStart> starts;
+    if (helpers_in_engine(manifest)) return starts;   // the engine starts them (runner_visibility)
     for (size_t i = 0; i < processes.size(); ++i) {
         const Json& worker = processes.at(i);
         const std::string bdf = worker.at("bdf");
@@ -3722,6 +3725,27 @@ std::vector<HelperStart> helper_starts(HelperSelection selected, const fs::path&
         starts.push_back(std::move(h));
     }
     return starts;
+}
+
+// ENG29: with the helpers inside the engine process it sees their cards too, after its ranks. HIP reads GPU_MAX_HW_QUEUES at
+// its first call, and it counts per card, so the largest runner decides it, by the helper process's own rule.
+Env runner_visibility(const HelperSelection& selected, const fs::path& home, const v2::Manifest& manifest) {
+    if (!helpers_in_engine(manifest)) return {};
+    std::vector<std::string> cards = manifest.spec.processes.engine.device.gpus;
+    size_t queues = 0;
+    for (size_t i = 0; i < selected.processes.size(); ++i) {
+        cards.push_back(selected.processes.at(i).at("bdf").get<std::string>());
+        const auto settings = helper_settings(manifest, "helper" + std::to_string(i));
+        if (!settings) throw PlanFailed(v2::render_human("helper settings", settings.error()));
+        const HelperSettings& s = settings.value();
+        const auto lanes = r3::worker_footprint::lanes_for(
+            r3::worker_footprint::small_classes(s.small_lanes, s.handoff.small_rows, s.handoff.max_rows), s.handoff.max_rows,
+            s.helper.count, s.helper.index, s.helper.engine_ranks, s.helper.power_save);
+        queues = std::max(queues, size_t(std::count(lanes.open.begin(), lanes.open.end(), true)) + 3);
+    }
+    Env out = engine_visibility(home, cards, selected.facts);
+    out["GPU_MAX_HW_QUEUES"] = std::to_string(queues);
+    return out;
 }
 
 // A plan-cache miss must measure with the same helpers holding their memory as in the real start.
@@ -4850,7 +4874,7 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         }
         record_helper_memory();
         measured_helpers_mib = helper_resident_mib(group.pids);
-        require_segment(handoff);
+        if (!measuring_helpers.empty()) require_segment(handoff);
         launch.root.require_matches(snapshot.resolution_root());
         const auto measure = [&](const fs::path& plan_path, const fs::path& ranks_path,
                                  const fs::path& measurement_log, const std::string& split, const std::string& reason) {
@@ -4862,9 +4886,13 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
                 require_callback(hooks.engine_cards.invoke("session.hooks.engine_cards",
                                                            verified.parsed.spec.processes.engine.device.gpus),
                                  "measuring engine cards");
+            Env measuring_env = launch.environment;
+            for (const auto& [name, value] :
+                 runner_visibility({processes, current_facts}, frozen_runtime_home, verified.parsed))
+                measuring_env[name] = value;
             const pid_t measuring_pid = spawn(
                 measuring_argv,
-                launch.environment, measurement_log,
+                measuring_env, measurement_log,
                 [&](pid_t pid) {
                     if (hooks.started)
                         require_callback(hooks.started.invoke("session.hooks.started", ChildKind::measuring_engine,
@@ -4872,7 +4900,11 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
                                          "native v3 measuring engine registration");
                 },
                 measuring_inputs.config->descriptor(), launch.root.descriptor(), {measuring_inputs.admission->descriptor()});
-            return wait_measuring_engine(measuring_pid, group, measuring);
+            const int status = wait_measuring_engine(measuring_pid, group, measuring);
+            // The measuring engine exits without teardown, so runners inside it cannot retire their transport; it is gone now.
+            if (helpers_in_engine(verified.parsed) && !handoff.empty() && ::shm_unlink(handoff.c_str()) != 0 && errno != ENOENT)
+                throw PlanFailed("native v3 cannot retire the measuring transport: " + errno_text());
+            return status;
         };
         const int measuring_status = measure(plan_path, ranks_path, measurement_log, measured_split, measured_reason);
         if (!WIFEXITED(measuring_status) || WEXITSTATUS(measuring_status) != 0 ||
@@ -5280,6 +5312,7 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         }
         out.helpers = helper_starts({processes, after_facts}, frozen_runtime_home, helper_binary,
                                     final_snapshot.parsed, false);
+        out.runner_visibility = runner_visibility({processes, after_facts}, frozen_runtime_home, final_snapshot.parsed);
         out.native_helper_resident_mib = measured_helpers_mib;
         out.handoff_shm = handoff;
         out.summary["plan_measurement_attempt"] = attempt_id;
@@ -5578,7 +5611,8 @@ static EngineStart replay_stored_manifest(const EnginePlanInputs& given, const f
     const CarriedLoad measured = load_carried_measurement(stored);
     if (!measured.carried || measured.carried->attempt != receipt.attempt_id ||
         v2::encode(accepted.spec.plan.engine_memory->expected) != measured.carried->plan_json ||
-        (measured.carried->resident.helpers_mib > 0) != !accepted.spec.processes.helpers.empty() ||
+        (measured.carried->resident.helpers_mib > 0) !=
+            (!accepted.spec.processes.helpers.empty() && !helpers_in_engine(accepted)) ||
         !accepted.spec.plan.resource_inputs)
         throw ReplayFailed(ReplayRefusal::bytes_or_digest,
                            "replay: native owner measurement no longer matches the exact final manifest" +
@@ -5670,6 +5704,7 @@ static EngineStart replay_stored_manifest(const EnginePlanInputs& given, const f
         throw PlanFailed("replay: native helper build changed during admission");
     out.helpers = helper_starts({current_config->manifest.at("process_helpers"), facts}, native_runtime_home,
                                 fs::absolute(helper_binary), accepted, false);
+    out.runner_visibility = runner_visibility({current_config->manifest.at("process_helpers"), facts}, native_runtime_home, accepted);
     if (accepted.spec.handoff) {
         out.handoff_shm = accepted.spec.handoff->transport.shm;
         if (!hooks.selected_segment)

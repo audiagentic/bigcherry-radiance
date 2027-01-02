@@ -4,7 +4,7 @@ An inference server for AMD graphics cards, made for PCs with several unlike car
 
 This is a modified build of Radiance 2.14.0, not the original. Radiance supplies the engine, the API and most
 of the kernels. BigCherry adds its own kernels, ways to divide a model over mixed cards, a cache that keeps conversations
-in main memory, and faster drafting. This branch is BigCherry main at f65ab0ac069a, not a release.
+in main memory, and faster drafting. This branch is BigCherry main at db136bc64ec4, not a release.
 
 ## Models
 

@@ -881,7 +881,7 @@ public:
             if (open[lane] && !w.stream) {
                 /* the native program runs on Radiance's own stream, which it borrows */
                 RadStream native_stream = nullptr;
-                if (rad_stream_create(&native_stream, device_) != RAD_OK) return false;
+                if (rad_stream_create(&native_stream, /*high_priority=*/0) != RAD_OK) return false;
                 w.stream = reinterpret_cast<hipStream_t>(native_stream);
                 for (auto* event : {&w.sample_start, &w.sample_stop, &w.done_event}) {
                     RadEvent native = nullptr;
@@ -1195,7 +1195,7 @@ private:
     bool prepare_native_lane(uint32_t lane) {
         auto& n = native_lanes_[lane];
         auto& w = lane_[lane];
-        n.executor = std::make_unique<r3::NativeHelperExecutor>();
+        n.executor = std::make_unique<r3::NativeHelperExecutor>(r3_serving::runner().slot);
         /* The id and weight uploads read pinned memory: from pageable memory the copy blocks the lane thread until the
          * work ahead of it on the stream has run, GPU wake-up included. */
         const size_t entries = size_t(w.cap_rows) * shape_.top_k;

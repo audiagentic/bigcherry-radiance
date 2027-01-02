@@ -484,7 +484,7 @@ void provenance_hash_and_parity(Fixture& t) {
     }
 
     const auto schema = bc::serving::json_schema();
-    assert(schema["properties"]["helper"]["properties"].size() == 7);
+    assert(schema["properties"]["helper"]["properties"].size() == 8);
     assert(schema["properties"]["engine"]["properties"]["port"]["maximum"] == 65535);
     assert(schema["properties"]["service"]["properties"]["objective"]["enum"].size() == 3);
     assert(schema["properties"]["memory"]["properties"]["host_pool_mib"].contains("x-origin"));

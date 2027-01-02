@@ -11,17 +11,19 @@
 
 namespace r3_serving {
 struct RunnerContext {
-    explicit RunnerContext(bc::serving::HelperSettings value, int card = 0)
-        : settings(std::move(value)), device(card) {}
+    explicit RunnerContext(bc::serving::HelperSettings value, int card = 0, int instance = 0)
+        : settings(std::move(value)), device(card), slot(instance) {}
     RunnerContext(const RunnerContext&) = delete;
     RunnerContext& operator=(const RunnerContext&) = delete;
 
     const bc::serving::HelperSettings settings;
     const int device;                            // HIP ordinal; the helper process sees only its own card, as 0
+    const int slot;                              // instance slot (rad_engine_claim): shared code keeps per-slot state
     std::atomic<uint32_t> stop_word{0};          // worker_container.h: non-zero ends the runner; futex-woken
     std::atomic<uint64_t> stop_cause{0};         // worker_stop_cause.h: who asked first
     std::atomic<uint32_t> report_requested{0};   // print the placement report at the next tick
     std::atomic<uint32_t> captures{0};           // request captures written (worker_harness.h)
+    std::atomic<bool> attached{false};           // published in the mailbox; it now waits for the engine's maps
 };
 // Touched by signal handlers.
 static_assert(std::atomic<uint32_t>::is_always_lock_free && sizeof(std::atomic<uint32_t>) == sizeof(uint32_t));

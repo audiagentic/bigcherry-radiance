@@ -76,8 +76,9 @@ stage "$dir" kernels/spechub_gfx11.so
 cmake --build "$out" --target libr3moe libr3moe_gfx11
 test -f "$out/$home/"kernels/libr3moe.so
 test -f "$out/$home/"kernels/libr3moe_gfx11.so
-cmake --build "$out" --target r3_moe_worker bc_moe_host
+cmake --build "$out" --target r3_moe_worker bc_expert_runners bc_moe_host
 test -f "$out/$home/"helpers/libbc_moe_host.so
+test -f "$out/$home/"helpers/libbc_expert_runners.so
 test -f "$out/$home/"helpers/r3_moe_worker
 dir="$out/components/"libr4d-bc
 options=("-DCMAKE_PREFIX_PATH=$prefix"

@@ -6,6 +6,7 @@
  * live, and a derived value that disagrees with an authored one is a refusal (bc_serving_managed_bind).
  *
  * It is built from the manifest the owner already holds until RSC11 removes that manifest; the codec does not change then. */
+#include "helper_settings.h"
 #include "manifest.h"
 
 #include <cstdint>
@@ -41,6 +42,9 @@ struct EngineAdmission {
     std::optional<std::string> histogram_file;
     bool moe_native = true, moe_fp16 = true, moe_ahalf = true, fuse_stage = true,
          attn_native = true;
+    // ENG29: helpers that run inside the engine process, in helper order; empty when they are processes. Their cards follow the
+    // ranks among the engine's visible devices.
+    std::vector<HelperSettings> runners;
     std::map<std::string, std::string> env;   // the engine switches not yet typed (RSC11), names from the contract's env bindings
     // An offline KL run (record a reference or score against one): the run's files, not configuration. Serving and
     // measuring starts have none.
@@ -58,5 +62,8 @@ v2::Result<EngineAdmission> engine_admission_from_json(const nlohmann::json& doc
 /* The derivation the manifest entry makes today, from the strictly read manifest of a serving or measuring start. */
 v2::Result<EngineAdmission> engine_admission_from_manifest(const v2::Manifest& manifest, bool measuring,
                                                            std::optional<EngineAdmission::Quality> quality = std::nullopt);
+
+/* True when the manifest's helpers run inside the engine process (helper_common.runtime.run). */
+bool helpers_in_engine(const v2::Manifest& manifest);
 
 }  // namespace bc::serving

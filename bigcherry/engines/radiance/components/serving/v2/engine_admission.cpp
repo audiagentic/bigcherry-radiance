@@ -27,6 +27,8 @@ Json engine_admission_to_json(const EngineAdmission& a) {
                      {"attn_native", a.attn_native}};
     Json env = Json::object();
     for (const auto& [name, value] : a.env) env[name] = value;
+    Json runners = Json::array();
+    for (const HelperSettings& runner : a.runners) runners.push_back(helper_settings_to_json(runner));
     return {{"kind", "bigcherry.engine-admission/v1"},
             {"measuring", a.measuring},
             {"effective_expert_split", a.effective_expert_split},
@@ -44,6 +46,7 @@ Json engine_admission_to_json(const EngineAdmission& a) {
             {"expected", a.expected ? *a.expected : Json(nullptr)},
             {"settings", settings},
             {"env", env},
+            {"runners", runners},
             {"quality", a.quality ? Json{{"record", a.quality->record}, {"reference", a.quality->reference},
                                          {"corpus", a.quality->corpus}, {"output", a.quality->output}}
                                   : Json(nullptr)}};
@@ -148,6 +151,17 @@ v2::Result<EngineAdmission> engine_admission_from_json(const Json& j) {
                             "not an engine switch the contract binds, or not a string"};
             a.env.emplace(it.key(), it.value().get<std::string>());
         }
+        const Json& runners = w.at("runners");
+        if (!runners.is_array()) throw Fault{v2::ConfigErrorCode::invalid_type, w.path("runners"), "expected an array"};
+        for (const Json& document : runners) {
+            auto runner = helper_settings_from_json(document);
+            if (!runner) return runner.error();
+            if (!a.handoff || runner.value().helper.index != a.runners.size() ||
+                runner.value().helper.count != runners.size() || runner.value().measuring != a.measuring)
+                throw Fault{v2::ConfigErrorCode::ownership_mismatch, w.path("runners"),
+                            "the runners are not this start's helpers in order"};
+            a.runners.push_back(std::move(runner.value()));
+        }
         if (const Json& q = w.at("quality"); !q.is_null()) {
             Wire quality(q, "engine_admission.quality");
             EngineAdmission::Quality out;
@@ -169,6 +183,11 @@ v2::Result<EngineAdmission> engine_admission_from_json(const Json& j) {
     } catch (const Fault& f) {
         return v2::make_error(f.code, f.path, f.message);
     }
+}
+
+bool helpers_in_engine(const v2::Manifest& m) {
+    const auto& common = m.spec.processes.helper_common;
+    return !m.spec.processes.helpers.empty() && common && common->runtime.run == v2::HelperRun::kEngine;
 }
 
 v2::Result<EngineAdmission> engine_admission_from_manifest(const v2::Manifest& m, bool measuring,
@@ -210,6 +229,13 @@ v2::Result<EngineAdmission> engine_admission_from_manifest(const v2::Manifest& m
         a.histogram_period_s = h.telemetry.period_s;
         a.combine = spec.processes.helper_common->combine.enabled;
     }
+    if (helpers_in_engine(m))
+        for (size_t i = 0; i < spec.processes.helpers.size(); ++i) {
+            auto runner = helper_settings(m, "helper" + std::to_string(i));
+            if (!runner) return runner.error();
+            runner.value().measuring = measuring;
+            a.runners.push_back(std::move(runner.value()));
+        }
     if (spec.processes.engine.kernels) {
         const auto& k = *spec.processes.engine.kernels;
         a.moe_native = k.moe_native.value_or(true);

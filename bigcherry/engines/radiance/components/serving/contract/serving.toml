@@ -332,6 +332,14 @@ optional = true
 doc = "Native IQ8R prequeue: `auto` uses it where the helper qualifies (a build with the device weight-table ownership patch, IQ8R with no placement policy), `off` never."
 
 [[field]]
+path = "$defs/helperCommon/runtime/run"
+kind = "enum"
+values = ["process", "engine"]
+cpp_type = "HelperRun"
+optional = true
+doc = "Where the helpers run. Absent or `process` starts one helper process a card, `engine` runs them on threads of the engine process."
+
+[[field]]
 path = "$defs/helperCommon/lanes"
 kind = "object"
 cpp = "HelperLanes"

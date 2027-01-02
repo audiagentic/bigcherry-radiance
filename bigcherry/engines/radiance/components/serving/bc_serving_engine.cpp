@@ -27,6 +27,7 @@ v2::EnginePlan g_expected;          /* a serving start's expected plan, from the
 int64_t g_floor_ppm = 0;
 bool g_have_expected = false;
 std::vector<std::string> g_engine_bdfs;
+BcServingRunners g_runners;
 BcEngineSettings g_engine_settings{};
 std::string g_shm;
 std::string g_histogram;
@@ -72,6 +73,11 @@ void bc_serving_install_engine_state(const bc::serving::EngineAdmission& a, cons
     g_have_expected = false;
     g_floor_ppm = a.kv_backing_floor_ppm;
     g_engine_bdfs = a.bdfs;
+    g_runners = {};
+    for (const auto& runner : a.runners) {
+        g_runners.library = runner.radiance_home + "/helpers/libbc_expert_runners.so";
+        g_runners.settings.push_back(bc::serving::helper_settings_to_json(runner).dump());
+    }
     g_step_phase_dir = step_phase_dir;
     g_heat_launch_nonce = heat_nonce;
     if (a.expected) {
@@ -117,6 +123,8 @@ bool bc_serving_expected_plan(v2::EnginePlan* expected) {
 int64_t bc_serving_kv_backing_floor_ppm() { return g_floor_ppm; }
 
 std::vector<std::string> bc_serving_engine_bdfs() { return g_engine_bdfs; }
+
+const BcServingRunners& bc_serving_engine_runners() { return g_runners; }
 
 // The stock YAML entry is kept in upstream core/main.cpp as a callable. The owner's flags are taken first (they install
 // what rad0011's flag step reads), then rad0011's, then the stock entry runs on what is left: `--config FILE`.

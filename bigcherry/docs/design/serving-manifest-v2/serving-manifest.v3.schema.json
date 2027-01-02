@@ -2794,6 +2794,13 @@
                 "off"
               ],
               "default": "auto"
+            },
+            "run": {
+              "description": "Where the helpers run. Absent or `process` starts one helper process a card, `engine` runs them on threads of the engine process.",
+              "enum": [
+                "process",
+                "engine"
+              ]
             }
           }
         },
@@ -2908,6 +2915,13 @@
               "enum": [
                 "auto",
                 "off"
+              ]
+            },
+            "run": {
+              "description": "Where the helpers run. Absent or `process` starts one helper process a card, `engine` runs them on threads of the engine process.",
+              "enum": [
+                "process",
+                "engine"
               ]
             }
           },
