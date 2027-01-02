@@ -1249,6 +1249,34 @@ void leftover_journal_is_taken_over() {
     SessionPower next(make_plan(fixture), "next", hardware, records, yes, yes);
     expect(!next.begin() && !next.finish(), "the next start applies and restores");
 }
+void several_leftover_journals_are_left_for_a_person() {
+    Temporary t;
+    const auto fixture =
+        load_json(fs::path(__FILE__).parent_path() / "testdata/power_qualified_inputs.json").at("cases").at(0);
+    auto hardware = make_hardware(fixture);
+    DiskRecords records(t.root / "journals", t.root / "receipts");
+    const auto yes = [] { return true; };
+    SessionPower killed(make_plan(fixture), "killed", hardware, records, yes, yes);
+    expect(!killed.begin(), "first owner applies");
+    // A second run's records, journal and receipt: only a person can say which one holds the originals.
+    auto second = load_json(records.journal_path("killed"));
+    second["run_id"] = "killed-again";
+    write_text(records.journal_path("killed-again"), second.dump());
+    auto receipt = load_json(t.root / "receipts/killed.power.json");
+    receipt["run_id"] = "killed-again";
+    write_text(t.root / "receipts/killed-again.power.json", receipt.dump());
+    expect(records.unresolved_journals().value().size() == 2, "both journals are unresolved and readable");
+    const auto first_text = load_json(records.journal_path("killed"));
+    const auto writes = hardware.issued.size();
+    expect(!bc::serving::power::take_over(hardware, records, yes), "several journals are not an error of the take-over");
+    expect(hardware.issued.size() == writes, "several journals: nothing is written");
+    expect(load_json(records.journal_path("killed")) == first_text &&
+               load_json(records.journal_path("killed-again")) == second,
+           "several journals stay as they were");
+    SessionPower blocked(make_plan(fixture), "blocked", hardware, records, yes, yes);
+    assert_error(blocked.begin(), ConfigErrorCode::admission_refused, "unresolved power journal");
+    expect(hardware.issued.size() == writes, "admission writes nothing");
+}
 void real_records_are_safe() {
     Temporary t;
     const auto fixture =
@@ -1718,6 +1746,7 @@ int main() {
         real_records_are_safe();
         peer_platform_admission();
         leftover_journal_is_taken_over();
+        several_leftover_journals_are_left_for_a_person();
         owner_lock_contention();
         recovery_binding_disk();
         probe_is_the_capability_read();
