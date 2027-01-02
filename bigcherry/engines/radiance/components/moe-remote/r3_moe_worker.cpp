@@ -541,8 +541,8 @@ static int run_runner(int argc, char** argv, void (*before_first_wait)()) {
         }
     }
 #endif
-    std::fprintf(stderr, "r3_moe_worker: state prequeue=%s lanes=%u wanted=%u reason=%s experts=%zu bytes=%llu\n",
-                 prequeued ? "on" : "off", prequeued, wanted, reason, owned.expert.size(), (unsigned long long)owned.bytes);
+    std::fprintf(stderr, "r3_moe_worker: state prequeue=%s lanes=%u wanted=%u reason=%s experts=%zu bytes=%llu helper=%u\n",
+                 prequeued ? "on" : "off", prequeued, wanted, reason, owned.expert.size(), (unsigned long long)owned.bytes, helper_index);
     std::fprintf(stderr, "r3_moe_worker: R3_MOE_WORKER_POWER_SAVE %s\n", cfg.power_save ? "on" : "off");
     if (gpu) (void)posix_fadvise(model.fd, 0, 0, POSIX_FADV_DONTNEED);
     std::fprintf(stderr, "r3_moe_worker: runtime map owns %zu experts, %.3f GiB\n",

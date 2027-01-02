@@ -56,6 +56,11 @@ inline std::string exit_text(const ChildExit& e) {
     return who + " is gone";
 }
 
+/* Helpers inside the engine have no exit of their own: the one the mailbox names ended it. */
+inline std::string runner_text(int helper, const std::string& card) {
+    return "helper " + std::to_string(helper) + " (card " + card + ") failed and the engine stopped with it";
+}
+
 /* What the client is told. A refusal explains an engine that ended when no helper was killed, named or ended
  * non-zero. */
 inline std::string cause_text(const std::vector<ChildExit>& exits, int named_helper, const Refused* refused) {

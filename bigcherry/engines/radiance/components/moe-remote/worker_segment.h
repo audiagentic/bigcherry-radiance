@@ -31,7 +31,9 @@ public:
         if (creator) {
             fd_ = shm_open(name, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
             if (fd_ < 0) return fail("shm_open");
-            unlink_ = true;
+#ifndef BC_EXPERT_RUNNERS_LIBRARY
+            unlink_ = true;   // inside the engine the name stays for its owner, who reads which helper failed and removes it
+#endif
             struct stat made {};
             if (fstat(fd_, &made) == 0) { dev_ = made.st_dev; ino_ = made.st_ino; }
             if (ftruncate(fd_, (off_t)bytes) != 0) return fail("ftruncate");

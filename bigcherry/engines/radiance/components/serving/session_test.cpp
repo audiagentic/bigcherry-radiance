@@ -1845,6 +1845,32 @@ void refused_request_is_named() {
     assert(gone_cause(c.record()) == "helper 1 refused a request (status -22)");
 }
 
+// ENG29 S5: a helper inside the engine has no exit of its own. The mailbox names it, and the owner names its card.
+void runner_that_ends_the_engine_is_named() {
+    namespace shm = r3::moe_shm;
+    Case c("runner-fault");
+    c.behaviour["shm"] = fake_segment(g_case);
+    const std::string name = c.behaviour.at("shm");
+    c.prepare();
+    c.prepared.runner_cards = {"0000:03:00.0", "0000:06:00.0"};
+    const pid_t owner = c.owner();
+    c.wait_state({"running"});
+    const int fd = ::shm_open(name.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+    assert(fd >= 0 && ::ftruncate(fd, off_t(sizeof(shm::Header))) == 0);
+    void* map = ::mmap(nullptr, sizeof(shm::Header), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    ::close(fd);
+    assert(map != MAP_FAILED);
+    auto* h = static_cast<shm::Header*>(map);
+    h->magic = shm::kMagic;
+    h->version = shm::kVersion;
+    shm::raise_fault(h, shm::fault_by_helper(1));
+    ::munmap(map, sizeof(shm::Header));
+    ::kill(c.engine_pid(), SIGKILL);
+    assert(exit_code(owner) == 1);
+    assert(gone_cause(c.record()) == "helper 1 (card 0000:06:00.0) failed and the engine stopped with it");
+    assert(!segment_exists(name));   // the owner removes what the runner leaves
+}
+
 void callback_nonstandard_regression() {
     Case c("nonstandard-apply");
     const auto marker = c.run / "control";
@@ -3749,7 +3775,7 @@ int test_main(int argc, char** argv) {
          recorder_normal_stop_and_concurrent_validation, recorder_partial_and_missing_provider,
          recorder_early_exit_no_fake_totals, recorder_timeout_and_write_failure,
          recorder_owner_death_stays_incomplete,
-         native_config_inspector_invalid_report_refused, min_release_refused_before_the_inspector, callback_nonstandard_regression, spawn_and_environment, engine_fails_to_start, engine_refuses_host_room, serving_fault_cause, engine_dies_while_serving, signal_stops, start_detached_runs_and_stops, descendant_outliving_the_engine, inherited_descriptor_not_passed, owner_killed_fails_closed},
+         native_config_inspector_invalid_report_refused, min_release_refused_before_the_inspector, callback_nonstandard_regression, spawn_and_environment, engine_fails_to_start, engine_refuses_host_room, serving_fault_cause, runner_that_ends_the_engine_is_named, engine_dies_while_serving, signal_stops, start_detached_runs_and_stops, descendant_outliving_the_engine, inherited_descriptor_not_passed, owner_killed_fails_closed},
     };
     size_t first = 0, last = groups.size();
     if (!group.empty()) {
