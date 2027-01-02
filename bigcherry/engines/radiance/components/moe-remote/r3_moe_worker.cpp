@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <limits>
 #include <string>
@@ -48,81 +49,22 @@
 #include "worker_forced_move.h"
 #include "worker_policy_driver.h"
 
-static volatile sig_atomic_t g_force_report_requested=0;
-
 extern "C" int rad_code_preload(int ord) __attribute__((weak));
 
-int main(int argc, char** argv) {
-    // The owner hands the helper its typed settings on one inherited sealed descriptor; the role stays on the command line
-    // so a descriptor meant for another helper is refused before any HIP call, plugin load or model access.
-    if (argc < 5 || std::strcmp(argv[1], "--settings-fd") != 0 || std::strcmp(argv[3], "--role") != 0) {
-        std::fprintf(stderr, "usage: r3_moe_worker --settings-fd FD --role helperN\n");
-        return 2;
-    }
-    const int first_arg = 5;
-    {
-        char* end = nullptr;
-        const long fd = std::strtol(argv[2], &end, 10);
-        if (end == argv[2] || *end != '\0' || fd < 3 || fd > INT_MAX) {
-            std::fprintf(stderr, "r3_moe_worker: --settings-fd needs a descriptor greater than 2\n");
-            return 2;
-        }
-        auto loaded = bc::serving::read_helper_settings(static_cast<int>(fd));
-        if (!loaded) {
-            std::fputs(bc::serving::v2::render_human("r3_moe_worker", loaded.error()).c_str(), stderr);
-            return bc::serving::v2::exit_code_of(loaded.error());   // No HIP call, plugin loading or model access has happened.
-        }
-        if (loaded.value().role != argv[4]) {
-            std::fputs(bc::serving::v2::render_human(
-                           "r3_moe_worker",
-                           bc::serving::v2::make_error(bc::serving::v2::ConfigErrorCode::ownership_mismatch,
-                                                       "helper_settings.role",
-                                                       "the settings are for " + loaded.value().role +
-                                                           ", this process was started as " + argv[4])).c_str(),
-                       stderr);
-            return 2;
-        }
-        r3_serving::install(std::move(loaded.value()));
-    }
-    const auto& settings = r3_serving::settings();
-    g_sweep_fast = settings.sweep_fast; // experiment-only reference comparison
-    std::fprintf(stderr, "r3_moe_worker: role %s, segment %s\n", settings.role.c_str(), settings.handoff.shm.c_str());
-    // Diagnostic subcommands follow the strict manifest/role prefix. The
-    // ordinary serving invocation obtains its model exclusively from values.
-    std::vector<char*> args{argv[0]};
-    if (argc == first_arg) args.push_back(const_cast<char*>(settings.model.c_str()));
-    else for (int i = first_arg; i < argc; ++i) args.push_back(argv[i]);
-    argc = (int)args.size();
-    argv = args.data();
-    /* EVERY LANE STREAM ON ITS OWN HARDWARE QUEUE. A small lane pre-queues "wait for the next request" packets;
-     * a stream sharing a hardware queue with one sits behind that wait until a small request arrives. With
-     * every step large (KL mode's 64-token steps over an 8-row small lane) none ever does, and the large lane's
-     * work never runs. HIP maps streams onto GPU_MAX_HW_QUEUES queues (4 by default) and the helper opens one
-     * stream for each lane it serves (served_lanes: its rank slot's enabled classes and large lane) plus its own,
-     * so the count is derived before HIP initialises, with two spare; an explicit setting wins. No more: every
-     * extra queue is one more the gfx11 MES schedules, and past its hardware slots it oversubscribes and keeps
-     * MES busy (~95 W) with nothing to run (RAD20). With power save off (R3_MOE_WORKER_POWER_SAVE=0), every protocol
-     * lane gets one (lanes_open): the extra queues keep MES and the command processor awake, which dispatches ~0.3%
-     * faster in decode at ~95 W per GPU at idle. The environment is only peeked here; it is validated below. */
-    auto lanes_open = [](bool save, uint32_t count, uint32_t index, uint32_t world, uint32_t classes) {
-        std::vector<bool> all;
-        v26::Counts counts{};
-        if (v26::counts_for({count, world}, &counts) != Refusal::None) return all;
-        all.assign(counts.lanes, true);
-        return save ? served_lanes(count, index, world, classes) : all;
-    };
-    {
-        uint32_t lanes = 0;
-        for (bool s : lanes_open(settings.helper.power_save,
-                                 settings.helper.count,
-                                 settings.helper.index, settings.helper.engine_ranks, helper_small_classes().count))
-            lanes += s;
-        (void)::setenv("GPU_MAX_HW_QUEUES", std::to_string(lanes + 3).c_str(), 0);
-    }
-    if (settings.vecio)
-        std::fprintf(stderr, "r3_moe_worker: R3_MOE_WORKER_VECIO on - 16-byte lane I/O\n");
-    if (settings.sparse_act)
-        std::fprintf(stderr, "r3_moe_worker: R3_MOE_WORKER_SPARSE_ACT on - sparse large-lane activation copy\n");
+/* The lanes with a stream: those the runner serves, or every protocol lane with power save off. */
+static std::vector<bool> lanes_open(bool save, uint32_t count, uint32_t index, uint32_t world, uint32_t classes) {
+    std::vector<bool> all;
+    v26::Counts counts{};
+    if (v26::counts_for({count, world}, &counts) != Refusal::None) return all;
+    all.assign(counts.lanes, true);
+    return save ? served_lanes(count, index, world, classes) : all;
+}
+
+/* One expert runner, from the model to its clean stop, on the calling thread's RunnerContext. before_first_wait is called once,
+ * before it waits for anything outside itself; argv is the model, or a diagnostic subcommand. */
+static int run_runner(int argc, char** argv, void (*before_first_wait)()) {
+    auto& context = r3_serving::runner();
+    const auto& settings = context.settings;
     if (argc >= 4 && std::strcmp(argv[1], "--describe") == 0) {
         Container model;
         if (!model.open(argv[2])) {
@@ -383,17 +325,7 @@ int main(int argc, char** argv) {
     if (!segment_shape(model, helper_count, engine_ranks, &shape, &lay)) return 1;
     /* The mailbox segment: helper 0 creates it, the others attach (up to 30 minutes while the first loads). Owned by
      * `seg` from here on; every return below releases it, and only helper 0 unlinks the name. */
-    /* Before the first wait (segment attach, the engine's maps): a stop signal must end every one of them. No
-     * SA_RESTART (std::signal sets it): futex waits return EINTR and their loops see the stop word. */
-    struct sigaction sa{};
-    sa.sa_handler = on_signal;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = 0;
-    sigaction(SIGINT, &sa, nullptr); sigaction(SIGTERM, &sa, nullptr);
-    struct sigaction report_sa{};
-    report_sa.sa_handler=[](int) { g_force_report_requested=1; };
-    sigemptyset(&report_sa.sa_mask);
-    sigaction(SIGUSR1,&report_sa,nullptr);
+    before_first_wait();
     const uint64_t manifest_digest = v26::segment_identity(settings.handoff.shm,
                                                            settings.measuring);
     if (!manifest_digest) {
@@ -768,7 +700,7 @@ int main(int argc, char** argv) {
                 return policy_driver->submit(shared,controller,epoch_clock.now_ns());
             });
         }
-        for (uint32_t v; (v = g_stop_word.load(std::memory_order_acquire)) == 0;) {
+        for (uint32_t v; (v = context.stop_word.load(std::memory_order_acquire)) == 0;) {
             // All enabled helpers publish their own lane totals at the existing
             // CPU epoch tick (~2 ms). No collector thread or extra GPU query.
             if(cfg.policy.enabled) {
@@ -796,8 +728,7 @@ int main(int argc, char** argv) {
                 policy_driver->observe(*epoch_cycle.proposal_controller(),map,epoch_clock.now_ns());
             if (policy_driver)
                 policy_driver->heartbeat(epoch_clock.now_ns());
-            if (g_force_report_requested) {
-                g_force_report_requested=0;
+            if (context.report_requested.exchange(0)) {
                 if (forced) forced->report(map,gpu->move_ledger()->charged(),gpu->move_bytes_staged(),helper_index);
                 else if (policy_driver)
                     policy_driver->report(map,helper_index,epoch_clock.now_ns());
@@ -807,7 +738,7 @@ int main(int argc, char** argv) {
                     (unsigned long long)gpu->move_bytes_staged());
             }
             const timespec quantum{0, 2'000'000};
-            (void)::syscall(SYS_futex, reinterpret_cast<uint32_t*>(&g_stop_word), FUTEX_WAIT_PRIVATE, v,
+            (void)::syscall(SYS_futex, reinterpret_cast<uint32_t*>(&context.stop_word), FUTEX_WAIT_PRIVATE, v,
                             epoch_cycle.enabled() ? &quantum : nullptr, nullptr, 0);
         }
         /* The lane subsystem can request a stop on an enqueue, collect or
@@ -823,7 +754,7 @@ int main(int argc, char** argv) {
                 "r3_moe_worker: helper %u stopping phase=%u transaction=%llu placement_fault=%u journal_fault=%u cause=%s\n",
                 helper_index,stopping_phase.state,
                 (unsigned long long)stopping_phase.transaction_id,
-                stopping_phase.fault_code,record.fault,stop_cause_text().c_str());
+                stopping_phase.fault_code,record.fault,stop_cause_text(context.stop_cause.load(std::memory_order_acquire)).c_str());
         }
         if (policy_driver) {
             policy_driver->stop();
@@ -858,4 +789,87 @@ int main(int argc, char** argv) {
                  (unsigned long long)stat_req, (unsigned long long)stat_rows, (unsigned long long)stat_routes,
                  stat_us / 1000.0, stat_req ? stat_us / (double)stat_req : 0.0);
     return 0;   /* seg releases the segment */
+}
+
+static std::atomic<r3_serving::RunnerContext*> g_signal_runner{nullptr};
+
+/* The helper process: one runner, its settings from the owner and its stop from signals. */
+int main(int argc, char** argv) {
+    // The owner hands the helper its typed settings on one inherited sealed descriptor; the role stays on the command line
+    // so a descriptor meant for another helper is refused before any HIP call, plugin load or model access.
+    if (argc < 5 || std::strcmp(argv[1], "--settings-fd") != 0 || std::strcmp(argv[3], "--role") != 0) {
+        std::fprintf(stderr, "usage: r3_moe_worker --settings-fd FD --role helperN\n");
+        return 2;
+    }
+    const int first_arg = 5;
+    static std::optional<r3_serving::RunnerContext> context;   // static: a signal may still arrive while the process exits
+    {
+        char* end = nullptr;
+        const long fd = std::strtol(argv[2], &end, 10);
+        if (end == argv[2] || *end != '\0' || fd < 3 || fd > INT_MAX) {
+            std::fprintf(stderr, "r3_moe_worker: --settings-fd needs a descriptor greater than 2\n");
+            return 2;
+        }
+        auto loaded = bc::serving::read_helper_settings(static_cast<int>(fd));
+        if (!loaded) {
+            std::fputs(bc::serving::v2::render_human("r3_moe_worker", loaded.error()).c_str(), stderr);
+            return bc::serving::v2::exit_code_of(loaded.error());   // No HIP call, plugin loading or model access has happened.
+        }
+        if (loaded.value().role != argv[4]) {
+            std::fputs(bc::serving::v2::render_human(
+                           "r3_moe_worker",
+                           bc::serving::v2::make_error(bc::serving::v2::ConfigErrorCode::ownership_mismatch,
+                                                       "helper_settings.role",
+                                                       "the settings are for " + loaded.value().role +
+                                                           ", this process was started as " + argv[4])).c_str(),
+                       stderr);
+            return 2;
+        }
+        context.emplace(std::move(loaded.value()));
+    }
+    r3_serving::RunnerBinding bound(*context);
+    const auto& settings = context->settings;
+    std::fprintf(stderr, "r3_moe_worker: role %s, segment %s\n", settings.role.c_str(), settings.handoff.shm.c_str());
+    // Diagnostic subcommands follow the strict manifest/role prefix. The
+    // ordinary serving invocation obtains its model exclusively from values.
+    std::vector<char*> args{argv[0]};
+    if (argc == first_arg) args.push_back(const_cast<char*>(settings.model.c_str()));
+    else for (int i = first_arg; i < argc; ++i) args.push_back(argv[i]);
+    argc = (int)args.size();
+    argv = args.data();
+    /* EVERY LANE STREAM ON ITS OWN HARDWARE QUEUE. A small lane pre-queues "wait for the next request" packets;
+     * a stream sharing a hardware queue with one sits behind that wait until a small request arrives. With
+     * every step large (KL mode's 64-token steps over an 8-row small lane) none ever does, and the large lane's
+     * work never runs. HIP maps streams onto GPU_MAX_HW_QUEUES queues (4 by default) and the helper opens one
+     * stream for each lane it serves (served_lanes: its rank slot's enabled classes and large lane) plus its own,
+     * so the count is derived before HIP initialises, with two spare; an explicit setting wins. No more: every
+     * extra queue is one more the gfx11 MES schedules, and past its hardware slots it oversubscribes and keeps
+     * MES busy (~95 W) with nothing to run (RAD20). With power save off (R3_MOE_WORKER_POWER_SAVE=0), every protocol
+     * lane gets one (lanes_open): the extra queues keep MES and the command processor awake, which dispatches ~0.3%
+     * faster in decode at ~95 W per GPU at idle. The environment is only peeked here; it is validated below. */
+    {
+        uint32_t lanes = 0;
+        for (bool s : lanes_open(settings.helper.power_save,
+                                 settings.helper.count,
+                                 settings.helper.index, settings.helper.engine_ranks, helper_small_classes().count))
+            lanes += s;
+        (void)::setenv("GPU_MAX_HW_QUEUES", std::to_string(lanes + 3).c_str(), 0);
+    }
+    if (settings.vecio)
+        std::fprintf(stderr, "r3_moe_worker: R3_MOE_WORKER_VECIO on - 16-byte lane I/O\n");
+    if (settings.sparse_act)
+        std::fprintf(stderr, "r3_moe_worker: R3_MOE_WORKER_SPARSE_ACT on - sparse large-lane activation copy\n");
+    /* Armed before the runner's first wait (segment attach, the engine's maps): a stop signal must end every one of them. No
+     * SA_RESTART (std::signal sets it): futex waits return EINTR and their loops see the stop word. Until then a signal ends
+     * the process, which holds nothing shared yet. */
+    g_signal_runner.store(&*context, std::memory_order_release);
+    return run_runner(argc, argv, [] {
+        struct sigaction sa{};
+        sa.sa_handler = [](int sig) { request_stop_signal(*g_signal_runner.load(std::memory_order_acquire), sig); };
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = 0;
+        sigaction(SIGINT, &sa, nullptr); sigaction(SIGTERM, &sa, nullptr);
+        sa.sa_handler = [](int) { g_signal_runner.load(std::memory_order_acquire)->report_requested.store(1); };
+        sigaction(SIGUSR1, &sa, nullptr);
+    });
 }

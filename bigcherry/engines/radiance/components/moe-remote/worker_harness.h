@@ -19,7 +19,7 @@ void capture_request(void* map, const Request* q, uint32_t lane, uint32_t seq) {
     if (!dir || !*dir) return;
     const uint32_t every = r3_serving::settings().capture_every;
     const uint32_t max_n = r3_serving::settings().capture_max;
-    static std::atomic<uint32_t> written{0};
+    std::atomic<uint32_t>& written = r3_serving::runner().captures;
     if (seq % every != 0 || written.load() >= max_n) return;
     const Header* sh = static_cast<const Header*>(map);
     CaptureHeader hd{kCaptureMagic, kCaptureVersion, load(&q->layer), load(&q->rows), load(&q->route_count),
@@ -87,7 +87,6 @@ struct ReplayInput {
 };
 const ReplayInput* g_replay = nullptr;
 /* experiment diagnostics sweep_fast: no CPU reference; the output's hash and a checksum only. */
-bool g_sweep_fast = false;
 
 bool load_replay(const char* path, ReplayInput* out) {
     FILE* f = std::fopen(path, "rb");
@@ -234,12 +233,18 @@ int compare_mode(const Container& model, r3_moe_gpu::Runner& gpu, const Owned& o
         std::fprintf(stderr, "r3_moe_worker: --compare segment shape invalid\n");
         return 1;
     }
-    void* map = mmap(nullptr, lay.bytes, PROT_READ | PROT_WRITE,
-                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (map == MAP_FAILED) {
-        std::fprintf(stderr, "r3_moe_worker: --compare mmap: %s\n", std::strerror(errno));
+    /* The engine's own pinned memory, not a range registered through HIP as the serving mailbox is. The engine's copies
+     * remember per thread where a registered range is mapped for a card and are not told when HIP drops it; this map lives
+     * for one request and the next often gets the same host address, so a copy would write through the old mapping. Pinned
+     * here, the address is the same for host and card, and the free clears that record. */
+    struct PinnedFree { void operator()(void* p) const { rad_dev_free(p, RAD_MEM_HOST_PINNED); } };
+    const std::unique_ptr<void, PinnedFree> owned_map(rad_dev_alloc(int64_t(lay.bytes), RAD_MEM_HOST_PINNED));
+    void* const map = owned_map.get();
+    if (!map) {
+        std::fprintf(stderr, "r3_moe_worker: --compare cannot pin %llu bytes\n", (unsigned long long)lay.bytes);
         return 1;
     }
+    std::memset(map, 0, lay.bytes);
     PlacementControl active{};
     const char* bootstrap_error = nullptr;
     if (!r3::epoch::prepare_compare_bootstrap(
@@ -251,7 +256,6 @@ int compare_mode(const Container& model, r3_moe_gpu::Runner& gpu, const Owned& o
             }, &active, &bootstrap_error)) {
         std::fprintf(stderr, "r3_moe_worker: --compare layer %u bootstrap: %s\n",
                      layer, bootstrap_error ? bootstrap_error : "unknown error");
-        munmap(map, lay.bytes);
         return 1;
     }
     Header* h = static_cast<Header*>(map);
@@ -263,14 +267,12 @@ int compare_mode(const Container& model, r3_moe_gpu::Runner& gpu, const Owned& o
             }, &route_error)) {
         std::fprintf(stderr, "r3_moe_worker: --compare captured route residency: %s\n",
                      route_error ? route_error : "unknown error");
-        munmap(map, lay.bytes);
         return 1;
     }
     /* One full-width request: the helper never computes a TP slice (RAD49), whatever the engine's width. The compare
      * segment is a one-rank segment, so the lanes check requests against world 1. */
     if (!gpu.set_engine_world(h->rank_count, h->helper_count)) {
         std::fprintf(stderr, "r3_moe_worker: --compare segment engine width %u is invalid\n", h->rank_count);
-        munmap(map, lay.bytes);
         return 1;
     }
     std::fprintf(stderr, "r3_moe_worker: --compare one full-width request (physical slots=%u)\n", h->slot_count);
@@ -279,24 +281,11 @@ int compare_mode(const Container& model, r3_moe_gpu::Runner& gpu, const Owned& o
         !gpu.prepare_lanes(classes.rows, classes.count, plan.large_rows,
                            plan.open, plan.dense_routes)) {
         std::fprintf(stderr, "r3_moe_worker: --compare prepare lanes failed\n");
-        munmap(map, lay.bytes);
         return 1;
     }
     if (synthetic_protect)
         std::printf("synthetic_protect layer %u removed=8 regular=%u\n", layer, next_slot);
-    void* dev_map = nullptr;
-    if (!r3_moe_gpu::hip_ok(
-            hipHostRegister(map, lay.bytes, hipHostRegisterPortable | hipHostRegisterMapped),
-            "--compare hipHostRegister")) {
-        munmap(map, lay.bytes);
-        return 1;
-    }
-    if (!r3_moe_gpu::hip_ok(hipHostGetDevicePointer(&dev_map, map, 0),
-                            "--compare hipHostGetDevicePointer")) {
-        (void)hipHostUnregister(map);
-        munmap(map, lay.bytes);
-        return 1;
-    }
+    void* const dev_map = map;
 
     bool bad = false;
     constexpr uint32_t sequence = 1;
@@ -382,7 +371,7 @@ int compare_mode(const Container& model, r3_moe_gpu::Runner& gpu, const Owned& o
             std::printf("replay_hash layer %u rank %u rows %u fnv64=%016llx\n", layer, rank, rows,
                         (unsigned long long)fnv);
         }
-        if (g_sweep_fast) {
+        if (r3_serving::settings().sweep_fast) {
             double sum_abs = 0.0;
             size_t nonzero = 0;
             for (uint16_t v : got) { const double x = std::abs((double)bf16(v)); sum_abs += x; nonzero += v != 0; }
@@ -439,8 +428,6 @@ int compare_mode(const Container& model, r3_moe_gpu::Runner& gpu, const Owned& o
         }
     }
 
-    (void)hipHostUnregister(map);
-    munmap(map, lay.bytes);
     return bad ? 1 : 0;
 }
 

@@ -447,15 +447,18 @@ public:
         for (void* p : persistent_) if (p) (void)hipFree(p);
     }
 
+    /* HIP keeps the current card per thread: each thread that uses this runner's card selects it first. */
+    bool use_device() const { return hip_ok(hipSetDevice(device_), "hipSetDevice"); }
+
     bool open() {
         MoeShape cs{};
         if (!bc::experts::container_shape(model_, &cs)) return false;
         const auto& conf = r3_serving::settings();
         // Former R3_MOE_WORKER_POISON: only experiment.helper.poison in the manifest.
         poison_ = conf.poison == "zero" ? 2u : conf.poison == "0" ? 0u : 1u;
-        if (!hip_ok(hipSetDevice(0), "hipSetDevice(0)")) return false;
+        if (!use_device()) return false;
         hipDeviceProp_t prop{};
-        if (!hip_ok(hipGetDeviceProperties(&prop, 0), "hipGetDeviceProperties")) return false;
+        if (!hip_ok(hipGetDeviceProperties(&prop, device_), "hipGetDeviceProperties")) return false;
         arch_ = prop.gcnArchName;
         const size_t colon = arch_.find(':');
         if (colon != std::string::npos) arch_.resize(colon);
@@ -878,7 +881,7 @@ public:
             if (open[lane] && !w.stream) {
                 /* the native program runs on Radiance's own stream, which it borrows */
                 RadStream native_stream = nullptr;
-                if (rad_stream_create(&native_stream, 0) != RAD_OK) return false;
+                if (rad_stream_create(&native_stream, device_) != RAD_OK) return false;
                 w.stream = reinterpret_cast<hipStream_t>(native_stream);
                 for (auto* event : {&w.sample_start, &w.sample_stop, &w.done_event}) {
                     RadEvent native = nullptr;
@@ -1247,7 +1250,7 @@ private:
             return hipGetLastError() == hipSuccess ? RAD_OK : RAD_E_INVAL;
         };
 #endif
-        return rc == RAD_OK && n.executor->prepare(reinterpret_cast<RadStream>(w.stream), 0,
+        return rc == RAD_OK && n.executor->prepare(reinterpret_cast<RadStream>(w.stream), device_,
                 lane_is_small(lane, lane_shape_.slots)) == RAD_OK;
     }
 
@@ -1494,6 +1497,7 @@ private:
     uint32_t large_rows_ = 0;   /* large-lane capacity */
     uint32_t poison_ = 0;
     uint32_t chunk_helper_ = UINT32_MAX;   /* R3_MOE_WORKER_COMBINE: this helper's index for the chunk words (RAD42) */
+    const int device_ = r3_serving::runner().device;
     bool trace_ = r3_serving::settings().trace > 0;   /* RAD40 stage stamps */
 
     // Both the plugin files and installation root are manifest-validated. The kernel libraries in selection order: the first
@@ -1555,7 +1559,7 @@ private:
         r3_serving::HelperPluginPlan plan;
         std::string why;
         if (!r3_serving::plan_helper_plugins(conf.plugin, conf.plugins, conf.radiance_home, &plan, &why) ||
-            !r3_serving::load_helper_plugins(native_registry_, plan, 0, arch_, &why)) {
+            !r3_serving::load_helper_plugins(native_registry_, plan, device_, arch_, &why)) {
             std::fprintf(stderr, "r3_moe_worker: %s\n", why.c_str());
             return false;
         }
