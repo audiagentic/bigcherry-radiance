@@ -1,5 +1,6 @@
 // The tiled stored form of moe_gemm_i8a8_bc's expert codes (moe_i8_tile.h). The planes, their encoding and the scales are libr4d's
 // (r4d_rad_layout_moe_i8 judges them; the scale plane stays as stored); this only places the code bytes.
+#include <cstdint>
 #include <cstring>
 #include "rad_abi.h"
 #include "r4d_plugin.h"
@@ -16,6 +17,8 @@ int plane_geometry(const RadTensor& t, int64_t* N, int64_t* K) {
     *N = t.shape[0];
     *K = t.shape[1];
     if (*N <= 0 || *K <= 0 || *N % bc_i8_tile::kTileRows || *K % bc_i8_tile::kTilePassBytes) return RAD_E_SHAPE;
+    // bc_i8_tile::offset takes 32-bit rows and columns, and N * K is the size of the destination.
+    if (*N > (int64_t)UINT32_MAX || *K > (int64_t)UINT32_MAX || *N > INT64_MAX / *K) return RAD_E_SHAPE;
     return RAD_OK;
 }
 

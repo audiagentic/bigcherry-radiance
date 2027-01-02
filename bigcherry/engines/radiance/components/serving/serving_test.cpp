@@ -3165,16 +3165,23 @@ void helper_vram_owner_graph(Fixture& t) {
     owner.quality->output = t.root / "helper-quality-forced-short.json";
     write(authored, yaml);
     ::setenv("TEST_FAKE_FORCED_COMMITTED", "3", 1);
-    // One actual report followed by silence exercises the deadline without
-    // relying on the final SIGUSR1 response racing the last poll.
-    ::setenv("TEST_FAKE_REPORT_ONCE", "1", 1);
     const int short_forced = ss::serve(owner);
-    ::unsetenv("TEST_FAKE_REPORT_ONCE");
     ::unsetenv("TEST_FAKE_FORCED_COMMITTED");
     const auto short_record = ss::read_record(owner.run_dir).value_or(Json::object());
     if (short_forced == 0 || short_record.value("state", "") != "failed" || !ss::alive_recorded(short_record).empty() ||
         short_record.at("errors").dump().find("forced placement incomplete: committed 3 of 4") == std::string::npos)
         throw std::runtime_error("an incomplete forced schedule did not fail the score: " + short_record.dump());
+
+    // The engine runs the helpers itself (ENG29): the same report, from the engine's log.
+    owner.quality->output = t.root / "helper-quality-forced-engine.json";
+    write(authored, yaml);
+    in.options.decisions.emplace_back("helper.run", "engine");
+    const int engine_forced = ss::serve(owner);
+    in.options.decisions.pop_back();
+    const auto engine_record = ss::read_record(owner.run_dir).value_or(Json::object());
+    if (engine_forced != 0 || engine_record.value("state", "") != "stopped" ||
+        engine_record.at("events").dump().find("\"committed\":4") == std::string::npos)
+        throw std::runtime_error("a forced schedule inside the engine did not complete and report: " + engine_record.dump());
 
     // The same schedule under `serve --lab-experiment`: checked when the stop is asked, while helper0 still runs.
     {

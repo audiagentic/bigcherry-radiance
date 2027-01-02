@@ -647,6 +647,7 @@ static int run_runner(int argc, char** argv, void (*before_first_wait)()) {
                 return true;
             });
         std::unique_ptr<r3::forced::Driver> forced;
+        bool forced_reported = false;
         if (helper_index==0 && cfg.force_enabled) {
             if (cfg.force_schedule.count()>UINT32_MAX-bootstrap_control.active_epoch) {
                 std::fprintf(stderr,"r3_moe_worker: forced schedule exhausts v23 epoch space\n");
@@ -745,14 +746,9 @@ static int run_runner(int argc, char** argv, void (*before_first_wait)()) {
                 policy_driver->observe(*epoch_cycle.proposal_controller(),map,epoch_clock.now_ns());
             if (policy_driver)
                 policy_driver->heartbeat(epoch_clock.now_ns());
-            if (context.report_requested.exchange(0)) {
-                if (forced) forced->report(map,gpu->move_ledger()->charged(),gpu->move_bytes_staged(),helper_index);
-                else if (policy_driver)
-                    policy_driver->report(map,helper_index,epoch_clock.now_ns());
-                else std::fprintf(stderr,
-                    "placement helper=%u ledger_charged=%llu local_bytes_staged=%llu\n",helper_index,
-                    (unsigned long long)gpu->move_ledger()->charged(),
-                    (unsigned long long)gpu->move_bytes_staged());
+            if (forced && !forced_reported && forced->finished()) {   // the owner reads this line (verify_forced_placement)
+                forced_reported = true;
+                forced->report(map,gpu->move_ledger()->charged(),gpu->move_bytes_staged(),helper_index);
             }
             const timespec quantum{0, 2'000'000};
             (void)::syscall(SYS_futex, reinterpret_cast<uint32_t*>(&context.stop_word), FUTEX_WAIT_PRIVATE, v,
@@ -882,8 +878,6 @@ int main(int argc, char** argv) {
         sigemptyset(&sa.sa_mask);
         sa.sa_flags = 0;
         sigaction(SIGINT, &sa, nullptr); sigaction(SIGTERM, &sa, nullptr);
-        sa.sa_handler = [](int) { g_signal_runner.load(std::memory_order_acquire)->report_requested.store(1); };
-        sigaction(SIGUSR1, &sa, nullptr);
     });
 }
 #endif  // BC_EXPERT_RUNNERS_LIBRARY

@@ -845,7 +845,7 @@ canonical digest, source, frozen layer, budget, rank/helper ACKs,
 or step-admission and retirement barriers. All movements use the
 production Controller and per-helper Participant. No GPU hot path changes.
 
-Send SIGUSR1 to request bounded aggregate reporting. On exit helper 0
+When the schedule is over, and again on exit, helper 0
 reports attempted/committed/aborted transactions, per-phase logarithmic
 min/approximate-median/max nanoseconds, fault counts, approximate
 admission pause durations, active/pending epoch and digest, last actor

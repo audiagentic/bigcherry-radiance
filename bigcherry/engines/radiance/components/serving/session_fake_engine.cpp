@@ -48,7 +48,17 @@ extern char** environ;
 
 namespace {
 volatile std::sig_atomic_t g_stop = 0;
-volatile std::sig_atomic_t g_report = 0;
+
+// Helper 0's report at the end of a forced placement schedule.
+void report_forced_moves(const nlohmann::json& forced) {
+    const unsigned long long attempted = forced.at("steps").size() * forced.at("repeat").get<size_t>();
+    const char* override_count = std::getenv("TEST_FAKE_FORCED_COMMITTED");
+    const unsigned long long committed = override_count ? std::strtoull(override_count, nullptr, 10) : attempted;
+    std::printf("forced resolved transaction=1 epoch=2 swap=0:3:0:9 helpers=1:0\n");
+    std::printf("forced placement helper=0 attempted=%llu committed=%llu aborted=%llu inflight=0 bytes_planned=0\n",
+                attempted, committed, attempted - committed);
+    std::fflush(stdout);
+}
 void on_stop(int) { g_stop = 1; }
 // Test-only POSIX mailbox creator: graceful exits retire their own name;
  // SIGKILL intentionally bypasses this destructor to exercise owner cleanup.
@@ -323,6 +333,8 @@ int main(int argc, char** argv) {
         }
         m["effective_expert_split"] = admission.at("effective_expert_split");
         if (!admission.at("runners").empty()) m["runner_shm"] = admission.at("runners").at(0).at("handoff").at("shm");
+        for (const auto& runner : admission.at("runners"))
+            if (runner.contains("forced") && runner.at("forced").is_object()) m["forced"] = runner.at("forced");
         for (const auto& runner : admission.at("runners")) m["runner_budgets"].push_back(runner.at("budget_mib"));
         m["expert_split_reason"] = admission.at("expert_split_reason");
         m["host_pool_mib"] = admission.at("host").at("pool_mib_per_rank");
@@ -372,8 +384,7 @@ int main(int argc, char** argv) {
         }
         m["shm"] = settings.at("handoff").at("shm");
         if (settings.contains("forced") && settings.at("forced").is_object())
-            m["forced_transactions"] = settings.at("forced").at("steps").size() *
-                                       settings.at("forced").at("repeat").get<size_t>();
+            m["forced"] = settings.at("forced");
     } else {
         // A fake helper's behaviour: a plain JSON object in the file named by --behaviour.
         std::ifstream in(behaviour_file);
@@ -430,13 +441,10 @@ int main(int argc, char** argv) {
             extra_helper_memory.assign(std::stoull(extra_mib) * 1024 * 1024, char{1});
         std::signal(SIGINT, h.value("ignore_sigint", false) ? SIG_IGN : on_stop);
         std::signal(SIGTERM, on_stop);
-        std::signal(SIGUSR1, [](int) { g_report = 1; });
         const auto up = Clock::now();
         const auto ready_at = up + std::chrono::milliseconds(h.value("ready_delay_ms", 0));
         const auto die_after = std::chrono::milliseconds(h.value("die_after_ms", -1));
         bool ready = false;
-        const bool report_once = std::getenv("TEST_FAKE_REPORT_ONCE") != nullptr;
-        bool reported = false;
         while (!g_stop) {
             const auto elapsed = Clock::now() - up;
             if (die_after.count() >= 0 && elapsed >= die_after) return 7;
@@ -447,21 +455,7 @@ int main(int argc, char** argv) {
                             h.value("waiting_for_maps", false) ? "waiting for engine runtime expert maps" : "ready");
                 std::fflush(stdout);
                 ready = true;
-            }
-            if (g_report) {
-                g_report = 0;
-                if (role == "helper0" && m.contains("forced_transactions") && (!report_once || !reported)) {
-                    reported = true;
-                    const unsigned long long attempted = m.at("forced_transactions").get<unsigned long long>();
-                    const char* committed_override = std::getenv("TEST_FAKE_FORCED_COMMITTED");
-                    const unsigned long long committed =
-                        committed_override ? std::strtoull(committed_override, nullptr, 10) : attempted;
-                    std::printf("forced resolved transaction=1 epoch=2 swap=0:3:0:9 helpers=1:0\n");
-                    std::printf("forced placement helper=0 attempted=%llu committed=%llu aborted=%llu inflight=0 "
-                                "bytes_planned=0\n",
-                                attempted, committed, attempted - committed);
-                    std::fflush(stdout);
-                }
+                if (role == "helper0" && m.contains("forced")) report_forced_moves(m.at("forced"));
             }
             ::usleep(10000);
         }
@@ -500,6 +494,7 @@ int main(int argc, char** argv) {
             !arg_after(argc, argv, "--bc-heat-launch-nonce").empty())
             return 9;
         std::this_thread::sleep_for(std::chrono::milliseconds(fixture.value("fake_delay_ms", 0)));
+        if (m.contains("forced")) report_forced_moves(m.at("forced"));   // it runs the helpers itself
         std::ofstream(output) << json{{"all", {{"positions", 1}}}}.dump() << '\n';
         std::ofstream(output + ".rows", std::ios::binary).write("0123456789abcdef", 16);
         return 0;

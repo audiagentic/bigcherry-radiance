@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <cassert>
+#include <climits>
+#include <cstddef>
 #ifdef NDEBUG
 #error "assert-based test built with NDEBUG: its assertions would not run"
 #endif
@@ -50,6 +52,25 @@ int main(int argc, char** argv) {
     bc::experts::Container f;
     assert(f.open(model.c_str()) && f.layers == 4 && f.experts == 16 && f.hidden == 128 && f.intermediate == 128);
     assert(bc::experts::laid_out_bytes(f, true, 0, 0) == 25344);
+    {   // RSC74: counts and indices from the file must not wrap past the bounds checks
+        const auto bad = root / "corrupt.rad";
+        auto opens = [&](uint64_t at, auto value) {
+            fs::copy_file(model, bad, fs::copy_options::overwrite_existing);
+            std::fstream io(bad, std::ios::in | std::ios::out | std::ios::binary);
+            io.seekp(std::streamoff(at));
+            io.write(reinterpret_cast<const char*>(&value), sizeof value);
+            io.close();
+            bc::experts::Container c;
+            return c.open(bad.c_str());
+        };
+        const uint64_t entry = f.hdr.dir_off;
+        assert(opens(entry + offsetof(RadFileEntry, plane_first), uint64_t(0)));
+        assert(!opens(entry + offsetof(RadFileEntry, plane_first), UINT64_MAX - 1));   // first + n_planes wraps to 1
+        // count * sizeof(element) wraps to a small, in-range size
+        assert(!opens(offsetof(RadFileHeader, dir_count), f.hdr.dir_count + (uint64_t(1) << 61)));
+        assert(!opens(offsetof(RadFileHeader, plane_count), f.hdr.plane_count + (uint64_t(1) << 60)));
+        assert(!opens(entry + offsetof(RadFileEntry, expert), INT32_MAX));
+    }
     {
         const auto missing = root / "missing-top-k.rad", stated = root / "stated-top-k.rad";
         bc::test::write_rad(missing, 4, 16, 128, 128, {}, 0, 0, false, {}, 0);

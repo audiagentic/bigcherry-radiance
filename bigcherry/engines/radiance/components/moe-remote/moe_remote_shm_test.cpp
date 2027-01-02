@@ -168,6 +168,7 @@ static void Descriptors_MutationAndDigest() {
     owners[2] = kOwnerLocal;
     check(valid_self(h,size_t(l.bytes)), "restored owners validated");
 
+    check(!valid_self(h,sizeof(Header)-1), "a mapping shorter than the header is refused");
     const Header keep = *h;
     ++h->route_offset.relative;
     check(!valid_self(h,size_t(l.bytes)), "misdirected route view refused"); *h = keep;

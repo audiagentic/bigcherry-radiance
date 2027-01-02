@@ -1647,7 +1647,7 @@ class Owner {
                     }
                 }
                 event("stop_requested", {{"by", stop_reason()}});
-                // Before the children are stopped: the helper only answers while it runs.
+                // Before the children are stopped: a schedule that is not over yet still can finish.
                 if (s_.lab_run && plan_.forced_transactions != 0)   // an epoch-cycle run has no schedule to verify
                     verify_forced_placement();
             }
@@ -2562,78 +2562,51 @@ class Owner {
     }
 
     // The forced placement schedule runs inside helper 0 once the engine is serving, so it lands during the pass.
-    // When the score is over, or a lab serve is asked to stop, helper 0 is asked for its report (SIGUSR1) and every
-    // transaction must have committed: a run whose swaps were aborted or are still in flight measured a placement
-    // nobody asked for.
+    // Helper 0 reports once the schedule is over, and the owner reads that when the score ends or a lab serve is asked to
+    // stop. Every transaction must have committed: a run whose swaps were aborted or are still in flight measured a
+    // placement nobody asked for.
     void verify_forced_placement() {
         const std::string who = s_.quality ? "quality" : "serve";
         const auto helper = std::find_if(children_.begin(), children_.end(),
                                          [](const Child& c) { return c.role == "helper0"; });
-        if (helper == children_.end())
-            throw PlanFailed(who + ": a forced placement schedule has no helper0 to run it");
+        const fs::path log = helper == children_.end() ? engine_log_ : helper->log;   // an engine that runs its helpers logs for them
         static const std::regex report_line(
             R"(forced placement helper=0 attempted=([0-9]+) committed=([0-9]+) aborted=([0-9]+) inflight=([0-9]+))");
         static const std::regex swap_line(
             R"(forced resolved transaction=([0-9]+) epoch=([0-9]+) swap=([0-9]+):([0-9]+):([0-9]+):([0-9]+) helpers=([0-9]+):([0-9]+))");
         const uint64_t expected = plan_.forced_transactions;
         const auto deadline = Clock::now() + timing_.stop_grace;
-        size_t seen = 0;
-        {
-            const std::string text = read_file(helper->log);
-            seen = std::distance(std::sregex_iterator(text.begin(), text.end(), report_line), std::sregex_iterator());
-        }
-        std::array<uint64_t, 4> last{};
-        Json last_swaps = Json::array();
-        bool received = false;
-        const auto record_report = [&] {
-            event("forced_placement", {{"expected", expected}, {"attempted", last[0]}, {"committed", last[1]},
-                                       {"aborted", last[2]}, {"inflight", last[3]}, {"swaps", last_swaps},
-                                       {"log", helper->log.string()}});
-            if (s_.lab_run)
-                std::cerr << "bc-serve: LAB RUN: forced placement committed " << last[1] << " of " << expected
-                          << " (attempted " << last[0] << ", aborted " << last[2] << ", in flight " << last[3] << ")\n";
-        };
+        std::string text;
         for (;;) {
-            ::kill(helper->pid, SIGUSR1);
-            const std::string text = read_file(helper->log);
-            const size_t reports =
-                std::distance(std::sregex_iterator(text.begin(), text.end(), report_line), std::sregex_iterator());
-            if (reports > seen) {
-                std::smatch m;
-                auto it = std::sregex_iterator(text.begin(), text.end(), report_line);
-                for (size_t i = 0; i + 1 < reports; ++i) ++it;
-                m = *it;
-                for (size_t i = 0; i < 4; ++i) last[i] = std::stoull(m[i + 1].str());
-                seen = reports;
-                received = true;
-                last_swaps = Json::array();
-                for (auto w = std::sregex_iterator(text.begin(), text.end(), swap_line); w != std::sregex_iterator(); ++w)
-                    last_swaps.push_back({{"transaction", std::stoull((*w)[1].str())},
-                                          {"a", {std::stoull((*w)[3].str()), std::stoull((*w)[4].str())}},
-                                          {"b", {std::stoull((*w)[5].str()), std::stoull((*w)[6].str())}},
-                                          {"a_to_helper", std::stoull((*w)[7].str())},
-                                          {"b_to_helper", std::stoull((*w)[8].str())}});
-                if (last[0] == expected && last[1] == expected && last[2] == 0 && last[3] == 0) {
-                    record_report();
-                    return;
-                }
-            }
-            if (Clock::now() >= deadline) {
-                if (!received)
-                    throw PlanFailed(who + ": helper0 did not report its forced placement; see " + helper->log.string());
-                // A report received earlier remains valid even if the last poll precedes
-                // the helper's next SIGUSR1 response. Never relabel it as missing.
-                record_report();
-                throw PlanFailed(who + ": forced placement incomplete: committed " + std::to_string(last[1]) +
-                                 " of " + std::to_string(expected) + " (attempted " + std::to_string(last[0]) +
-                                 ", aborted " + std::to_string(last[2]) + ", in flight " +
-                                 std::to_string(last[3]) + "); see " + helper->log.string());
-            }
+            text = read_file(log);
+            if (std::regex_search(text, report_line)) break;
+            if (Clock::now() >= deadline)
+                throw PlanFailed(who + ": helper0 did not finish its " + std::to_string(expected) +
+                                 " forced placement transactions; see " + log.string());
             if (!s_.quality)
                 std::this_thread::sleep_for(timing_.poll); // the stop is already requested: service() would not wait
             else if (!service(timing_.poll))
                 throw Stop{};
         }
+        std::array<uint64_t, 4> last{};
+        for (auto it = std::sregex_iterator(text.begin(), text.end(), report_line); it != std::sregex_iterator(); ++it)
+            for (size_t i = 0; i < 4; ++i) last[i] = std::stoull((*it)[i + 1].str());
+        Json swaps = Json::array();
+        for (auto w = std::sregex_iterator(text.begin(), text.end(), swap_line); w != std::sregex_iterator(); ++w)
+            swaps.push_back({{"transaction", std::stoull((*w)[1].str())},
+                             {"a", {std::stoull((*w)[3].str()), std::stoull((*w)[4].str())}},
+                             {"b", {std::stoull((*w)[5].str()), std::stoull((*w)[6].str())}},
+                             {"a_to_helper", std::stoull((*w)[7].str())},
+                             {"b_to_helper", std::stoull((*w)[8].str())}});
+        event("forced_placement", {{"expected", expected}, {"attempted", last[0]}, {"committed", last[1]},
+                                   {"aborted", last[2]}, {"inflight", last[3]}, {"swaps", swaps}, {"log", log.string()}});
+        const std::string counts = " (attempted " + std::to_string(last[0]) + ", aborted " + std::to_string(last[2]) +
+                                   ", in flight " + std::to_string(last[3]) + ")";
+        if (s_.lab_run)
+            std::cerr << "bc-serve: LAB RUN: forced placement committed " << last[1] << " of " << expected << counts << "\n";
+        if (last[0] != expected || last[1] != expected || last[2] != 0 || last[3] != 0)
+            throw PlanFailed(who + ": forced placement incomplete: committed " + std::to_string(last[1]) + " of " +
+                             std::to_string(expected) + counts + "; see " + log.string());
     }
 
     void score_quality(const QualityScore& score) {
@@ -2846,10 +2819,10 @@ class Owner {
         if (h->magic == shm::kMagic && h->version == shm::kVersion) {
             const uint32_t cause = __atomic_load_n(&h->helper_fault, __ATOMIC_ACQUIRE);
             if (cause >= shm::fault_by_helper(0)) said.named = int(cause - shm::fault_by_helper(0));
-            bool whole = h->slot_count && h->rank_count;
-            for (const auto& region : h->regions)
-                whole = whole && region.offset <= bytes && region.bytes <= bytes - region.offset;
-            if (shm::RefusedRequest refused{}; whole && shm::refused_request(map, &refused))
+            // Requests are read through the header's own offsets, so the whole layout must validate first.
+            if (!shm::valid_self(h, bytes))
+                std::cerr << "bc-serve: mailbox diagnostics unavailable: its layout does not validate\n";
+            else if (shm::RefusedRequest refused{}; shm::refused_request(map, &refused))
                 said.refused = Refused{refused.helper, refused.status};
         }
         ::munmap(map, bytes);
@@ -4679,9 +4652,6 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         const Json round_facts = detect(round_options.sys_root);
         const Resolved round_resolved = resolve(round_options, round_facts, &settings);
         const auto& round_values = round_resolved.values;
-        if (in.lab_experiment && in.lab_experiment->transactions != 0 && round_values.at("helper").at("run") == "engine")
-            throw PlanFailed("forced expert moves need helper processes, whose report is asked for at the end; "
-                             "set x-bigcherry.helper.run to process for this run");
         if (round_resolved.manifest.at("process_helpers") != processes)
             throw PlanFailed("native v3 helper selection changed before measurement");
         const Json frozen_key = plan_key_inputs(

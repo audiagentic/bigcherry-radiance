@@ -721,8 +721,9 @@ int main() {
         owner=owner_at(map,active_slot,0,0);
         check(paced.submit(map,controller,clock.now_ns()) && paced.attempted()==2,
               "paced: the next proposal is issued pace requests after the previous");
+        check(!paced.pending() && !paced.finished(),"paced: the last move is in flight, so the schedule is not over");
         complete_move(paced,owner,0,2);
-        check(!paced.pending() && paced.committed()==2 && paced.aborted()==0 && owner_at(map,active_slot,0,0)==0,
+        check(paced.finished() && paced.committed()==2 && paced.aborted()==0 && owner_at(map,active_slot,0,0)==0,
               "paced schedule completes");
     }
     check(munmap(map,layout.bytes)==0,"unmap");

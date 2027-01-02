@@ -1,7 +1,7 @@
 {
-  "bundle_name": "bigcherryrad-6dea4c019058c31dbf4e0cd33ba99394.tar.gz",
-  "bundle_sha256": "e8a6e53608aaae3ba741844b005f387467f67a59e3d61f48e44bd8ff3e8e8285",
-  "commit": "5973bde9b37a7f85908ca4dd2cf9d34c0c05379a",
+  "bundle_name": "bigcherryrad-8a61440a54053391900433aab46d03ae.tar.gz",
+  "bundle_sha256": "527e7c7806df5453af55072f9870f11236e7898c066d566f5535065a12851770",
+  "commit": "95698995c8c6526794d7a8a7982ac9cd54859d28",
   "patches": [
     {
       "digest": "e53ce45dc9ade8c31ad6c8fe6108742f1624bfca2aecbabed12c59eec7ab0d41",
@@ -236,7 +236,7 @@
       "id": "rad0155_expert_split"
     }
   ],
-  "release": "bc-radiance-2140.9.2",
+  "release": "bc-radiance-2140.9.3",
   "source_tree_oid": "79db5ca3aaeeef8dc62254325d437c2c2944667c",
   "upstream": "v2.14.0",
   "upstream_commit": "9de96b5faed138c869a36611e8f269d229454c4c"

@@ -53,6 +53,8 @@ struct Container {
 
     ~Container() { if (fd >= 0) close(fd); }
     bool range(uint64_t off, uint64_t n) const { return off <= bytes && n <= bytes - off; }
+    // `count` elements of `size` bytes at `off`; dividing keeps a large count from wrapping.
+    bool table(uint64_t off, uint64_t count, uint64_t size) const { return off <= bytes && count <= (bytes - off) / size; }
     bool pread_full(uint64_t off, void* dst, size_t n) const {
         if (!range(off, n)) return false;
         auto* p = static_cast<uint8_t*>(dst);
@@ -77,10 +79,10 @@ struct Container {
         bytes = (size_t)st.st_size;
         if (!pread_full(0, &hdr, sizeof(hdr))) return false;
         if (hdr.magic != RAD_MAGIC || hdr.version != RAD_FORMAT_VER || hdr.file_bytes > bytes ||
-            !range(hdr.dir_off, hdr.dir_count * sizeof(RadFileEntry)) ||
-            !range(hdr.plane_off, hdr.plane_count * sizeof(RadFilePlane)) ||
-            !range(hdr.enc_off, hdr.enc_count * sizeof(RadEncoding)) ||
-            (hdr.prof_count && !range(hdr.prof_off, hdr.prof_count * sizeof(RadFileProfile)))) return false;
+            !table(hdr.dir_off, hdr.dir_count, sizeof(RadFileEntry)) ||
+            !table(hdr.plane_off, hdr.plane_count, sizeof(RadFilePlane)) ||
+            !table(hdr.enc_off, hdr.enc_count, sizeof(RadEncoding)) ||
+            (hdr.prof_count && !table(hdr.prof_off, hdr.prof_count, sizeof(RadFileProfile)))) return false;
         dir_store.resize((size_t)hdr.dir_count);
         plane_store.resize((size_t)hdr.plane_count);
         enc_store.resize((size_t)hdr.enc_count);
@@ -118,6 +120,7 @@ struct Container {
                 max_layer = std::max(max_layer, dir[i].layer);
                 max_expert = std::max(max_expert, dir[i].expert);
             }
+        if (max_layer >= (1 << 24) || max_expert >= (1 << 24)) return false;   /* ids of no model; max + 1 must not wrap */
         layers = text_layers ? text_layers : (uint32_t)(max_layer + 1);
         experts = (uint32_t)(max_expert + 1);
         /* A draft layer stored like the trunk's experts (Flash-Next's MTP layer) is the helpers' too; one stored
@@ -136,7 +139,8 @@ struct Container {
             const auto& e = dir[i];
             if (e.layer < 0 || e.expert < 0 || e.expert >= (int)experts || e.slot < 0 || e.slot >= 2) continue;
             if (text_layers && uint32_t(e.layer) >= layers) continue;
-            if ((uint32_t)e.layer >= layers || e.enc >= hdr.enc_count || e.plane_first + e.n_planes > hdr.plane_count) return false;
+            if ((uint32_t)e.layer >= layers || e.enc >= hdr.enc_count ||
+                e.plane_first > hdr.plane_count || e.n_planes > hdr.plane_count - e.plane_first) return false;
             for (uint32_t p = 0; p < e.n_planes; ++p)
                 if (!range(planes[e.plane_first + p].offset, planes[e.plane_first + p].bytes)) return false;
             expert[(size_t)e.layer * experts + (uint32_t)e.expert][static_cast<size_t>(e.slot)] = &e;

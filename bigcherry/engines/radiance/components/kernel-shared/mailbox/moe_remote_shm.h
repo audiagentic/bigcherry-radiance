@@ -1017,7 +1017,8 @@ constexpr bool request_slot_valid(uint32_t slot, uint32_t world, uint32_t consum
            consumer == slot_consumer(slot, world);
 }
 inline bool valid_self(const Header* h, size_t mapped) {
-    return h && v26::valid(h, mapped, h->shape, h->layer_count, h->topology,
+    // the size first: the arguments below are read from the header
+    return h && mapped >= sizeof(Header) && v26::valid(h, mapped, h->shape, h->layer_count, h->topology,
                            h->manifest_digest) == Refusal::None;
 }
 constexpr bool combine_shape_wanted(bool asked, uint32_t helpers, uint32_t cls,

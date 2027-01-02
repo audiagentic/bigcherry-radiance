@@ -138,9 +138,12 @@ void identity_leaves(const Json& v, const std::string& pointer, std::vector<std:
 }
 
 Status sorted_lanes(const std::vector<int64_t>& lanes, const std::string& at) {
-    for (size_t i = 1; i < lanes.size(); ++i)
-        if (lanes[i] <= lanes[i - 1])
-            return err(C::invalid_value, at, "small_lanes must be strictly ascending");
+    constexpr size_t kMaxSmallLanes = 4;   // moe_shm::kSmallClasses, what a helper can prepare
+    if (lanes.size() > kMaxSmallLanes)
+        return err(C::invalid_value, at, "small_lanes takes at most 4 row thresholds");
+    for (size_t i = 0; i < lanes.size(); ++i)
+        if (lanes[i] <= (i ? lanes[i - 1] : 0))
+            return err(C::invalid_value, at, "small_lanes must be positive and strictly ascending");
     return std::nullopt;
 }
 
