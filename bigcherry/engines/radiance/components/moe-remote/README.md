@@ -14,7 +14,7 @@ The native build checks for the rad0002 include in `core/engine.h` before adding
 
 The **engine hand-off patch** is validated in the Radiance production `serving-core` set; the component's individual settings retain their own states in `component.toml` (some are experimental/diagnostic rather than production defaults). See the [Flash-Next results](../../../../docs/reference/engines/radiance/models/qwen3.8-flash-next.md) for measured helper deployments.
 
-The optional `x-bigcherry.helper.run: engine` mode is available in bundle 2140.9.2. No production layout selects it. Private Flash-Next comparisons covered start, stop, restart, matching expert placement, image input, one long retrieval case and short greedy probability agreement. A real lost helper on a card remains untested; forced expert moves are refused in engine mode. See the [ENG29 qualification](../../../../docs/planning/active/tuning-radiance-engine/ENG29.md). These tests are not exact-release performance qualification.
+The optional `x-bigcherry.helper.run: engine` mode is available in bundle 2140.9.2. No production layout selects it. Private Flash-Next comparisons covered start, stop, restart, matching expert placement, image input, one long retrieval case and short greedy probability agreement. A lost helper was simulated by raising its fault flag; one that really crashes on a card remains untested. Forced expert moves are refused in 2140.9.2 in this mode and work from the next release on. See the [ENG29 qualification](../../../../docs/planning/active/tuning-radiance-engine/ENG29.md). These tests are not exact-release performance qualification.
 
 ## Detail
 

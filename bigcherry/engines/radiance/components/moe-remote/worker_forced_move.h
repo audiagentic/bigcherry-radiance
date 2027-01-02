@@ -225,6 +225,7 @@ public:
         : schedule_(std::move(s)),budgets_(std::move(b)),stride_(stride),
           source_(std::move(source)) {}
     bool pending() const {return schedule_.pending();}
+    bool finished() const {return !pending()&&!inflight_;}
     uint64_t attempted() const {return attempted_;}
     uint64_t committed() const {return committed_;}
     uint64_t aborted() const {return aborted_;}
