@@ -1,7 +1,7 @@
-# BigCherry's build of Radiance: bc-radiance-2.14.0-r10
+# BigCherry's build of Radiance: bc-radiance-2.14.0-r11
 
 BigCherry generates this branch from Radiance v2.14.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/4d7a1cd8f9e337ff7889bde06c4d001c618edbf6).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/0db5c4f823d911e3ee3d27f7ec14dd10a405b3b5).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -24,12 +24,12 @@ upstream's kernels, which BigCherry does not test.
 
 [What each feature does and how to turn it on](docs/BIGCHERRY_FEATURES.md)
 
-[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2140.7.2)
+[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2140.8.0)
 
 Supply your own configurations and heat files. The serving integration tests
 use fixtures from the BigCherry checkout. Build here with BUILD_TESTING=OFF.
 
-bigcherryrad-18295fbc0dc481c186552d004a957a0f.tar.gz SHA-256: c9098c4881fe6a9c50f41a1c86515c44a1310d5ca72da73de7f0c5f57fa174f8
+bigcherryrad-2f02e8c304c045e844e3d1d6c9ce343c.tar.gz SHA-256: d96465b0715fb18a765da387319b5eca2077be0cc46d6470b25c975c6665e495
 
 ## Licensing
 
@@ -55,6 +55,9 @@ Third-party code retains the licences listed here.
 - `arch/common/rad_block_mlp_q.h`
 - `arch/common/rad_block_moe_q.h`
 - `arch/common/rad_linear.h`
+- `arch/hyv4flash/hyv4flash.cpp`
+- `arch/hyv4flash/hyv4flash_common.h`
+- `arch/hyv4flash/hyv4flash_moe.h`
 - `arch/mistrallarge5/mistrallarge5.cpp`
 - `arch/mistrallarge5/rad_block_gdp.h`
 - `arch/mistrallarge5/rad_block_latent_moe.h`
