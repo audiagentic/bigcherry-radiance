@@ -1,7 +1,7 @@
-# BigCherry's build of Radiance: bc-radiance-2.14.0-r13
+# BigCherry's build of Radiance: bc-radiance-2.14.0-r14
 
 BigCherry generates this branch from Radiance v2.14.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/6cb0690be7217027f6a2ee696f2829bfe95e4de3).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/5973bde9b37a7f85908ca4dd2cf9d34c0c05379a).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -24,12 +24,12 @@ upstream's kernels, which BigCherry does not test.
 
 [What each feature does and how to turn it on](docs/BIGCHERRY_FEATURES.md)
 
-[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2140.9.1)
+[Source at this tag](https://github.com/audiagentic/bigcherry-radiance/tree/bc-radiance-2140.9.2)
 
 Supply your own configurations and heat files. The serving integration tests
 use fixtures from the BigCherry checkout. Build here with BUILD_TESTING=OFF.
 
-bigcherryrad-3f6ef5abe46eafe2f705962b1c6484e3.tar.gz SHA-256: 9ae61aedbf2eb56124fadbfc9fc23ef32df33a04282376064303a0e52f7266db
+bigcherryrad-6dea4c019058c31dbf4e0cd33ba99394.tar.gz SHA-256: e8a6e53608aaae3ba741844b005f387467f67a59e3d61f48e44bd8ff3e8e8285
 
 ## Licensing
 

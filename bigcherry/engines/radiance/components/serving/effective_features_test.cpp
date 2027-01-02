@@ -33,6 +33,22 @@ int main() {
     const std::string ready = "r3_moe_worker: state prequeue=on lanes=2 wanted=2 reason=ready experts=35 bytes=6000000000\n";
     const std::string off = "r3_moe_worker: state prequeue=off lanes=0 wanted=0 reason=";
     const std::string end = " experts=10 bytes=100\n";
+    {   // ENG29: helpers inside the engine share its log; each is read from the lines that name it, once
+        const std::string log = "I engine line helper 1 \n"
+            "r3_moe_worker: state prequeue=on lanes=2 wanted=2 reason=ready experts=35 bytes=6000000000 helper=1\n"
+            "r3_moe_worker: state prequeue=off lanes=0 wanted=0 reason=disabled experts=7 bytes=100 helper=0\n"
+            "r3_moe_worker: bootstrap_stage_timing {\"helper\":1,\"layers\":49}\n"
+            "r3_moe_worker: warning: helper 0 planned 9 experts, holds 7; excluded layers 3\n"
+            "r3_moe_worker: state prequeue=on lanes=1 wanted=1 reason=ready experts=3 bytes=5 helper=11";
+        const std::string zero = helper_lines(log, 0), one = helper_lines(log, 1);
+        check(helper_state(zero)["experts"] == 7 && helper_state(one)["experts"] == 35);
+        check(helper_state(helper_lines(log, 11))["experts"] == 3 && helper_lines(log, 2).empty());
+        check(one.find("bootstrap_stage_timing") != std::string::npos && zero.find("bootstrap_stage_timing") == std::string::npos);
+        check(one.find("engine line") == std::string::npos);
+        auto inside = doc;
+        report_features(inside, "", {zero, one});
+        check(inside["warnings"].size() == 1 && inside["warnings"][0].get<std::string>().starts_with("Helper 0 holds 7 of 9"));
+    }
     auto fused = doc;
     report_features(fused, "bc: pipelined-prefill requested: fused", {});
     check(fused["features"]["pipelined_prefill"]["state"] == "not acting");

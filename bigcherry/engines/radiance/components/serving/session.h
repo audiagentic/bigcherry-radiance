@@ -137,6 +137,7 @@ struct EngineStart {
     std::shared_ptr<PinnedManifest> admission;  // the engine admission document, sealed (--bc-admission-fd)
     std::vector<HelperStart> helpers; // ordered, prior to the engine
     Env runner_visibility;            // the engine's devices when it runs the helpers itself (ENG29); empty otherwise
+    std::vector<std::string> runner_cards;   // those helpers' cards in helper order; empty when they are processes
     std::string handoff_shm;          // unique to this owner; non-empty only with helpers
     Env runtime;                      // RADIANCE_HOME, ROCR_VISIBLE_DEVICES, HIP_VISIBLE_DEVICES
     int port = 0;

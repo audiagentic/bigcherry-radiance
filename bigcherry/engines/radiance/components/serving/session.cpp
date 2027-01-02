@@ -2014,9 +2014,7 @@ class Owner {
             effective_["unavailable"] = "invalid diagnostics response";
         }
         try {
-            std::vector<std::string> logs;
-            for (const auto& path : helper_logs_) logs.push_back(read_file(path));
-            effective::report_features(effective_, engine_start, logs);
+            effective::report_features(effective_, engine_start, helper_texts());
         } catch (const std::exception&) {
             std::cerr << "bc-serve: feature state unavailable\n";
         }
@@ -2085,11 +2083,20 @@ class Owner {
     }
     bool save_failed_ = false;
 
+    // What each helper logged: its own log, or its lines in the engine's when the engine runs the helpers.
+    std::vector<std::string> helper_texts() const {
+        std::vector<std::string> out;
+        for (const auto& path : helper_logs_) out.push_back(read_file(path));
+        if (plan_.runner_cards.empty()) return out;
+        const std::string engine = read_file(engine_log_);
+        for (size_t i = 0; i < plan_.runner_cards.size(); ++i) out.push_back(effective::helper_lines(engine, i));
+        return out;
+    }
+
     // RSC63: one line with each stage's rate. A report only: nothing here may fail a start.
     void report_start_rates(double total_s) const {
         try {
-            std::vector<std::string> helpers;
-            for (const auto& path : helper_logs_) helpers.push_back(read_file(path));
+            const auto helpers = helper_texts();
             const auto seconds = [&](const char* key) { return record_.at("phases_ms").value(key, 0.0) / 1000.0; };
             const std::string line = bc::serving::start_rates(read_file(engine_log_), helpers, total_s,
                 seconds("measure"), seconds("runtime_identity"), seconds("helper_start"));
@@ -2139,12 +2146,13 @@ class Owner {
 
     // Off unless the session names a store. Any failure to watch or store is reported, never a serving failure.
     void start_calibration_watch() {
-        if (s_.calibration_ingest_store.empty() || helper_logs_.empty()) return;
+        if (s_.calibration_ingest_store.empty() || (helper_logs_.empty() && plan_.runner_cards.empty())) return;
+        const fs::path& log = helper_logs_.empty() ? engine_log_ : helper_logs_.front();   // only helper 0 writes the record
         try {
             const fs::path admitted = plan_.pinned_manifest ? plan_.pinned_manifest->path() : plan_.manifest;
-            calibration_watch_.emplace(helper_logs_.front(), s_.calibration_ingest_store,
+            calibration_watch_.emplace(log, s_.calibration_ingest_store,
                                        live_policy_target_from_manifest(admitted));
-            event("calibration_watch", {{"status", "watching"}, {"log", helper_logs_.front().string()},
+            event("calibration_watch", {{"status", "watching"}, {"log", log.string()},
                                         {"identity", calibration_watch_->identity()}});
         } catch (const std::exception& e) {
             std::cerr << "bc-serve: calibration ingest not watching: " << e.what() << '\n';
@@ -2848,6 +2856,12 @@ class Owner {
         return said;
     }
 
+    // The helper inside the engine that the mailbox names, with its card.
+    std::optional<std::string> failed_runner(const Mailbox& said) const {
+        if (said.named < 0 || size_t(said.named) >= plan_.runner_cards.size()) return std::nullopt;
+        return runner_text(said.named, plan_.runner_cards[size_t(said.named)]);
+    }
+
     // While serving: once a child has exited, give the others a second to follow, then say which one is the cause. The
     // front reads it from the record as soon as the engine's connection drops, so it is written before the teardown.
     std::optional<std::string> served_child_gone() {
@@ -2870,8 +2884,9 @@ class Owner {
         const Mailbox said = read_mailbox();
         const Refused* refused = said.refused ? &*said.refused : nullptr;
         const size_t at = exit_cause(exits, said.named);
-        const std::string cause = cause_text(exits, said.named, refused);
-        if (refused && blamed_helper(exits, said.named) == exits.size())
+        const auto runner = failed_runner(said);
+        const std::string cause = runner ? *runner : cause_text(exits, said.named, refused);
+        if (runner || (refused && blamed_helper(exits, said.named) == exits.size()))
             std::cerr << "bc-serve: " << cause << '\n';
         // An event without a state of its own: the session is still "running" until the teardown says otherwise.
         record_["events"].push_back({{"at", utc_now()}, {"kind", "child_gone"}, {"cause", cause}});
@@ -2898,7 +2913,8 @@ class Owner {
             throw PlanFailed("the engine refused its host memory plan before loading weights (a resource refusal: memory "
                              "changed since the owner admitted the plan; the engine log names needed, available and "
                              "shortfall; the stored measurement is kept): a child exited during health gate: " + gone);
-        throw std::runtime_error("a child exited during health gate: " + gone);
+        const auto runner = failed_runner(read_mailbox());
+        throw std::runtime_error("a child exited during health gate: " + (runner ? *runner + "; " : std::string()) + gone);
     }
 
     bool wait_health() {
@@ -4663,6 +4679,9 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         const Json round_facts = detect(round_options.sys_root);
         const Resolved round_resolved = resolve(round_options, round_facts, &settings);
         const auto& round_values = round_resolved.values;
+        if (in.lab_experiment && in.lab_experiment->transactions != 0 && round_values.at("helper").at("run") == "engine")
+            throw PlanFailed("forced expert moves need helper processes, whose report is asked for at the end; "
+                             "set x-bigcherry.helper.run to process for this run");
         if (round_resolved.manifest.at("process_helpers") != processes)
             throw PlanFailed("native v3 helper selection changed before measurement");
         const Json frozen_key = plan_key_inputs(
@@ -5322,6 +5341,8 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         out.helpers = helper_starts({processes, after_facts}, frozen_runtime_home, helper_binary,
                                     final_snapshot.parsed, false);
         out.runner_visibility = runner_visibility({processes, after_facts}, frozen_runtime_home, final_snapshot.parsed);
+        for (const auto& helper : final_snapshot.parsed.spec.processes.helpers)
+            if (!out.runner_visibility.empty()) out.runner_cards.push_back(helper.gpu);
         out.native_helper_resident_mib = measured_helpers_mib;
         out.handoff_shm = handoff;
         out.summary["plan_measurement_attempt"] = attempt_id;
@@ -5714,6 +5735,8 @@ static EngineStart replay_stored_manifest(const EnginePlanInputs& given, const f
     out.helpers = helper_starts({current_config->manifest.at("process_helpers"), facts}, native_runtime_home,
                                 fs::absolute(helper_binary), accepted, false);
     out.runner_visibility = runner_visibility({current_config->manifest.at("process_helpers"), facts}, native_runtime_home, accepted);
+    for (const auto& helper : accepted.spec.processes.helpers)
+        if (!out.runner_visibility.empty()) out.runner_cards.push_back(helper.gpu);
     if (accepted.spec.handoff) {
         out.handoff_shm = accepted.spec.handoff->transport.shm;
         if (!hooks.selected_segment)

@@ -13,6 +13,22 @@
 namespace bc::serving::effective {
 using Json = nlohmann::json;
 
+// The worker lines of one helper in the log of an engine that runs them all (ENG29): the lines read below name their helper.
+inline std::string helper_lines(const std::string& log, size_t helper) {
+    const std::string n = std::to_string(helper);
+    const std::string names[] = {"\"helper\":" + n + ",", " helper " + n + " ", " helper=" + n};
+    std::string out;
+    for (size_t at = 0; at < log.size();) {
+        const size_t end = std::min(log.find('\n', at), log.size());
+        const std::string_view line(log.data() + at, end - at);
+        if (line.starts_with("r3_moe_worker: ") &&
+            (line.find(names[0]) != line.npos || line.find(names[1]) != line.npos || line.ends_with(names[2])))
+            out.append(line).push_back('\n');
+        at = end + 1;
+    }
+    return out;
+}
+
 // Only emit known reasons and numeric fields. Worker logs can contain paths,
 // prompts and environment data that do not belong in status.
 inline Json helper_state(const std::string& log) {
