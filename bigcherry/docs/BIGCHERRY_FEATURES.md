@@ -16,11 +16,11 @@ Keys: `tp`, `x-bigcherry.ranks`. Works with bc-serve for the `x-bigcherry` keys,
 
 | Model | Test | Measured |
 |---|---|---|
-| flashnext | [test build](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-12-25-flashnext-two-xtx/README.md) | two XTX ranks: 2,757 and 2,821 tok/s on 32K prompts |
-| glimmer | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
-| nemochonk | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
-| qwen27b | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
-| qwen4 | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
+| flashnext | [test build](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-12-25-flashnext-two-xtx/README.md) | two XTX ranks: 2,757 and 2,821 tok/s on 32K prompts |
+| glimmer | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
+| nemochonk | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
+| qwen27b | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
+| qwen4 | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
 
 ```yaml
 models:
@@ -42,9 +42,9 @@ Keys: `tp-ownership`. Works with bc-serve or plain radiance.
 | Model | Test | Measured |
 |---|---|---|
 | flashnext | not used |  |
-| glimmer | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | query heads split 8/8/16 |
-| nemochonk | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | key shares split 10/10/4 |
-| qwen27b | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | cache shares split 1/1/2 |
+| glimmer | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | query heads split 8/8/16 |
+| nemochonk | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | key shares split 10/10/4 |
+| qwen27b | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | cache shares split 1/1/2 |
 | qwen4 | not used |  |
 
 ```yaml
@@ -63,7 +63,7 @@ Keys: `pipelined-prefill`, `pipelined-prefill-min-rows`. Works with bc-serve or 
 | flashnext | not used |  |
 | glimmer | not used |  |
 | nemochonk | not used |  |
-| qwen27b | [test build](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/planning/completed/run-dense-27b-virtual-tp/VTP37.md) | 12 runs, no faults |
+| qwen27b | [test build](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/planning/completed/run-dense-27b-virtual-tp/VTP37.md) | 12 runs, no faults |
 | qwen4 | not used |  |
 
 ```yaml
@@ -81,9 +81,9 @@ Keys: `expert-split`. Works with bc-serve or plain radiance.
 |---|---|---|
 | flashnext | not used |  |
 | glimmer | not used |  |
-| nemochonk | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | experts split 214/214/84 |
+| nemochonk | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | experts split 214/214/84 |
 | qwen27b | not used |  |
-| qwen4 | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | experts split 128/128 |
+| qwen4 | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | experts split 128/128 |
 
 ```yaml
 models:
@@ -100,11 +100,11 @@ Keys: `tp-wire`, `tp-wire-min-kb`, `p2p`, `x-bigcherry.tuning.tune-pin`. Works w
 
 | Model | Test | Measured |
 |---|---|---|
-| flashnext | [test build](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/planning/completed/patching-radiance-rdna3/RAD49.md) | takes about 22 % of the prompt time on two cards |
-| glimmer | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md), [2130.9.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-12-29-glm16-exchange/README.md) | Eight code reviews, +2.48% and +6.03% throughput ([2130.9.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-12-29-glm16-exchange/README.md)) |
-| nemochonk | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
-| qwen27b | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
-| qwen4 | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
+| flashnext | [test build](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/planning/completed/patching-radiance-rdna3/RAD49.md) | takes about 22 % of the prompt time on two cards |
+| glimmer | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md), [2130.9.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-12-29-glm16-exchange/README.md) | Eight code reviews, +2.48% and +6.03% throughput ([2130.9.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-12-29-glm16-exchange/README.md)) |
+| nemochonk | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
+| qwen27b | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
+| qwen4 | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
 
 ```yaml
 models:
@@ -137,7 +137,7 @@ Keys: `x-bigcherry.helpers`, `x-bigcherry.helper.run`, `x-bigcherry.helper.power
 
 | Model | Test | Measured |
 |---|---|---|
-| flashnext | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
+| flashnext | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
 | glimmer | not used |  |
 | nemochonk | not used |  |
 | qwen27b | not used |  |
@@ -180,7 +180,7 @@ Keys: `x-bigcherry.handoff.heat`, `x-bigcherry.handoff.heat-form`, `x-bigcherry.
 
 | Model | Test | Measured |
 |---|---|---|
-| flashnext | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
+| flashnext | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
 | glimmer | not used |  |
 | nemochonk | not used |  |
 | qwen27b | not used |  |
@@ -252,11 +252,11 @@ Keys: `kv-cache-dtype`, `state-cache-dtype`. Works with bc-serve or plain radian
 
 | Model | Test | Measured |
 |---|---|---|
-| flashnext | [2130.8.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-12-28-radiance-2130.8.0/README.md) |  |
-| glimmer | [2130.9.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-12-29-glm16-exchange/README.md) |  |
-| nemochonk | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
-| qwen27b | [2130.8.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-12-28-radiance-2130.8.0/README.md) |  |
-| qwen4 | [2130.8.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-12-28-radiance-2130.8.0/README.md) |  |
+| flashnext | [2130.8.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-12-28-radiance-2130.8.0/README.md) |  |
+| glimmer | [2130.9.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-12-29-glm16-exchange/README.md) |  |
+| nemochonk | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) |  |
+| qwen27b | [2130.8.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-12-28-radiance-2130.8.0/README.md) |  |
+| qwen4 | [2130.8.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-12-28-radiance-2130.8.0/README.md) |  |
 
 ```yaml
 models:
@@ -273,11 +273,11 @@ Keys: `max-model-len`, `kv-cache-tokens`, `max-num-seqs`, `max-num-batched-token
 
 | Model | Test | Measured |
 |---|---|---|
-| flashnext | [2140.0.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | 413 tok/s at 8 clients |
-| glimmer | [2130.9.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-12-29-glm16-exchange/README.md) | 2,426,400 shared tokens |
-| nemochonk | [2140.0.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | 1,086 tok/s at 8 clients |
-| qwen27b | [2140.0.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | 778 tok/s at 8 clients |
-| qwen4 | [2140.0.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | 996 tok/s at 8 clients |
+| flashnext | [2140.0.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | 413 tok/s at 8 clients |
+| glimmer | [2130.9.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-12-29-glm16-exchange/README.md) | 2,426,400 shared tokens |
+| nemochonk | [2140.0.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | 1,086 tok/s at 8 clients |
+| qwen27b | [2140.0.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | 778 tok/s at 8 clients |
+| qwen4 | [2140.0.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | 996 tok/s at 8 clients |
 
 ```yaml
 models:
@@ -297,10 +297,10 @@ Keys: `x-bigcherry.memory.host-kv-mib`, `x-bigcherry.memory.kv-tier-verify`, `kv
 | Model | Test | Measured |
 |---|---|---|
 | flashnext | not used |  |
-| glimmer | [test build](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/planning/completed/run-serving-configuration/RSC44.md) | 97,872 tokens restored, first token 658 ms |
-| nemochonk | [test build](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/planning/completed/run-serving-configuration/RSC44.md) | 98,256 tokens restored, first token 577 ms |
-| qwen27b | [test build](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/planning/completed/run-serving-configuration/RSC44.md) | 3 x 38,336 tokens restored, no waits |
-| qwen4 | [test build](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/planning/completed/run-serving-configuration/RSC44.md) | 38,336 tokens restored in 63 ms |
+| glimmer | [test build](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/planning/completed/run-serving-configuration/RSC44.md) | 97,872 tokens restored, first token 658 ms |
+| nemochonk | [test build](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/planning/completed/run-serving-configuration/RSC44.md) | 98,256 tokens restored, first token 577 ms |
+| qwen27b | [test build](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/planning/completed/run-serving-configuration/RSC44.md) | 3 x 38,336 tokens restored, no waits |
+| qwen4 | [test build](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/planning/completed/run-serving-configuration/RSC44.md) | 38,336 tokens restored in 63 ms |
 
 ```yaml
 x-bigcherry:
@@ -319,11 +319,11 @@ Keys: `no-prefix-cache`, `prefix-resume`, `prefix-cache-early-publish`, `checkpo
 
 | Model | Test | Measured |
 |---|---|---|
-| flashnext | [test build](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/planning/completed/run-serving-configuration/RSC44.md) | 38,336 of 38,355 tokens reused after reload |
+| flashnext | [test build](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/planning/completed/run-serving-configuration/RSC44.md) | 38,336 of 38,355 tokens reused after reload |
 | glimmer | not used |  |
 | nemochonk | not used |  |
-| qwen27b | [2030.12.4](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-30-rsc21-short-resume/README.md) | 48 to 81 % of prompts reused, turns 2 to 4 |
-| qwen4 | [test build](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/planning/completed/run-serving-configuration/RSC44.md) | 58 correct answers over 9 hit cases |
+| qwen27b | [2030.12.4](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-30-rsc21-short-resume/README.md) | 48 to 81 % of prompts reused, turns 2 to 4 |
+| qwen4 | [test build](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/planning/completed/run-serving-configuration/RSC44.md) | 58 correct answers over 9 hit cases |
 
 ```yaml
 models:
@@ -346,11 +346,11 @@ Keys: `num-speculative-tokens`, `draft-window`, `draft-short-from`, `draft-verif
 
 | Model | Test | Measured |
 |---|---|---|
-| flashnext | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | 2.81 tokens a step, one client |
-| glimmer | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | 3.36 tokens a step, one client |
-| nemochonk | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | 2.20 tokens a step, one client |
-| qwen27b | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | 3.63 tokens a step, one client |
-| qwen4 | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | 2.53 tokens a step, one client |
+| flashnext | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | 2.81 tokens a step, one client |
+| glimmer | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | 3.36 tokens a step, one client |
+| nemochonk | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | 2.20 tokens a step, one client |
+| qwen27b | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | 3.63 tokens a step, one client |
+| qwen4 | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | 2.53 tokens a step, one client |
 
 ```yaml
 models:
@@ -367,7 +367,7 @@ Keys: `draft-coupling`. Works with bc-serve or plain radiance.
 |---|---|---|
 | flashnext | not used |  |
 | glimmer | not used |  |
-| nemochonk | [2110.3.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-12-21-nck02-tp1-control/README.md) | 27 tok/s at one client on one R9700 |
+| nemochonk | [2110.3.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-12-21-nck02-tp1-control/README.md) | 27 tok/s at one client on one R9700 |
 | qwen27b | not used |  |
 | qwen4 | not used |  |
 
@@ -390,7 +390,7 @@ Keys: `draft-depth`, `draft-depth-load`, `draft-depth-min`, `draft-depth-max`, `
 
 | Model | Test | Measured |
 |---|---|---|
-| flashnext | [2130.9.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/ENG22-law/README.md) | 2.76 rounds a step |
+| flashnext | [2130.9.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/ENG22-law/README.md) | 2.76 rounds a step |
 | glimmer | not used |  |
 | nemochonk | not used |  |
 | qwen27b | not used |  |
@@ -429,11 +429,11 @@ Keys: `prefill-governor`, `prefill-interleave`, `mixed-step-target-ms`, `busy-pr
 
 | Model | Test | Measured |
 |---|---|---|
-| flashnext | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | 4 of 4 replies kept going as a prompt arrived |
-| glimmer | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | 4 of 4 replies kept going as a prompt arrived |
-| nemochonk | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | 4 of 4 replies kept going as a prompt arrived |
-| qwen27b | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | 4 of 4 replies kept going as a prompt arrived |
-| qwen4 | not used today; [2130.10.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-24-gate-e-runs/README.md) | 4 of 4 replies kept going as a prompt arrived |
+| flashnext | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | 4 of 4 replies kept going as a prompt arrived |
+| glimmer | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | 4 of 4 replies kept going as a prompt arrived |
+| nemochonk | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | 4 of 4 replies kept going as a prompt arrived |
+| qwen27b | [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | 4 of 4 replies kept going as a prompt arrived |
+| qwen4 | not used today; [2130.10.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-24-gate-e-runs/README.md) | 4 of 4 replies kept going as a prompt arrived |
 
 ```yaml
 models:
@@ -452,11 +452,11 @@ Efficient power against stock, decode unless said:
 
 | Model | Speed | Board watts | Test |
 |---|---|---|---|
-| flashnext | not compared on one build | not recorded | [2030.12.3](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-11-30-eng09-2.3-efficient-parity/README.md) |
-| glimmer | not compared; stable over 43 rounds in 30 minutes | not compared | [2130.9.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-12-29-efficient-power-soak/README.md) |
-| nemochonk | not compared; stable over 65 rounds in 30 minutes | not compared | [2130.9.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-12-29-efficient-power-soak/README.md) |
-| qwen27b | 3 to 4 % slower at one client; prefill unchanged | about 25 % less | [2070.6.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-12-10-efficient-default-27b/README.md) |
-| qwen4 | 8 % slower at one and four clients; prefill 7 % slower | 35 to 37 % less | [test build](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-12-22-qwen4-power-profile-212/README.md) |
+| flashnext | not compared on one build | not recorded | [2030.12.3](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-11-30-eng09-2.3-efficient-parity/README.md) |
+| glimmer | not compared; stable over 43 rounds in 30 minutes | not compared | [2130.9.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-12-29-efficient-power-soak/README.md) |
+| nemochonk | not compared; stable over 65 rounds in 30 minutes | not compared | [2130.9.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-12-29-efficient-power-soak/README.md) |
+| qwen27b | 3 to 4 % slower at one client; prefill unchanged | about 25 % less | [2070.6.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-12-10-efficient-default-27b/README.md) |
+| qwen4 | 8 % slower at one and four clients; prefill 7 % slower | 35 to 37 % less | [test build](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-12-22-qwen4-power-profile-212/README.md) |
 
 ### Where the image encoder lives
 
@@ -467,8 +467,8 @@ Keys: `vision-tower-placement`. Works with bc-serve or plain radiance.
 | Model | Test | Measured |
 |---|---|---|
 | flashnext | not used |  |
-| glimmer | [test build](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/planning/completed/run-glimmer-tp3/GLM04.md) | tower in host memory; placement only |
-| nemochonk | [test build](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/evidence/2026-12-27-nck27/README.md) | 3 of 3 image questions right |
+| glimmer | [test build](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/planning/completed/run-glimmer-tp3/GLM04.md) | tower in host memory; placement only |
+| nemochonk | [test build](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/evidence/2026-12-27-nck27/README.md) | 3 of 3 image questions right |
 | qwen27b | not used |  |
 | qwen4 | not used |  |
 
@@ -496,7 +496,7 @@ Keys: `reasoning-effort-map`. Works with bc-serve or plain radiance.
 | flashnext | no recorded test yet |  |
 | glimmer | not used |  |
 | nemochonk | no recorded test yet |  |
-| qwen27b | [2031.0.0](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/planning/completed/run-serving-configuration/RSC21.md) | reasoning effort only; tool calls not tested |
+| qwen27b | [2031.0.0](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/planning/completed/run-serving-configuration/RSC21.md) | reasoning effort only; tool calls not tested |
 | qwen4 | no recorded test yet |  |
 
 ```yaml
@@ -542,4 +542,4 @@ A harness that compares with another inference server.
 
 ## Kernels
 
-[Kernel libraries, their rows and the kernel features](https://github.com/audiagentic/bigcherry/blob/f299c33b9105c36ea837308a14bc8a6f070f54de/docs/reference/engines/radiance/BIGCHERRY_KERNELS.md)
+[Kernel libraries, their rows and the kernel features](https://github.com/audiagentic/bigcherry/blob/773733c871932087a36d46108a7a39b6fc943ade/docs/reference/engines/radiance/BIGCHERRY_KERNELS.md)
