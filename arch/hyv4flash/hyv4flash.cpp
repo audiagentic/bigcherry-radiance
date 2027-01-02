@@ -985,6 +985,8 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     RAD_ARCH_TRY(read_shape(s, meta));
     s.kv_i8 = ctx->kv_dtype == RAD_I8;   /* the sparse latent group's row form */
     RAD_ARCH_TRY(split_ranks(s, ctx->world_size ? ctx->world_size : 1, ctx->rank));
+    RAD_ARCH_TRY(bc_whole_experts(ctx, "hyv4flash", s.n_expert, s.world, s.rank,
+                                  calib_dir() != nullptr, &s.split_n, &s.split_base, &s.split_given));
     s.calib_lo = ctx->calib_layer_lo;
     s.calib_hi = ctx->calib_layer_hi;
     RAD_ARCH_TRY(geom_from(g, meta, ctx, "bf16", RAD_BF16));

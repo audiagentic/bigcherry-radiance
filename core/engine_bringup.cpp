@@ -2616,6 +2616,15 @@ int Engine::plan() {
                 /* A configured list's count, not an even split's: the even division is the
                  * block's own, and the core would be guessing at it. */
                 if (ok && given) f.expert_count = ne;
+                /* BC_ENG29_SPLIT: an architecture that did not take the list must not start as if
+                 * it had. Helper cards change what a rank declares, so their start is not judged; neither is
+                 * one without a single count (mapped experts, or layers that differ). */
+                if (ok && given && !cfg_.expert_helpers && wf.owned_per_layer > 0 && wf.owned_per_layer != ne) {
+                    RAD_ERR("expert-split '%s': rank %d declares %lld experts a layer, not %lld; this "
+                            "model's architecture does not support the list", cfg_.expert_split.c_str(),
+                            r->index, (long long)wf.owned_per_layer, (long long)ne);
+                    return RAD_E_UNSUPPORTED;
+                }
                 f.expert_least = std::max<int64_t>(2, meta_.n_expert_used);
             }
             wfs.push_back(wf);

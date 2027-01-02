@@ -86,6 +86,8 @@ struct Shape {
     AttnGeom sparse_r{}, sliding_r{};
     int64_t n_ff_r = 0, n_ff_shared_r = 0, n_expert_r = 0, expert_base = 0, n_ff_exp_r = 0;
     bool experts_whole = true;
+    bool split_given = false;               /* BC_ENG29_SPLIT: expert-split states the experts */
+    int64_t split_n = 0, split_base = 0;    /* this rank's count and first expert */
     const AttnGeom& local(bool sliding_layer) const { return sliding_layer ? sliding_r : sparse_r; }
 };
 

@@ -1,7 +1,7 @@
 # BigCherry's build of Radiance: BigCherry main
 
 BigCherry generates this branch from Radiance v2.14.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/4cc98f247f0a46e81aba49ad91649ba2c9c35e41).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/16da86384a32ca6389129e8559c3873dee7f7938).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -51,6 +51,9 @@ Third-party code retains the licences listed here.
 - `arch/common/rad_block_mlp_q.h`
 - `arch/common/rad_block_moe_q.h`
 - `arch/common/rad_linear.h`
+- `arch/hyv4flash/hyv4flash.cpp`
+- `arch/hyv4flash/hyv4flash_common.h`
+- `arch/hyv4flash/hyv4flash_moe.h`
 - `arch/mistrallarge5/mistrallarge5.cpp`
 - `arch/mistrallarge5/rad_block_gdp.h`
 - `arch/mistrallarge5/rad_block_latent_moe.h`

@@ -305,7 +305,7 @@ struct Ffn {
         const bool in_window = s.calib_hi > 0 ? l >= s.calib_lo && l < s.calib_hi : calib_layer_on(l);
         c.calib = calib_dir() != nullptr && in_window ? 1 : 0;
         /* The first expert this rank maps (whole experts; the probe reads its format). */
-        c.probed_expert = (int64_t)s.rank * (s.n_expert / s.world);
+        c.probed_expert = s.split_given ? s.split_base : (int64_t)s.rank * (s.n_expert / s.world);
         src->norm = nullptr;          /* the input is the latent, prepared here */
         src->router = nm.ckpt("%s.gate.weight", mp);
         src->router_bias = nm.ckpt("%s.gate.e_score_correction_bias", mp);
@@ -328,6 +328,11 @@ struct Ffn {
         s.n_ff_exp_r = s.n_ff_exp;
         s.experts_whole = true;
         if (s.world <= 1) return RAD_OK;
+        if (s.split_given) {
+            s.n_expert_r = s.split_n;
+            s.expert_base = s.split_base;
+            return RAD_OK;
+        }
         if (whole) {
             if (s.n_expert % s.world) {
                 fprintf(stderr, "radiance: hyv4flash: %lld routed experts do not split whole over "
