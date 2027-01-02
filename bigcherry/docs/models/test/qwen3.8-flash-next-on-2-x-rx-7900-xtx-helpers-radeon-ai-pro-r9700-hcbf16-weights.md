@@ -24,6 +24,7 @@ Not measured on the current release. [Earlier records, where there are any](http
 | `tp-wire` | exact | not set |
 | `x-bigcherry.handoff.small-lanes` | not set | 5; 32 |
 | `x-bigcherry.helper.combine` | not set | True |
+| `x-bigcherry.helper.run` | not set | engine |
 | `x-bigcherry.helpers` | arch gfx1201, count 1, placement head | arch gfx1100, count all, placement head; arch gfx1030, count 1, placement tail |
 | `x-bigcherry.memory.host-pool-mib` | 4096 | not set |
 | `x-bigcherry.ranks` | arch gfx1100, count 2 | arch gfx1201, count 1 |
