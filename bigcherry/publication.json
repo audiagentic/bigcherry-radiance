@@ -1,7 +1,7 @@
 {
   "bundle_name": null,
   "bundle_sha256": null,
-  "commit": "bdf7f6715483ab3ad9b40f93a378eeba3881c963",
+  "commit": "f65ab0ac069a340f3e8d263b960ac3390be4ff6c",
   "patches": [
     {
       "digest": "e53ce45dc9ade8c31ad6c8fe6108742f1624bfca2aecbabed12c59eec7ab0d41",
@@ -114,10 +114,6 @@
     {
       "digest": "61faa7f949caf00dcc6cade63511fca3c56229a9eebfe2bbb257b61493cb0fc7",
       "id": "rad0098_explicit_rank_arch"
-    },
-    {
-      "digest": "21065930df00d408a2da266f6ebe4ca8f54e33216d579783779008276a6647e2",
-      "id": "rad0101_qwen4_whole_expert_split"
     },
     {
       "digest": "c58b359d99547768965e9a94a7460edc651a138e7cbf8b70bbf4bab6d759352a",
@@ -236,12 +232,12 @@
       "id": "rad0153_rsc69_draft_vocab_spans"
     },
     {
-      "digest": "369283fceb3e0dc5ad76c4219f1ae7b6856195988cd58a7e45811fc5724d7a8a",
+      "digest": "923352c04c931a610692d8a787b81574a617cb17622db439ad0e0403560cfff4",
       "id": "rad0155_expert_split"
     }
   ],
-  "release": "bdf7f6715483ab3ad9b40f93a378eeba3881c963",
-  "source_tree_oid": "9413da336eb2725105be47c32206779460790697",
+  "release": "f65ab0ac069a340f3e8d263b960ac3390be4ff6c",
+  "source_tree_oid": "b4dc017281e412480db4103568e360d3899ab395",
   "upstream": "v2.14.0",
   "upstream_commit": "9de96b5faed138c869a36611e8f269d229454c4c"
 }

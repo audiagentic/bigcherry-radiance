@@ -1,7 +1,7 @@
 # BigCherry's build of Radiance: BigCherry main
 
 BigCherry generates this branch from Radiance v2.14.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/bdf7f6715483ab3ad9b40f93a378eeba3881c963).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/f65ab0ac069a340f3e8d263b960ac3390be4ff6c).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
