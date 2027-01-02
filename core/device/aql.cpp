@@ -6790,16 +6790,17 @@ void __hipUnregisterFatBinary(void** modules) {
     if (!is_synthetic_handle(modules) && real().unreg_fat) real().unreg_fat(modules);
 }
 
-int rad_code_preload(int ord) {
+int rad_code_preload(int ord, const void* caller) {
     std::vector<Func*> own;
     {
         Registry& r = reg();
         std::lock_guard<std::mutex> lk(r.mu);
-        Dl_info self{};
+        Dl_info self{}, from{};
         if (!dladdr(reinterpret_cast<const void*>(&rad_code_preload), &self)) return 0;
+        if (!caller || !dladdr(caller, &from)) from = self;
         for (const auto& [stub, fn] : r.by_stub) {
             Dl_info di{};
-            if (dladdr(stub, &di) && di.dli_fbase == self.dli_fbase) own.push_back(fn);
+            if (dladdr(stub, &di) && (di.dli_fbase == self.dli_fbase || di.dli_fbase == from.dli_fbase)) own.push_back(fn);
         }
     }
     int n = 0;

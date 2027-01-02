@@ -28,5 +28,12 @@ bool bc_serving_expected_plan(bc::serving::v2::EnginePlan* expected);
 int64_t bc_serving_kv_backing_floor_ppm();
 /* The ordered rank BDFs of the admission, not device ordinals. */
 std::vector<std::string> bc_serving_engine_bdfs();
+/* The helpers this engine runs itself (ENG29), as helper_settings documents in helper order, and the library that runs them.
+ * Their devices follow the ranks'. Empty when the helpers are processes. */
+struct BcServingRunners {
+    std::string library;
+    std::vector<std::string> settings;
+};
+const BcServingRunners& bc_serving_engine_runners();
 
 #endif /* BC_SERVING_ENGINE_H */

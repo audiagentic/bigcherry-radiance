@@ -50,7 +50,7 @@ int main() {
     write(root / "host/broken.yaml", "a: 1\na: 2\n");
     expect(refused("broken.yaml", (root / "host/broken.yaml").string().c_str()), "a malformed override names the host's file");
     // Exercise the real helper profile writer, including the host override path.
-    const nlohmann::json values = {{"handoff", {{"max_rows", 32}}}};
+    const nlohmann::json values = {{"handoff", {{"max_rows", 32}}}, {"helper", {{"run", "process"}}}};
     const auto profile = [&](const std::string& value) {
         write(root / "host/helper_profile.yaml",
               "row:\n  - leaf: lanes/small_lanes\n    value: " + value + "\n");

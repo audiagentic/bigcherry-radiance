@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
         using bc::serving::EngineAdmission;
         // A member added to EngineAdmission changes this size: extend the wire (engine_admission_to_json/from_json) and
         // this test's expectations before updating it.
-        static_assert(sizeof(EngineAdmission) == 664, "EngineAdmission changed: extend the wire and this test");
+        static_assert(sizeof(EngineAdmission) == 688, "EngineAdmission changed: extend the wire and this test");
         const auto serving = bc::serving::engine_admission_from_manifest(measured, false);
         check(serving.ok() && serving.value().expected && !serving.value().measuring && !serving.value().bdfs.empty(),
               "no serving admission from a measured manifest");
@@ -238,6 +238,23 @@ int main(int argc, char** argv) {
                 bad["host"][key] = "relative.kv";
                 check(!bc::serving::engine_admission_from_json(bad).ok(), "a relative cache path was admitted");
             }
+        }
+        {   // ENG29: helpers inside the engine travel in the admission, in order; helpers that are processes do not
+            check(serving.value().runners.empty() && !bc::serving::helpers_in_engine(measured), "a process helper became a runner");
+            v3::Manifest inside = measured;
+            check(inside.spec.processes.helper_common && !inside.spec.processes.helpers.empty(), "the fixture has no helpers");
+            inside.spec.processes.helper_common->runtime.run = v3::HelperRun::kEngine;
+            const auto in_engine = bc::serving::engine_admission_from_manifest(inside, false);
+            check(in_engine.ok() && in_engine.value().runners.size() == inside.spec.processes.helpers.size(), "a runner was lost");
+            const auto wire = bc::serving::engine_admission_to_json(in_engine.value());
+            const auto read = bc::serving::engine_admission_from_json(wire);
+            check(read.ok() && bc::serving::engine_admission_to_json(read.value()) == wire, "the admission wire changed a runner");
+            auto swapped = wire;
+            swapped["runners"][0]["helper"]["index"] = 1;
+            check(!bc::serving::engine_admission_from_json(swapped).ok(), "a runner out of order was admitted");
+            auto other = wire;
+            other["runners"][0]["measuring"] = true;
+            check(!bc::serving::engine_admission_from_json(other).ok(), "a measuring runner was admitted to a serving start");
         }
         {
             EngineAdmission moved = serving.value();

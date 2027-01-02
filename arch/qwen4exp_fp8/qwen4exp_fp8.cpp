@@ -96,7 +96,6 @@
 #include <arch/rad_block_gdn_q.h>
 #include <arch/rad_block_hc.h>
 #include <arch/rad_block_moe_q.h>
-#include <rad_expert_split.h>
 #include "rad_block_mtp_hc.h"
 #include "rad_block_ple.h"
 #include <arch/rad_calib_full.h>

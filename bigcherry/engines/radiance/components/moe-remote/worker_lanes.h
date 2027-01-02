@@ -87,7 +87,12 @@ public:
                          classes_.rows[0], classes_.rows[classes_.count - 1], classes_.rows[0]);
         try {
             for (uint32_t lane = 0; lane < h_->counts.lanes; ++lane)
-                if (served_[lane]) threads_[lane] = std::thread([this, lane] { run(lane); });
+                if (served_[lane])
+                    threads_[lane] = std::thread([this, lane, &context = r3_serving::runner()] {
+                        r3_serving::RunnerBinding bound(context);
+                        if (gpu_.use_device()) run(lane);
+                        else request_stop();
+                    });
         } catch (const std::exception& e) {
             std::fprintf(stderr, "r3_moe_worker: lane thread: %s\n", e.what());
             stop_and_join();

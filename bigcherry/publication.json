@@ -1,7 +1,7 @@
 {
-  "bundle_name": "bigcherryrad-2f02e8c304c045e844e3d1d6c9ce343c.tar.gz",
-  "bundle_sha256": "d96465b0715fb18a765da387319b5eca2077be0cc46d6470b25c975c6665e495",
-  "commit": "0db5c4f823d911e3ee3d27f7ec14dd10a405b3b5",
+  "bundle_name": "bigcherryrad-b462fb68115aefa0b1a8d2aa8f9b76d7.tar.gz",
+  "bundle_sha256": "4e338b83ee28ab910da867a1463d05644d21549094ed2cca70243e909c755296",
+  "commit": "edfd0cfdeafa8b1e3177ab66e5434fcfd64f58f6",
   "patches": [
     {
       "digest": "e53ce45dc9ade8c31ad6c8fe6108742f1624bfca2aecbabed12c59eec7ab0d41",
@@ -116,10 +116,6 @@
       "id": "rad0098_explicit_rank_arch"
     },
     {
-      "digest": "21065930df00d408a2da266f6ebe4ca8f54e33216d579783779008276a6647e2",
-      "id": "rad0101_qwen4_whole_expert_split"
-    },
-    {
       "digest": "c58b359d99547768965e9a94a7460edc651a138e7cbf8b70bbf4bab6d759352a",
       "id": "rad0102_native_device_weight_tables"
     },
@@ -188,7 +184,7 @@
       "id": "rad0136_prefill_loan_return"
     },
     {
-      "digest": "112645c20d6c4a009b5b35bd99b48c7f33a34d0c12b189677e8aa7ca0db0fa56",
+      "digest": "2297b284c84414eaae5e91d4fb623dceef698daff2ef4e669acdf0dadcc88446",
       "id": "rad0137_helper_code_preload"
     },
     {
@@ -236,12 +232,12 @@
       "id": "rad0153_rsc69_draft_vocab_spans"
     },
     {
-      "digest": "369283fceb3e0dc5ad76c4219f1ae7b6856195988cd58a7e45811fc5724d7a8a",
+      "digest": "923352c04c931a610692d8a787b81574a617cb17622db439ad0e0403560cfff4",
       "id": "rad0155_expert_split"
     }
   ],
-  "release": "bc-radiance-2140.8.0",
-  "source_tree_oid": "9413da336eb2725105be47c32206779460790697",
+  "release": "bc-radiance-2140.9.0",
+  "source_tree_oid": "1f81b27871e41c0fff3b7bcc0808c8c385babe23",
   "upstream": "v2.14.0",
   "upstream_commit": "9de96b5faed138c869a36611e8f269d229454c4c"
 }

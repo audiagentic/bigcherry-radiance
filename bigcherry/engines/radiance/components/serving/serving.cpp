@@ -155,6 +155,9 @@ const std::vector<Field>& schema_fields() {
             "layout engine count: the engine's TP ranks the helpers serve (WorkerConfig default 0 = unset)", "derived",
             "startup-only", 1, 4);
         add("helper.power_save", "boolean", true, "WorkerConfig power_save=true");
+        add("helper.run", "string", "process",
+            "ENG29: process starts one helper process a card, engine runs the helpers on threads of the engine process",
+            "policy", "startup-only", 0, 0, {"process", "engine"});
         add("helper.combine", "boolean", false,
             "WorkerConfig combine=false, the layout may enable combine");
         add("helper.combine_min_rows", "integer", 256,

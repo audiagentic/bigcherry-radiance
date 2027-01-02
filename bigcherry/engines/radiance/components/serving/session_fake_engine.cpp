@@ -322,6 +322,7 @@ int main(int argc, char** argv) {
             m["quality"] = admission.at("quality");
         }
         m["effective_expert_split"] = admission.at("effective_expert_split");
+        if (!admission.at("runners").empty()) m["runner_shm"] = admission.at("runners").at(0).at("handoff").at("shm");
         m["expert_split_reason"] = admission.at("expert_split_reason");
         m["host_pool_mib"] = admission.at("host").at("pool_mib_per_rank");
         if (const char* context = std::getenv("TEST_NATIVE_INSPECT_MAX_CONTEXT")) m["max_context"] = std::atoll(context);
@@ -527,6 +528,15 @@ int main(int argc, char** argv) {
             std::string line;
             for (measure_no = 1; std::getline(seen, line);) ++measure_no;
             std::ofstream(log, std::ios::app) << "measure " << measure_no << '\n';
+        }
+        // Runners inside a measuring engine: it exits without teardown and leaves their segment (ENG29).
+        if (const auto runners = m.value("runner_shm", std::string()); !runners.empty()) {
+            const int fd = ::shm_open(runners.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+            if (fd < 0) {
+                std::printf("fake measuring engine: the runners' segment already exists\n");
+                return 42;
+            }
+            ::close(fd);
         }
         // A measuring engine whose budget does not take a zero host pool (NCK27).
         if (std::getenv("TEST_FAKE_REFUSE_ZERO_POOL") && m.value("host_pool_mib", 9216) == 0) {

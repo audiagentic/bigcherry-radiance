@@ -9,14 +9,13 @@
 
 namespace r3::moe_shm {
 /* bit 63: a signal (low bits the number); otherwise the call site: file pointer (a string literal, < 2^48) << 16 | line. 0: none yet. */
-inline std::atomic<uint64_t> g_stop_cause{0};
-inline void record_stop_cause(uint64_t cause) {
+inline void record_stop_cause(std::atomic<uint64_t>& first, uint64_t cause) {
     uint64_t none = 0;
-    (void)g_stop_cause.compare_exchange_strong(none, cause, std::memory_order_acq_rel);   // lock-free: safe in a signal handler
+    (void)first.compare_exchange_strong(none, cause, std::memory_order_acq_rel);   // lock-free: safe in a signal handler
 }
-inline void record_stop_signal(int sig) { record_stop_cause((1ull << 63) | (uint64_t)(unsigned)sig); }
-inline void record_stop_site(const char* file, int line) { record_stop_cause(((uint64_t)(uintptr_t)file << 16) | (uint64_t)(line & 0xffff)); }
-inline std::string stop_cause_text(uint64_t cause = g_stop_cause.load(std::memory_order_acquire)) {
+inline void record_stop_signal(std::atomic<uint64_t>& first, int sig) { record_stop_cause(first, (1ull << 63) | (uint64_t)(unsigned)sig); }
+inline void record_stop_site(std::atomic<uint64_t>& first, const char* file, int line) { record_stop_cause(first, ((uint64_t)(uintptr_t)file << 16) | (uint64_t)(line & 0xffff)); }
+inline std::string stop_cause_text(uint64_t cause) {
     if (!cause) return "none recorded (the main loop left on its own)";
     if (cause >> 63) return "signal " + std::to_string((int)(cause & 0xffffffffu));
     const char* file = reinterpret_cast<const char*>((uintptr_t)((cause & ~(1ull << 63)) >> 16));

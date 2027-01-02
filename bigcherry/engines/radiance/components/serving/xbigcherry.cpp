@@ -31,7 +31,7 @@ const std::map<std::string, std::map<std::string, Kind>>& sections() {
                      {"small-rows", Kind::integer}, {"small-lanes", Kind::lanes},
                      {"max-rows", Kind::integer}, {"placement", Kind::text}, {"shm", Kind::text},
                      {"prequeue", Kind::text}, {"live-moves", Kind::text}, {"learned-placement", Kind::text}}},
-        {"helper", {{"combine", Kind::boolean}, {"combine-min-rows", Kind::integer},
+        {"helper", {{"run", Kind::text}, {"combine", Kind::boolean}, {"combine-min-rows", Kind::integer},
                     {"combine-threads", Kind::integer}, {"power-save", Kind::boolean}, {"count", Kind::integer},
                     {"engine-ranks", Kind::integer}}},
         {"tuning", {{"tune-pin", Kind::text}}},

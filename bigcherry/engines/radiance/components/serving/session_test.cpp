@@ -2942,7 +2942,7 @@ void engine_first_remeasure_is_derived_and_falls_back() {
     int single_pass_measures = 0;   // the no-facts arm: the fixture's host pool change makes this more than one
     std::map<std::string, std::string> single_pass_plan;   // the sealed engine plan of each arm
     std::map<std::string, size_t> plan_files;   // what each arm's run folder holds
-    for (const char* name : {"no-facts", "no-room", "big-card", "helper-empty", "tail-empty", "tail-no-fit", "derived", "remeasure-fails", "room-shrinks", "room-shrinks-again", "holds-all", "pool-moves"}) {
+    for (const char* name : {"no-facts", "no-room", "big-card", "helper-empty", "tail-empty", "tail-no-fit", "derived", "engine-runners", "remeasure-fails", "room-shrinks", "room-shrinks-again", "holds-all", "pool-moves"}) {
         const std::string n = name;
         const std::string after = std::to_string(single_pass_measures + 1);   // the first measure after the derivation
         // The ranks could hold far more than the model routes: the helpers keep their first-measure count and the engine
@@ -2967,6 +2967,9 @@ void engine_first_remeasure_is_derived_and_falls_back() {
                 : n == "no-facts"   ? Arm{name, {}, 0, 0}
                 : n == "no-room"    ? Arm{name, {{"TEST_FAKE_EXPERT_UNIT", "2"}, {"TEST_FAKE_EXPERT_ROOM", "1"}}, 0, 0}
                 : n == "derived"    ? Arm{name, {{"TEST_FAKE_EXPERT_UNIT", "2"}, {"TEST_FAKE_EXPERT_ROOM", "9"}}, 2, 4}
+                // ENG29: the measuring engine holds the helpers and exits without teardown, so its transport outlives each measure
+                : n == "engine-runners"
+                    ? Arm{name, {{"TEST_FAKE_EXPERT_UNIT", "2"}, {"TEST_FAKE_EXPERT_ROOM", "9"}}, 2, 4}
                 : n == "remeasure-fails"
                     ? Arm{name, {{"TEST_FAKE_EXPERT_UNIT", "2"}, {"TEST_FAKE_EXPERT_ROOM", "9"}, {"TEST_FAKE_FAIL_NTH_MEASURE", after}}, 3, 0}
                 : n == "room-shrinks"   // the remeasure holds 1 of the 4 reserved: one more measure with 1 reserved holds it
@@ -3006,6 +3009,7 @@ void engine_first_remeasure_is_derived_and_falls_back() {
                 if (name == "handoff.heat") value = heat.string();
             }
         }
+        if (n == "engine-runners") native.inputs.options.decisions.emplace_back("helper.run", "engine");
         const fs::path log = g_root / (std::string("engine-first-") + arm.name + ".measures");
         auto& env = native.inputs.native_admission->runtime_overrides;
         env["TEST_FAKE_MEASURE_LOG"] = log.string();
@@ -3072,6 +3076,10 @@ void engine_first_remeasure_is_derived_and_falls_back() {
             for (std::string line; std::getline(seen, line);) ++measures;
         }
         if (n == "no-facts") single_pass_measures = measures;
+        if (n == "engine-runners") {
+            const auto& left = start.admitted->spec.handoff->transport.shm;
+            assert(start.helpers.empty() && ::shm_open(left.c_str(), O_RDONLY | O_CLOEXEC, 0) < 0 && errno == ENOENT);
+        }
         const auto& spec = start.admitted->spec;
         const uint64_t units = spec.handoff ? static_cast<uint64_t>(spec.handoff->placement.engine_resident_units.value_or(0)) : 0;
         std::cerr << "engine-first " << arm.name << ": measures " << measures << " units " << units << std::endl;

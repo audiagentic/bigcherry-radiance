@@ -65,7 +65,9 @@ template <class C> inline void set_report_routes(C&, int, long) {}
 // this object owns only its declared scratch and stream context.
 class NativeHelperExecutor : public rad::Ctx, private rad::ResidencyTable {
 public:
+    explicit NativeHelperExecutor(int instance_slot = 0) : slot(instance_slot) {}
     ~NativeHelperExecutor() { shutdown(); }
+    const int slot;   // the runner's instance slot: two runners in one process must not share per-slot state
     int declare(rad::Registry& registry, const rad::arch::Geom& geometry,
                 rad::arch::MoeQ::Config config, rad::WeightSourceFn sources) {
         /* Int8 and IQR expert weights are fed the engine's rotated int8 pair, the rotated four-bit forms its rotated E4M3
@@ -97,6 +99,7 @@ public:
         desc.max_seqs = g.max_seqs;
         desc.max_ctx = g.max_ctx;
         desc.scope = "";
+        desc.slot_base = slot;
         Builder b(registry, meta, desc);
         b.set_sources(std::move(sources));
         Names nm;
@@ -194,6 +197,7 @@ public:
         d.registry = registry_;
         d.stream = stream;
         d.device = device;
+        d.slot = slot;
         d.arch_step = step;
         d.residency = this;
 #if R3MOE_NATIVE_PREQUEUE

@@ -37,10 +37,10 @@ function(bc_add_matched_worker)
   endif()
   set(RADIANCE_SRC "${CMAKE_SOURCE_DIR}")
   include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/CMakeLists.txt")
-  # The worker and its two harnesses compile the same .cpp as HIP. Their
+  # The worker, the runner library and the two harnesses compile the same .cpp as HIP. Their
   # native executor includes both runtime/ctx.h and the architecture blocks.
   if(bc_remote_calls)
-    foreach(worker r3_moe_worker r3_native_iq8r_worker_test r3_native_iqr_worker_test)
+    foreach(worker r3_moe_worker bc_expert_runners r3_native_iq8r_worker_test r3_native_iqr_worker_test)
       if(TARGET ${worker})
         target_include_directories(${worker} PRIVATE ${bc_remote_includes})
       endif()
