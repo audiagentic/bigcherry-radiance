@@ -11,6 +11,8 @@
 #include "worker_generation_tables.h"
 
 #include <algorithm>
+#include <string>
+#include <stdexcept>
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -50,7 +52,8 @@ inline std::vector<bool> served_lanes(uint32_t helper_count, uint32_t helper_ind
     return s;
 }
 
-/* The small-lane classes a helper prepares (RAD12): its lanes/small_lanes list (up to kSmallClasses, ascending), else the one
+/* The small-lane classes a helper prepares (RAD12): its lanes/small_lanes list (up to kSmallClasses positive values, ascending;
+ * anything else throws), else the one
  * class of handoff.small_rows within the large lane's capacity. The worker takes its classes from here, and bc-serve the
  * footprint it derives a budget with, from the same helper settings. */
 struct SmallClasses {
@@ -63,8 +66,13 @@ inline SmallClasses small_classes(const std::vector<uint32_t>& small_lanes, uint
         c.rows[0] = std::min(small_rows, max_rows);
         c.count = 1;
     } else {
-        for (uint32_t v : small_lanes)
-            if (c.count < kSmallClasses) c.rows[c.count++] = v;
+        if (small_lanes.size() > kSmallClasses)
+            throw std::invalid_argument("small_lanes takes at most " + std::to_string(kSmallClasses) + " row thresholds");
+        for (uint32_t v : small_lanes) {
+            if (v == 0 || (c.count && v <= c.rows[c.count - 1]))
+                throw std::invalid_argument("small_lanes must be positive and strictly ascending");
+            c.rows[c.count++] = v;
+        }
     }
     return c;
 }

@@ -20,6 +20,7 @@ struct Candidate {
     int cards = 0;                    // cards the config uses on this host when it fits
     long long max_model_len = 0;
     bool recommended = false;         // x-bigcherry.recommended
+    std::string release_note;         // why its min-release was not checked (a build that is no release)
 };
 
 // Count of detected cards per architecture (from bc-serve --detect facts).
@@ -32,6 +33,13 @@ std::map<std::string, int> cards_by_arch(const nlohmann::json& facts);
 std::vector<Candidate> candidates(const std::vector<std::filesystem::path>& dirs, const std::string& model,
                                   const std::map<std::string, int>& cards,
                                   std::vector<std::string>* unreadable = nullptr);
+
+// A fitting config whose x-bigcherry.min-release this build (its radiance_home; empty: no installed release) is older than
+// no longer fits, and moves behind those that do. A build that is no release cannot be checked: the candidate says so.
+void check_releases(std::vector<Candidate>& found, const std::filesystem::path& radiance_home);
+
+// <work root>/configs/<name>.yaml. Refuses a name that is not a plain file name, and a path that is already taken.
+std::filesystem::path output_path(const std::filesystem::path& work_root, const std::string& name);
 
 // The text written for the chosen candidate: a header naming the template and the detected cards, then the template's
 // YAML unchanged.

@@ -134,6 +134,11 @@ int main() {
         check(fp::small_classes({}, 64, 32).rows[0] == 32, "small_rows within the large lane");
         const auto four = fp::small_classes({4, 8, 16, 24}, 8, 4096);
         check(four.count == 4 && four.rows[0] == 4 && four.rows[3] == 24, "a list of four classes");
+        for (const std::vector<uint32_t>& bad : {std::vector<uint32_t>{4, 8, 16, 24, 32}, {0, 16}, {16, 4}, {4, 4}}) {
+            bool refused = false;
+            try { (void)fp::small_classes(bad, 8, 4096); } catch (const std::invalid_argument&) { refused = true; }
+            check(refused, "more than four, zero or unsorted thresholds are refused, not cut");
+        }
         for (const bool save : {true, false}) {
             const fp::Lanes l1 = fp::lanes_for(one, 4096, 2, 1, 2, save), l4 = fp::lanes_for(four, 4096, 2, 1, 2, save);
             uint32_t n1 = 0, n4 = 0;

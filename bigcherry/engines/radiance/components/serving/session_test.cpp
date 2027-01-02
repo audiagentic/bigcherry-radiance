@@ -1816,9 +1816,10 @@ void helper_shared_segment_gate() {
 }
 
 // RUM31: the engine ends over a status a helper wrote; the owner finds it in the mailbox and names that helper.
-void refused_request_is_named() {
+// `corrupt`: a lane view that points outside the segment, so nothing of the request is read or named.
+void refused_request_case(bool corrupt) {
     namespace shm = r3::moe_shm;
-    Case c("helper-refusal");
+    Case c(corrupt ? "helper-refusal-corrupt" : "helper-refusal");
     c.helpers = 2;
     c.behaviour["shm"] = fake_segment(g_case);
     const std::string name = c.behaviour.at("shm");
@@ -1839,10 +1840,17 @@ void refused_request_is_named() {
     shm::lane_request(map, lane, 1)->status = -22;
     h->lane[lane].request_sequence = 1;
     h->lane[lane].done_sequence = 1;
+    shm::v26::publish(h);
+    if (corrupt) h->lane.relative = uint64_t(1) << 40;
     ::munmap(map, size_t(layout.bytes));
     ::kill(c.engine_pid(), SIGKILL);
     assert(exit_code(owner) == 1);
-    assert(gone_cause(c.record()) == "helper 1 refused a request (status -22)");
+    assert((gone_cause(c.record()) == "helper 1 refused a request (status -22)") == !corrupt);
+}
+
+void refused_request_is_named() {
+    refused_request_case(false);
+    refused_request_case(true);
 }
 
 // ENG29 S5: a helper inside the engine has no exit of its own. The mailbox names it, and the owner names its card.

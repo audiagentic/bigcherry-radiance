@@ -2846,10 +2846,10 @@ class Owner {
         if (h->magic == shm::kMagic && h->version == shm::kVersion) {
             const uint32_t cause = __atomic_load_n(&h->helper_fault, __ATOMIC_ACQUIRE);
             if (cause >= shm::fault_by_helper(0)) said.named = int(cause - shm::fault_by_helper(0));
-            bool whole = h->slot_count && h->rank_count;
-            for (const auto& region : h->regions)
-                whole = whole && region.offset <= bytes && region.bytes <= bytes - region.offset;
-            if (shm::RefusedRequest refused{}; whole && shm::refused_request(map, &refused))
+            // Requests are read through the header's own offsets, so the whole layout must validate first.
+            if (!shm::valid_self(h, bytes))
+                std::cerr << "bc-serve: mailbox diagnostics unavailable: its layout does not validate\n";
+            else if (shm::RefusedRequest refused{}; shm::refused_request(map, &refused))
                 said.refused = Refused{refused.helper, refused.status};
         }
         ::munmap(map, bytes);

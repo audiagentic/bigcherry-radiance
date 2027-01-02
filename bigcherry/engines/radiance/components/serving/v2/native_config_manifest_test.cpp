@@ -239,6 +239,16 @@ int main(int argc, char** argv) {
                 check(!bc::serving::engine_admission_from_json(bad).ok(), "a relative cache path was admitted");
             }
         }
+        {   // RSC74: a helper prepares at most four positive ascending lanes; a longer list is not cut
+            v3::Manifest lanes = measured;
+            check(lanes.spec.processes.helper_common.has_value(), "the fixture has no helper settings");
+            for (const std::vector<int64_t>& bad : {std::vector<int64_t>{4, 8, 16, 24, 32}, {0, 16}, {16, 4}}) {
+                lanes.spec.processes.helper_common->lanes.small_lanes = bad;
+                const auto status = validate_semantics(lanes);
+                check(status && status->code == Code::invalid_value &&
+                          status->path.find("small_lanes") != std::string::npos, "invalid small_lanes were admitted");
+            }
+        }
         {   // ENG29: helpers inside the engine travel in the admission, in order; helpers that are processes do not
             check(serving.value().runners.empty() && !bc::serving::helpers_in_engine(measured), "a process helper became a runner");
             v3::Manifest inside = measured;

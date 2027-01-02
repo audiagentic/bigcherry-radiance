@@ -1,5 +1,6 @@
 #include "config_init.h"
 
+#include "config_loader.h"
 #include "yaml_reader.h"
 
 #include <algorithm>
@@ -107,6 +108,30 @@ std::vector<Candidate> candidates(const std::vector<fs::path>& dirs, const std::
         if (a.max_model_len != b.max_model_len) return a.max_model_len > b.max_model_len;
         return a.name < b.name;
     });
+    return out;
+}
+
+void check_releases(std::vector<Candidate>& found, const fs::path& radiance_home) {
+    for (Candidate& c : found) {
+        if (!c.fits || !c.doc.contains("x-bigcherry") || !c.doc.at("x-bigcherry").contains("min-release")) continue;
+        const Json& need = c.doc.at("x-bigcherry").at("min-release");
+        try {
+            if (!need.is_string()) throw std::runtime_error("min-release is not a version");
+            c.release_note = check_min_release(c.name, need.get<std::string>(), radiance_home);
+        } catch (const std::runtime_error& error) {
+            c.fits = false;
+            c.why_not = error.what();
+        }
+    }
+    std::stable_sort(found.begin(), found.end(), [](const Candidate& a, const Candidate& b) { return a.fits && !b.fits; });
+}
+
+fs::path output_path(const fs::path& work_root, const std::string& name) {
+    if (name.empty() || name == "." || name == ".." || fs::path(name).filename() != fs::path(name))
+        throw std::runtime_error("init: --name takes a plain file name, not '" + name + "'");
+    const fs::path out = fs::absolute(work_root) / "configs" / (name + ".yaml");
+    if (fs::exists(fs::symlink_status(out)))   // a link, even a dangling one, is not written through
+        throw std::runtime_error("init: " + out.string() + " exists; edit it, or choose another --name");
     return out;
 }
 

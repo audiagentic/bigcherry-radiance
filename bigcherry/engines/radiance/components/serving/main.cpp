@@ -895,9 +895,11 @@ int init_command(int argc, char** argv) {
                     c.why_not = "model file not found: " + (model_root / rel).string();
                 }
             }
-    std::stable_sort(found.begin(), found.end(), [](const ci::Candidate& a, const ci::Candidate& b) {
-        return a.fits && !b.fits;
-    });
+    fs::path radiance_home;   // stays empty for a build that is no installed release
+    std::error_code self_error;
+    if (const auto self = fs::read_symlink("/proc/self/exe", self_error); !self_error)
+        if (const auto prefix = bc::serving::installed_prefix(self)) radiance_home = *prefix / "radiance_home";
+    ci::check_releases(found, radiance_home);
     std::string detected;
     for (const auto& [arch, n] : cards) detected += (detected.empty() ? "" : ", ") + std::to_string(n) + " " + arch;
     std::cout << "init: cards on this host: " << (detected.empty() ? "none" : detected) << '\n';
@@ -916,15 +918,14 @@ int init_command(int argc, char** argv) {
     if (work_root.empty()) throw std::runtime_error("init requires --work-root DIR");
     const auto& chosen = found.front();
     const std::string out_name = name.empty() ? chosen.name : name;
-    const fs::path out = fs::absolute(work_root) / "configs" / (out_name + ".yaml");
-    if (fs::exists(out))
-        throw std::runtime_error("init: " + out.string() + " exists; edit it, or choose another --name");
+    const fs::path out = ci::output_path(work_root, out_name);
     fs::create_directories(out.parent_path());
     {
         std::ofstream file(out, std::ios::binary);
         file << ci::written_text(chosen, cards);
         if (!file) throw std::runtime_error("init: cannot write " + out.string());
     }
+    if (!chosen.release_note.empty()) std::cout << "init: " << chosen.release_note << '\n';
     std::cout << "init: wrote " << out.string() << " from " << chosen.name << " (" << chosen.cards << " cards)\n"
               << "init: start it with: bc-serve start " << out_name << " --configs " << out.parent_path().string()
               << " --work-root " << fs::absolute(work_root).string()
