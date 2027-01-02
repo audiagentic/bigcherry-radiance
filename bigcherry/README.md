@@ -1,7 +1,7 @@
 # BigCherry's build of Radiance: BigCherry main
 
 BigCherry generates this branch from Radiance v2.14.0 and the
-[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/db136bc64ec45d739f3a40d71640f03a105944da).
+[BigCherry release source](https://github.com/audiagentic/bigcherry/tree/82d6b1ca69e0577bdf1ad9c028af5687a6e9c6db).
 Submit changes to BigCherry. A later release replaces this generated tree.
 
 The patch commits describe the changes listed below. The `bigcherry/`
@@ -83,6 +83,7 @@ Third-party code retains the licences listed here.
 - `core/engine_server.cpp`
 - `core/fleet/config.cpp`
 - `core/fleet/fleet.cpp`
+- `core/format/machine_key.cpp`
 - `core/format/table_copy.cpp`
 - `core/kvstream/bringup.cpp`
 - `core/main.cpp`

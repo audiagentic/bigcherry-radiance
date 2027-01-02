@@ -323,6 +323,7 @@ int main(int argc, char** argv) {
         }
         m["effective_expert_split"] = admission.at("effective_expert_split");
         if (!admission.at("runners").empty()) m["runner_shm"] = admission.at("runners").at(0).at("handoff").at("shm");
+        for (const auto& runner : admission.at("runners")) m["runner_budgets"].push_back(runner.at("budget_mib"));
         m["expert_split_reason"] = admission.at("expert_split_reason");
         m["host_pool_mib"] = admission.at("host").at("pool_mib_per_rank");
         if (const char* context = std::getenv("TEST_NATIVE_INSPECT_MAX_CONTEXT")) m["max_context"] = std::atoll(context);
@@ -537,6 +538,17 @@ int main(int argc, char** argv) {
                 return 42;
             }
             ::close(fd);
+            // Each reports its card; one without room for its budget ends the engine.
+            if (const int64_t room = fake_env("TEST_FAKE_RUNNER_ROOM_MIB", 0)) {
+                bool fits = true;
+                for (size_t i = 0; i < m.at("runner_budgets").size(); ++i) {
+                    std::printf("r3_moe_worker: card memory: helper %zu has %lld bytes free for the expert arena\n", i,
+                                static_cast<long long>(room << 20));
+                    fits = fits && m.at("runner_budgets").at(i).get<int64_t>() <= room;
+                }
+                std::fflush(stdout);
+                if (!fits) return 42;
+            }
         }
         // A measuring engine whose budget does not take a zero host pool (NCK27).
         if (std::getenv("TEST_FAKE_REFUSE_ZERO_POOL") && m.value("host_pool_mib", 9216) == 0) {

@@ -4852,12 +4852,20 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
         std::vector<fs::path> helper_logs;
         const auto record_helper_memory = [&] {
             for (size_t i = 0; i < helper_logs.size(); ++i)
-                if (const auto room = helper_memory::reported(helper_logs[i]))
+                if (const auto room = helper_memory::reported(helper_logs[i], i))
                     helper_memory::store(in.options.helper_memory,
                                          helper_memory::key(round_values.at("layout").at("name").get<std::string>(), i,
                                                             processes.at(i).at("arch").get<std::string>(),
                                                             helper_lane_list(round_values)),
                                          *room);
+        };
+        // A helper refused: plan again when what was just recorded gives other budgets, once a start.
+        const auto replan_changed_budgets = [&] {
+            const auto budgets = [](const Json& values) { return values.at("memory").at("helper_budgets_mib"); };
+            const Json again = resolve(round_options, detect(round_options.sys_root), &settings).values;
+            if (!budget_replanned && budgets(again) != budgets(round_values))
+                throw HelperBudgetChanged("helper budgets " + budgets(round_values).dump() + " MiB do not fit the cards; " +
+                                          budgets(again).dump() + " MiB do");
         };
         try {
             launch_measure_helpers(measuring_helpers, run_dir, measuring, &group.pids, &helper_logs);
@@ -4865,12 +4873,8 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
             throw;
         } catch (const PlanFailed&) {
             record_helper_memory();
-            const auto budgets = [](const Json& values) { return values.at("memory").at("helper_budgets_mib"); };
-            const Json again = resolve(round_options, detect(round_options.sys_root), &settings).values;
-            if (budget_replanned || budgets(again) == budgets(round_values))
-                throw;
-            throw HelperBudgetChanged("helper budgets " + budgets(round_values).dump() + " MiB do not fit the cards; " +
-                                      budgets(again).dump() + " MiB do");
+            replan_changed_budgets();
+            throw;
         }
         record_helper_memory();
         measured_helpers_mib = helper_resident_mib(group.pids);
@@ -4907,6 +4911,11 @@ EngineStart plan_engine_only(const EnginePlanInputs& given, const fs::path& run_
             return status;
         };
         const int measuring_status = measure(plan_path, ranks_path, measurement_log, measured_split, measured_reason);
+        if (helpers_in_engine(verified.parsed)) {   // their reports are in the engine's log
+            helper_logs.assign(processes.size(), measurement_log);
+            record_helper_memory();
+            if (!WIFEXITED(measuring_status) || WEXITSTATUS(measuring_status) != 0) replan_changed_budgets();
+        }
         if (!WIFEXITED(measuring_status) || WEXITSTATUS(measuring_status) != 0 ||
             !fs::is_regular_file(plan_path) || !fs::is_regular_file(ranks_path) ||
             fs::file_size(plan_path) == 0 || fs::file_size(ranks_path) == 0 ||

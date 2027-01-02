@@ -542,7 +542,8 @@ public:
             !hip_ok(hipMemGetInfo(&free_now, &total_now), "hipMemGetInfo before expert arena"))
             return false;
         if (!replay)
-            std::fprintf(stderr, "r3_moe_worker: card memory: %llu bytes free for the expert arena\n",
+            std::fprintf(stderr, "r3_moe_worker: card memory: helper %u has %llu bytes free for the expert arena\n",
+                         r3_serving::settings().helper.index,
                          (unsigned long long)r3::worker_slots::arena_room(memory, free_before_lanes_, free_now));
         const auto fit = r3::worker_slots::check_device_memory(memory, free_before_lanes_, free_now);
         if (!fit.fits) {

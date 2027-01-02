@@ -3104,6 +3104,30 @@ void engine_first_remeasure_is_derived_and_falls_back() {
     assert(single_pass_plan.at("room-shrinks-again") == single_pass_plan.at("no-facts"));
 }
 
+// ENG29 S4: helpers inside the engine report their card's room in the engine's log. Without room for the derived budget the start
+// plans once more with what the cards have, as it does when a helper process refuses.
+void runners_without_room_are_planned_again() {
+    for (const int64_t room : {int64_t{0}, int64_t{600}}) {
+        const std::string name = "runner-room-" + std::to_string(room);
+        auto native = bc::test::native_session_inputs(g_host, g_root / name, bc::test::free_port(), Json::object(),
+                                                      bc::test::SessionLayout::helpers);
+        native.inputs.options.decisions.emplace_back("helper.run", "engine");
+        std::erase_if(native.inputs.options.decisions,   // stated budgets are never changed; derived ones are
+                      [](const auto& decision) { return decision.first == "memory.helper_budgets_mib"; });
+        native.inputs.options.helper_memory = g_root / (name + ".json");
+        if (room) native.inputs.native_admission->runtime_overrides["TEST_FAKE_RUNNER_ROOM_MIB"] = std::to_string(room);
+        const fs::path plan_dir = g_root / (name + "-plan");
+        fs::create_directories(plan_dir);
+        const auto start = ss::plan_engine_only(native.inputs, plan_dir, bc::test::standalone_plan_hooks());
+        const auto& helpers = start.admitted->spec.processes.helpers;
+        assert(!helpers.empty());
+        for (const auto& helper : helpers) {
+            std::cerr << "test: " << name << " budget " << helper.vram_budget_mib << std::endl;
+            assert(room ? helper.vram_budget_mib == room : helper.vram_budget_mib > 600);
+        }
+    }
+}
+
 // NCK27: every rank holds all its experts, so the start measures with no host pool. An engine that refuses that budget
 // gets the ordinary pool for the rest of the start, once, and zero is not tried again.
 void zero_pool_that_does_not_hold_falls_back() {
@@ -3714,7 +3738,7 @@ int test_main(int argc, char** argv) {
          power_apply_reaches_the_admitted_plan, native_profile_ops_reaches_the_start, dispatch_stamps_reach_the_engine,
          host_kv_auto_sizes_the_admitted_tier, unstated_host_kv_takes_the_larger_of_the_default_and_auto,
          resumable_checkpoint_store_reaches_the_engine},
-        {engine_first_remeasure_is_derived_and_falls_back, predicted_host_pool_saves_a_round},
+        {engine_first_remeasure_is_derived_and_falls_back, runners_without_room_are_planned_again, predicted_host_pool_saves_a_round},
         {premeasurement_manifest_hook_integration, serve_status_stop, kept_cache_shutdown, kept_ram_cache,
          serve_command_keeps_the_cache, helpers_order_and_killed, refused_request_is_named,
          calibration_ingest_never_fails_serving, helper_power_hook_boundary, canary_fails,
